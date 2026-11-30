@@ -102,7 +102,6 @@ impl Rustable {
         state
     }
     pub(super) fn native_menu_frame(&mut self, ctx: &egui::Context) {
-        use Command::*;
         let state = self.native_menu_state(ctx);
         crate::native_menu::publish(ctx, state);
         // Bound work even if a user queues many menu selections before repaint.
@@ -114,6 +113,13 @@ impl Rustable {
             if !ctx.input(|input| input.focused) || !self.native_menu_state(ctx).permits(command) {
                 continue;
             }
+            self.run_native_command(ctx, command);
+        }
+        crate::native_menu::publish(ctx, self.native_menu_state(ctx));
+    }
+    fn run_native_command(&mut self, ctx: &egui::Context, command: Command) {
+        use Command::*;
+        {
             match command {
                 Connections => {
                     if self.child_window {
@@ -146,7 +152,12 @@ impl Rustable {
                 }
                 Cut => ctx.input_mut(|input| input.events.push(egui::Event::Cut)),
                 Copy => ctx.input_mut(|input| input.events.push(egui::Event::Copy)),
-                Paste => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
+                // AppKit routes ⌘V to this menu item, so the keystroke never
+                // reaches egui. Deliver the paste in this frame, before widgets
+                // run, like Cut/Copy. ViewportCommand::RequestPaste is not used:
+                // eframe reads the clipboard only after the following frame and
+                // then waits for unrelated input before delivering the text.
+                Paste => queue_paste(ctx, crate::native_menu::clipboard_text()),
                 Undo | Redo | SelectAll => {
                     let key = if command == SelectAll {
                         egui::Key::A
@@ -255,7 +266,17 @@ impl Rustable {
                 DiscardChanges => self.discard_changes(),
             }
         }
-        crate::native_menu::publish(ctx, self.native_menu_state(ctx));
+    }
+}
+
+/// Queue clipboard text for the focused widget in the current frame, using the
+/// same normalization eframe applies to keyboard paste.
+fn queue_paste(ctx: &egui::Context, text: Option<String>) {
+    let Some(text) = text.map(|text| text.replace("\r\n", "\n")) else {
+        return;
+    };
+    if !text.is_empty() {
+        ctx.input_mut(|input| input.events.push(egui::Event::Paste(text)));
     }
 }
 
@@ -278,5 +299,37 @@ mod tests {
         assert!(!app.native_menu_state(&ctx).permits(Command::RunCurrent));
         assert!(!app.native_menu_state(&ctx).permits(Command::DiscardChanges));
         assert!(!app.native_menu_state(&ctx).permits(Command::Connections));
+    }
+    #[test]
+    fn menu_paste_reaches_the_focused_editor_in_the_same_frame() {
+        let ctx = egui::Context::default();
+        let id = egui::Id::new("menu-paste-editor");
+        let mut text = String::from("SELECT ");
+        let frame = |paste: Option<String>, text: &mut String| {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                queue_paste(ctx, paste.clone());
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.add(egui::TextEdit::multiline(text).id(id));
+                });
+            });
+        };
+        frame(None, &mut text);
+        ctx.memory_mut(|memory| memory.request_focus(id));
+        frame(None, &mut text);
+        let mut state = egui::TextEdit::load_state(&ctx, id).expect("editor state");
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::one(
+                egui::text::CCursor::new(7),
+            )));
+        state.store(&ctx, id);
+        frame(Some("1\r\nFROM t".into()), &mut text);
+        assert_eq!(
+            text, "SELECT 1\nFROM t",
+            "pasted text lands without further input"
+        );
+        frame(Some(String::new()), &mut text);
+        frame(None, &mut text);
+        assert_eq!(text, "SELECT 1\nFROM t", "empty clipboard is a no-op");
     }
 }

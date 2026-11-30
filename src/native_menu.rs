@@ -461,3 +461,13 @@ pub fn publish(context: &eframe::egui::Context, state: commands::State) {
 pub fn take_command(viewport: eframe::egui::ViewportId) -> Option<commands::Command> {
     macos::take_command(viewport)
 }
+/// Plain text on the general pasteboard, read synchronously for Edit ▸ Paste.
+#[cfg(target_os = "macos")]
+pub fn clipboard_text() -> Option<String> {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+    let pasteboard = NSPasteboard::generalPasteboard();
+    // SAFETY: NSPasteboardTypeString is an immutable AppKit constant.
+    pasteboard
+        .stringForType(unsafe { NSPasteboardTypeString })
+        .map(|text| text.to_string())
+}
