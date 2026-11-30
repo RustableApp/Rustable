@@ -1315,6 +1315,7 @@ impl Rustable {
     /// Row planners are distinct from schema rebuild/import capabilities.
     /// Engines eligible for the existing Matrix integration's server-enforced
     /// safety contract. New SQL drivers keep their own narrower query policies.
+    #[cfg(unix)]
     fn supports_safe_mode(&self) -> bool {
         matches!(
             self.engine.as_str(),

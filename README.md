@@ -47,7 +47,7 @@ Built with Rust and egui. You already have a browser; your database client doesn
 - **Analytics and warehouses:** ClickHouse, Amazon Redshift, BigQuery, Amazon Athena, Snowflake, Greenplum, and Vertica.
 - **Specialized workspaces:** MongoDB and Elasticsearch documents, Redis keys, DynamoDB items, Cassandra partitions, and InfluxDB time series.
 
-The expanded connector set is part of **v0.5.0**. Capabilities vary by engine: listing a connection type does not mean every editor, schema, import/export, or authentication workflow is available. BigQuery, Snowflake, Athena, Cloudflare D1, Redshift, Greenplum, and Vertica are marked **Preview** in the app. Greenplum has been tested with 7.1; the other Preview connectors have not yet been verified against live deployments. See [driver capabilities and current limits](docs/DRIVER_CAPABILITIES.md) and [connection expansion status](docs/CONNECTION-EXPANSION.md).
+The expanded connector set is part of **v0.5.1**. Capabilities vary by engine: listing a connection type does not mean every editor, schema, import/export, or authentication workflow is available. BigQuery, Snowflake, Athena, Cloudflare D1, Redshift, Greenplum, and Vertica are marked **Preview** in the app. Greenplum has been tested with 7.1; the other Preview connectors have not yet been verified against live deployments. See [driver capabilities and current limits](docs/DRIVER_CAPABILITIES.md) and [connection expansion status](docs/CONNECTION-EXPANSION.md).
 
 ## Try it without installing
 

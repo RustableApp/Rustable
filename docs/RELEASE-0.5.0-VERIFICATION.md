@@ -16,4 +16,4 @@ The earlier CSV preview comparison records a 12.6% p95 increase (0.0478 to 0.053
 
 ## Publication
 
-Pending platform CI, signed package verification, publication and matching website/demo deployment. Do not interpret this record as confirmation that 0.5.0 is published.
+v0.5.0 was never published. Signed-release run 46344098077 failed packaging on macOS and Linux because the pinned syntaqlite Cargo sources were absent when the binary was restored from the mise tool cache, and main CI run 46342873608 failed strict Clippy on Windows (`supports_safe_mode` unused outside Unix). The v0.5.0 tag is preserved unchanged; both fixes ship in v0.5.1.

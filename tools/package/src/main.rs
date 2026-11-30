@@ -202,6 +202,34 @@ fn metadata(manifest: &Path) -> Result<Value> {
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 fn registry_manifest(root: &Path) -> Result<PathBuf> {
+    if let Some(manifest) = find_registry_manifest()? {
+        return Ok(manifest);
+    }
+    // A syntaqlite binary restored from mise's tool cache was never compiled in
+    // this job, so its sources are absent. Fetch the exact pinned crate through
+    // Cargo (checksum-verified) instead of depending on a warm registry cache.
+    let probe = root.join("target/syntaqlite-source-probe");
+    fs::create_dir_all(probe.join("src"))?;
+    fs::write(
+        probe.join("Cargo.toml"),
+        format!(
+            "[package]\nname = \"syntaqlite-source-probe\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n[workspace]\n\n[dependencies]\nsyntaqlite-cli = {{ version = \"={SQLITE_VERSION}\", default-features = false }}\n"
+        ),
+    )?;
+    fs::write(probe.join("src/lib.rs"), "")?;
+    run(Command::new("cargo")
+        .current_dir(&probe)
+        .args(["fetch", "--manifest-path"])
+        .arg(probe.join("Cargo.toml")))?;
+    find_registry_manifest()?.ok_or_else(|| {
+        format!(
+            "Pinned syntaqlite {SQLITE_VERSION} Cargo sources unavailable after cargo fetch in {}.",
+            probe.display()
+        )
+        .into()
+    })
+}
+fn find_registry_manifest() -> Result<Option<PathBuf>> {
     let cargo_home = env::var_os("CARGO_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -213,15 +241,18 @@ fn registry_manifest(root: &Path) -> Result<PathBuf> {
             .join(".cargo")
         });
     let registries = cargo_home.join("registry/src");
+    if !registries.is_dir() {
+        return Ok(None);
+    }
     for entry in fs::read_dir(registries)? {
         let candidate = entry?
             .path()
             .join(format!("syntaqlite-cli-{SQLITE_VERSION}/Cargo.toml"));
         if candidate.is_file() {
-            return Ok(candidate);
+            return Ok(Some(candidate));
         }
     }
-    Err(format!("Pinned syntaqlite Cargo sources unavailable. Run mise run build-lsps from {} before generating notices.", root.display()).into())
+    Ok(None)
 }
 fn is_notice(name: &str) -> bool {
     let name = name.to_ascii_uppercase();

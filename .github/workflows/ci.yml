@@ -27,7 +27,9 @@ jobs:
       matrix:
         os: [macos-15, windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    # Cold-cache runs after large dependency changes need headroom: a timed-out
+    # job skips its cache save, so a too-tight limit keeps every run cold.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -42,6 +44,8 @@ jobs:
             . -> target
             tools/package -> target
           cache-bin: false
+          # Keep freshly built dependencies even when lint or tests fail.
+          cache-on-failure: true
       - name: Identify language-server toolchain
         id: lsp-toolchain
         shell: bash
@@ -61,8 +65,9 @@ jobs:
       - name: Linux development libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev clang libclang-dev
-      - run: mise exec -- cargo test --locked
+      # Lint first: it only type-checks, so failures surface in minutes.
       - run: mise exec -- cargo clippy --locked --all-targets -- -D warnings
+      - run: mise exec -- cargo test --locked
       - run: mise exec -- cargo test --locked --manifest-path tools/package/Cargo.toml
       - run: mise exec -- python scripts/test-package-release.py
       - run: mise exec -- python scripts/test-build-jdbc.py
