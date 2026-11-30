@@ -2,7 +2,7 @@
 
 # Rustable
 
-A native database client for **PostgreSQL, MySQL, MariaDB, SQLite, and Redis**. Browse your data, write queries, and review changes before saving—all in a fast, focused workspace.
+A native database client with **24 connection types**: SQL databases and warehouses, documents, keys, and time series. Browse your data, write queries, and review supported changes before saving—all in a fast, focused workspace.
 
 [Try the live demo](https://rustable.app/#demo-title) · [Website](https://rustable.app) · [AI & MCP integration](https://rustable.app/ai/) · [Latest release](https://github.com/RustableApp/Rustable/releases/latest)
 
@@ -41,6 +41,14 @@ MCP is available on **macOS and Linux** for **PostgreSQL, SQLite, MySQL, and Mar
 
 Built with Rust and egui. You already have a browser; your database client doesn’t need to ship another one.
 
+## Connection types
+
+- **SQL databases:** PostgreSQL, MySQL, MariaDB, SingleStore, SQL Server, SQLite, DuckDB, libSQL, CockroachDB, Oracle, and Cloudflare D1.
+- **Analytics and warehouses:** ClickHouse, Amazon Redshift, BigQuery, Amazon Athena, Snowflake, Greenplum, and Vertica.
+- **Specialized workspaces:** MongoDB and Elasticsearch documents, Redis keys, DynamoDB items, Cassandra partitions, and InfluxDB time series.
+
+The expanded connector set is part of **v0.5.0**. Capabilities vary by engine: listing a connection type does not mean every editor, schema, import/export, or authentication workflow is available. BigQuery, Snowflake, Athena, Cloudflare D1, Redshift, Greenplum, and Vertica are marked **Preview** in the app. Greenplum has been tested with 7.1; the other Preview connectors have not yet been verified against live deployments. See [driver capabilities and current limits](docs/DRIVER_CAPABILITIES.md) and [connection expansion status](docs/CONNECTION-EXPANSION.md).
+
 ## Try it without installing
 
 The [browser demo](https://rustable.app/#demo-title) includes disposable SQLite and Redis sample data. Explore, query, and edit without connecting to your own databases. Use the desktop app for real server connections.
@@ -51,7 +59,7 @@ After changing a SQL database’s schema in another tool, click **Refresh schema
 
 Rustable is actively developed and still has rough edges. Support varies by database; see the [driver capabilities](docs/DRIVER_CAPABILITIES.md), [MySQL/MariaDB notes](docs/MYSQL-MARIADB-RELEASE.md), and [Redis guide](docs/REDIS.md).
 
-Exports include loaded results, not automatically the entire database. On Windows, SSH connections require an external tunnel.
+Export scope depends on the engine and chosen action; exporting results does not automatically export an entire database. On Windows, SSH connections require an external tunnel.
 
 ## Feedback and contributing
 
