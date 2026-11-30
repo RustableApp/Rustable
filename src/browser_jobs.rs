@@ -9,7 +9,10 @@ use std::{ops::Range, sync::Arc};
 
 #[derive(Serialize, Deserialize)]
 pub(crate) enum Request {
-    Export { grid: Arc<Grid>, format: crate::db::ExportFormat },
+    Export {
+        grid: Arc<Grid>,
+        format: crate::db::ExportFormat,
+    },
     Format {
         sql: String,
         selection: Range<usize>,
@@ -32,7 +35,9 @@ pub(crate) fn execute(bytes: &[u8]) -> Vec<u8> {
         .deserialize::<Request>(bytes)
         .map_err(|e| e.to_string())
         .and_then(|request| match request {
-            Request::Export { grid, format } => crate::db::browser_export::encode(&grid, format).map(Response::Exported),
+            Request::Export { grid, format } => {
+                crate::db::browser_export::encode(&grid, format).map(Response::Exported)
+            }
             Request::Format {
                 sql,
                 selection,
@@ -84,15 +89,24 @@ pub(crate) fn start(
     let bytes = codec().serialize(&request).map_err(|e| e.to_string())?;
     let options = web_sys::WorkerOptions::new();
     options.set_type(web_sys::WorkerType::Module);
-    let worker = web_sys::Worker::new_with_options("./background-worker.js", &options)
-        .map_err(|e| format!("Could not start browser worker: {}", crate::browser_error(e)))?;
+    let worker =
+        web_sys::Worker::new_with_options("./background-worker.js", &options).map_err(|e| {
+            format!(
+                "Could not start browser worker: {}",
+                crate::browser_error(e)
+            )
+        })?;
     ctx.request_repaint_after(std::time::Duration::from_secs(10));
     let callback = Rc::new(RefCell::new(reply));
     let completed = callback.clone();
     let repaint = ctx.clone();
     let message = Closure::wrap(Box::new(move |event: web_sys::MessageEvent| {
         let result = crate::db::transport::message_bytes(event.data())
-            .and_then(|bytes| codec().deserialize::<Result<Response, String>>(&bytes).map_err(|e| e.to_string()))
+            .and_then(|bytes| {
+                codec()
+                    .deserialize::<Result<Response, String>>(&bytes)
+                    .map_err(|e| e.to_string())
+            })
             .and_then(|r| r);
         completed.borrow_mut()(result);
         repaint.request_repaint();

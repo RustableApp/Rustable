@@ -40,29 +40,51 @@ fn fallback() -> Option<Arc<FontData>> {
 fn definitions(font: Option<Arc<FontData>>) -> FontDefinitions {
     let mut definitions = FontDefinitions::default();
     for (name, bytes) in [
-        ("Inter-Regular", include_bytes!("../assets/fonts/Inter-Regular.ttf").as_slice()),
-        ("Inter-Medium", include_bytes!("../assets/fonts/Inter-Medium.ttf").as_slice()),
-        ("Inter-SemiBold", include_bytes!("../assets/fonts/Inter-SemiBold.ttf").as_slice()),
+        (
+            "Inter-Regular",
+            include_bytes!("../assets/fonts/Inter-Regular.ttf").as_slice(),
+        ),
+        (
+            "Inter-Medium",
+            include_bytes!("../assets/fonts/Inter-Medium.ttf").as_slice(),
+        ),
+        (
+            "Inter-SemiBold",
+            include_bytes!("../assets/fonts/Inter-SemiBold.ttf").as_slice(),
+        ),
     ] {
-        definitions.font_data.insert(name.into(), Arc::new(FontData::from_static(bytes)));
+        definitions
+            .font_data
+            .insert(name.into(), Arc::new(FontData::from_static(bytes)));
     }
-    definitions.families.get_mut(&FontFamily::Proportional).unwrap().insert(0, "Inter-Regular".into());
+    definitions
+        .families
+        .get_mut(&FontFamily::Proportional)
+        .unwrap()
+        .insert(0, "Inter-Regular".into());
     let emoji = "noto-emoji-fallback";
-    definitions.font_data.insert(emoji.into(), Arc::new(FontData::from_static(
-        include_bytes!("../assets/fonts/NotoEmoji.ttf"),
-    )));
+    definitions.font_data.insert(
+        emoji.into(),
+        Arc::new(FontData::from_static(include_bytes!(
+            "../assets/fonts/NotoEmoji.ttf"
+        ))),
+    );
     if let Some(font) = &font {
         definitions.font_data.insert(FALLBACK.into(), font.clone());
     }
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
         let fonts = definitions.families.entry(family).or_default();
         fonts.push(emoji.into());
-        if font.is_some() { fonts.push(FALLBACK.into()); }
+        if font.is_some() {
+            fonts.push(FALLBACK.into());
+        }
     }
     for name in ["Inter-Medium", "Inter-SemiBold"] {
         let mut chain = definitions.families[&FontFamily::Proportional].clone();
         chain[0] = name.into();
-        definitions.families.insert(FontFamily::Name(name.into()), chain);
+        definitions
+            .families
+            .insert(FontFamily::Name(name.into()), chain);
     }
     definitions
 }
@@ -112,27 +134,41 @@ mod tests {
 
     #[test]
     fn browser_cjk_asset_renders_without_replacing_latin_or_emoji() {
-        let font = FontData::from_static(include_bytes!("../assets/fonts/NotoSansCJKjp-Regular.otf"));
+        let font =
+            FontData::from_static(include_bytes!("../assets/fonts/NotoSansCJKjp-Regular.otf"));
         let definitions = definitions(Some(Arc::new(font)));
         let defaults = FontDefinitions::default();
         for family in [FontFamily::Proportional, FontFamily::Monospace] {
-            assert_eq!(definitions.families[&family][0], if family == FontFamily::Proportional { "Inter-Regular" } else { &defaults.families[&family][0] });
+            assert_eq!(
+                definitions.families[&family][0],
+                if family == FontFamily::Proportional {
+                    "Inter-Regular"
+                } else {
+                    &defaults.families[&family][0]
+                }
+            );
         }
         let ctx = egui::Context::default();
         ctx.set_fonts(definitions);
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 for font in [
-                    egui::FontId::monospace(16.0), egui::FontId::proportional(16.0),
+                    egui::FontId::monospace(16.0),
+                    egui::FontId::proportional(16.0),
                     egui::FontId::new(16.0, FontFamily::Name("Inter-Medium".into())),
                     egui::FontId::new(16.0, FontFamily::Name("Inter-SemiBold".into())),
                 ] {
-                    ui.fonts_mut(|fonts| assert!(fonts.has_glyphs(&font, "日本語かなカナ中文한국어🦀")));
+                    ui.fonts_mut(|fonts| {
+                        assert!(fonts.has_glyphs(&font, "日本語かなカナ中文한국어🦀"))
+                    });
                     ui.label(egui::RichText::new("日本語かなカナ中文한국어🦀").font(font));
                 }
             });
         });
-        assert!(!ctx.tessellate(output.shapes, output.pixels_per_point).is_empty());
+        assert!(
+            !ctx.tessellate(output.shapes, output.pixels_per_point)
+                .is_empty()
+        );
         assert!(!output.textures_delta.set.is_empty());
     }
 
@@ -141,19 +177,32 @@ mod tests {
         let definitions = definitions(None);
         let defaults = FontDefinitions::default();
         for family in [FontFamily::Proportional, FontFamily::Monospace] {
-            assert_eq!(definitions.families[&family][0], if family == FontFamily::Proportional { "Inter-Regular" } else { &defaults.families[&family][0] });
+            assert_eq!(
+                definitions.families[&family][0],
+                if family == FontFamily::Proportional {
+                    "Inter-Regular"
+                } else {
+                    &defaults.families[&family][0]
+                }
+            );
         }
         let ctx = egui::Context::default();
         ctx.set_fonts(definitions);
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                for font in [egui::FontId::monospace(24.0), egui::FontId::proportional(24.0)] {
+                for font in [
+                    egui::FontId::monospace(24.0),
+                    egui::FontId::proportional(24.0),
+                ] {
                     ui.fonts_mut(|fonts| assert!(fonts.has_glyphs(&font, "🦀😀🚀")));
                     ui.label(egui::RichText::new("🦀😀🚀").font(font));
                 }
             });
         });
-        assert!(!ctx.tessellate(output.shapes, output.pixels_per_point).is_empty());
+        assert!(
+            !ctx.tessellate(output.shapes, output.pixels_per_point)
+                .is_empty()
+        );
         // Exercise text layout and atlas upload as well as glyph lookup.
         assert!(!output.textures_delta.set.is_empty());
     }
@@ -166,7 +215,11 @@ mod tests {
         for family in [FontFamily::Proportional, FontFamily::Monospace] {
             assert_eq!(
                 definitions.families[&family][0],
-                if family == FontFamily::Proportional { "Inter-Regular" } else { &defaults.families[&family][0] }
+                if family == FontFamily::Proportional {
+                    "Inter-Regular"
+                } else {
+                    &defaults.families[&family][0]
+                }
             );
         }
         let ctx = egui::Context::default();

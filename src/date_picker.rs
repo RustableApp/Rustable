@@ -66,7 +66,9 @@ pub(crate) struct Moment {
 
 fn digits(text: &str, count: usize) -> Option<(u32, &str)> {
     let head = text.get(..count)?;
-    head.bytes().all(|b| b.is_ascii_digit()).then(|| (head.parse().ok().unwrap(), &text[count..]))
+    head.bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| (head.parse().ok().unwrap(), &text[count..]))
 }
 
 fn parse_time(text: &str) -> Option<(u32, u32, u32, u32, &str)> {
@@ -104,7 +106,11 @@ fn parse_offset(text: &str) -> Option<i32> {
     let (hours, rest) = digits(&text[1..], 2)?;
     let minutes = match rest {
         "" => 0,
-        _ => digits(rest.strip_prefix(':').unwrap_or(rest), 2).filter(|(_, tail)| tail.is_empty())?.0,
+        _ => {
+            digits(rest.strip_prefix(':').unwrap_or(rest), 2)
+                .filter(|(_, tail)| tail.is_empty())?
+                .0
+        }
     };
     (hours <= 15 && minutes < 60).then(|| sign * (hours as i32 * 60 + minutes as i32))
 }
@@ -114,20 +120,35 @@ pub(crate) fn parse(text: &str, kind: Kind) -> Option<Moment> {
     let midnight = NaiveDate::from_ymd_opt(2000, 1, 1)?;
     if kind == Kind::Time {
         let (hour, minute, second, micros, rest) = parse_time(text)?;
-        return rest.is_empty().then_some(Moment { date: midnight, hour, minute, second, micros, offset: None });
+        return rest.is_empty().then_some(Moment {
+            date: midnight,
+            hour,
+            minute,
+            second,
+            micros,
+            offset: None,
+        });
     }
     let (year, rest) = digits(text, 4)?;
     let (month, rest) = digits(rest.strip_prefix('-')?, 2)?;
     let (day, rest) = digits(rest.strip_prefix('-')?, 2)?;
     let date = NaiveDate::from_ymd_opt(i32::try_from(year).ok().filter(|y| *y >= 1)?, month, day)?;
-    let mut moment = Moment { date, hour: 0, minute: 0, second: 0, micros: 0, offset: None };
+    let mut moment = Moment {
+        date,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        micros: 0,
+        offset: None,
+    };
     if kind == Kind::Date {
         return rest.is_empty().then_some(moment);
     }
     let rest = match rest.strip_prefix(' ').or_else(|| rest.strip_prefix('T')) {
         Some(time) => {
             let (hour, minute, second, micros, rest) = parse_time(time)?;
-            (moment.hour, moment.minute, moment.second, moment.micros) = (hour, minute, second, micros);
+            (moment.hour, moment.minute, moment.second, moment.micros) =
+                (hour, minute, second, micros);
             rest
         }
         None if rest.is_empty() => rest,
@@ -135,7 +156,11 @@ pub(crate) fn parse(text: &str, kind: Kind) -> Option<Moment> {
     };
     match kind {
         Kind::DateTimeTz => {
-            moment.offset = Some(if rest.is_empty() { local_offset() } else { parse_offset(rest)? });
+            moment.offset = Some(if rest.is_empty() {
+                local_offset()
+            } else {
+                parse_offset(rest)?
+            });
             Some(moment)
         }
         _ => rest.is_empty().then_some(moment),
@@ -145,12 +170,24 @@ pub(crate) fn parse(text: &str, kind: Kind) -> Option<Moment> {
 fn offset_text(minutes: i32) -> String {
     let sign = if minutes < 0 { '-' } else { '+' };
     let (hours, minutes) = (minutes.abs() / 60, minutes.abs() % 60);
-    if minutes == 0 { format!("{sign}{hours:02}") } else { format!("{sign}{hours:02}:{minutes:02}") }
+    if minutes == 0 {
+        format!("{sign}{hours:02}")
+    } else {
+        format!("{sign}{hours:02}:{minutes:02}")
+    }
 }
 
 pub(crate) fn format(moment: &Moment, kind: Kind) -> String {
-    let date = format!("{:04}-{:02}-{:02}", moment.date.year(), moment.date.month(), moment.date.day());
-    let mut time = format!("{:02}:{:02}:{:02}", moment.hour, moment.minute, moment.second);
+    let date = format!(
+        "{:04}-{:02}-{:02}",
+        moment.date.year(),
+        moment.date.month(),
+        moment.date.day()
+    );
+    let mut time = format!(
+        "{:02}:{:02}:{:02}",
+        moment.hour, moment.minute, moment.second
+    );
     if moment.micros != 0 {
         time.push_str(format!(".{:06}", moment.micros).trim_end_matches('0'));
     }
@@ -175,14 +212,28 @@ pub(crate) fn now_text(kind: Kind) -> String {
 fn now(kind: Kind, offset: Option<i32>) -> Moment {
     let offset = offset.unwrap_or_else(local_offset);
     let current = match kind {
-        Kind::DateTimeTz => chrono::Utc::now().naive_utc() + chrono::Duration::minutes(offset.into()),
+        Kind::DateTimeTz => {
+            chrono::Utc::now().naive_utc() + chrono::Duration::minutes(offset.into())
+        }
         _ => chrono::Local::now().naive_local(),
     };
     Moment {
         date: current.date(),
-        hour: if kind == Kind::Date { 0 } else { current.hour() },
-        minute: if kind == Kind::Date { 0 } else { current.minute() },
-        second: if kind == Kind::Date { 0 } else { current.second() },
+        hour: if kind == Kind::Date {
+            0
+        } else {
+            current.hour()
+        },
+        minute: if kind == Kind::Date {
+            0
+        } else {
+            current.minute()
+        },
+        second: if kind == Kind::Date {
+            0
+        } else {
+            current.second()
+        },
         micros: 0,
         offset: (kind == Kind::DateTimeTz).then_some(offset),
     }
@@ -218,7 +269,11 @@ impl DatePicker {
             target,
             kind,
             // Unrecognized values (e.g. 'infinity') stay visible until replaced.
-            text: if parsed.is_some() || !text.is_empty() { text } else { format(&moment, kind) },
+            text: if parsed.is_some() || !text.is_empty() {
+                text
+            } else {
+                format(&moment, kind)
+            },
             moment,
             nullable,
             null: matches!(current, Value::Null),
@@ -244,57 +299,86 @@ impl DatePicker {
             return Err("Enter a value or choose NULL".into());
         }
         // Normalize recognized input; other literals are validated by the server.
-        Ok(Value::Text(parse(text, self.kind).map_or_else(|| text.to_owned(), |m| format(&m, self.kind))))
+        Ok(Value::Text(parse(text, self.kind).map_or_else(
+            || text.to_owned(),
+            |m| format(&m, self.kind),
+        )))
     }
 
     fn calendar(&mut self, ui: &mut egui::Ui) {
         let (year, month) = self.view;
         ui.horizontal(|ui| {
-            if crate::icons::button(ui, "chevron-left", egui::vec2(24.0, 24.0), false).on_hover_text("Previous month").clicked() {
-                self.view = if month == 1 { (year - 1, 12) } else { (year, month - 1) };
+            if crate::icons::button(ui, "chevron-left", egui::vec2(24.0, 24.0), false)
+                .on_hover_text("Previous month")
+                .clicked()
+            {
+                self.view = if month == 1 {
+                    (year - 1, 12)
+                } else {
+                    (year, month - 1)
+                };
             }
-            let title = NaiveDate::from_ymd_opt(year, month, 1).map_or_else(String::new, |d| d.format("%B %Y").to_string());
-            ui.add_sized([150.0, 24.0], egui::Label::new(RichText::new(title).strong()));
-            if crate::icons::button(ui, "chevron-right", egui::vec2(24.0, 24.0), false).on_hover_text("Next month").clicked() {
-                self.view = if month == 12 { (year + 1, 1) } else { (year, month + 1) };
+            let title = NaiveDate::from_ymd_opt(year, month, 1)
+                .map_or_else(String::new, |d| d.format("%B %Y").to_string());
+            ui.add_sized(
+                [150.0, 24.0],
+                egui::Label::new(RichText::new(title).strong()),
+            );
+            if crate::icons::button(ui, "chevron-right", egui::vec2(24.0, 24.0), false)
+                .on_hover_text("Next month")
+                .clicked()
+            {
+                self.view = if month == 12 {
+                    (year + 1, 1)
+                } else {
+                    (year, month + 1)
+                };
             }
             let mut shown_year = self.view.0;
-            if ui.add(egui::DragValue::new(&mut shown_year).range(1..=9999)).on_hover_text("Year").changed() {
+            if ui
+                .add(egui::DragValue::new(&mut shown_year).range(1..=9999))
+                .on_hover_text("Year")
+                .changed()
+            {
                 self.view.0 = shown_year;
             }
         });
-        let Some(first) = NaiveDate::from_ymd_opt(self.view.0, self.view.1, 1) else { return };
+        let Some(first) = NaiveDate::from_ymd_opt(self.view.0, self.view.1, 1) else {
+            return;
+        };
         let today = chrono::Local::now().date_naive();
         let lead = first.weekday().num_days_from_monday();
         let start = first - chrono::Duration::days(lead.into());
         let cell = egui::vec2(34.0, 26.0);
-        egui::Grid::new("date-picker-days").spacing(egui::vec2(2.0, 2.0)).show(ui, |ui| {
-            for name in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] {
-                ui.add_sized(cell, egui::Label::new(RichText::new(name).small().weak()));
-            }
-            ui.end_row();
-            for week in 0..6 {
-                for weekday in 0..7 {
-                    let day = start + chrono::Duration::days(week * 7 + weekday);
-                    let in_month = day.month() == self.view.1;
-                    let selected = !self.null && day == self.moment.date;
-                    let mut text = RichText::new(day.day().to_string());
-                    if !in_month {
-                        text = text.weak();
-                    }
-                    if day == today {
-                        text = text.underline();
-                    }
-                    let response = ui.add_sized(cell, egui::Button::selectable(selected, text));
-                    if response.clicked() {
-                        let mut moment = self.moment;
-                        moment.date = day;
-                        self.set(moment);
-                    }
+        egui::Grid::new("date-picker-days")
+            .spacing(egui::vec2(2.0, 2.0))
+            .show(ui, |ui| {
+                for name in ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] {
+                    ui.add_sized(cell, egui::Label::new(RichText::new(name).small().weak()));
                 }
                 ui.end_row();
-            }
-        });
+                for week in 0..6 {
+                    for weekday in 0..7 {
+                        let day = start + chrono::Duration::days(week * 7 + weekday);
+                        let in_month = day.month() == self.view.1;
+                        let selected = !self.null && day == self.moment.date;
+                        let mut text = RichText::new(day.day().to_string());
+                        if !in_month {
+                            text = text.weak();
+                        }
+                        if day == today {
+                            text = text.underline();
+                        }
+                        let response = ui.add_sized(cell, egui::Button::selectable(selected, text));
+                        if response.clicked() {
+                            let mut moment = self.moment;
+                            moment.date = day;
+                            self.set(moment);
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
     }
 
     fn time_fields(&mut self, ui: &mut egui::Ui) {
@@ -353,7 +437,10 @@ impl DatePicker {
             });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                let label = match self.kind { Kind::Date => "Today", _ => "Now" };
+                let label = match self.kind {
+                    Kind::Date => "Today",
+                    _ => "Now",
+                };
                 if ui.button(label).clicked() {
                     self.set(now(self.kind, self.moment.offset));
                 }
@@ -366,10 +453,13 @@ impl DatePicker {
                 }
             });
             ui.add_space(4.0);
-            let response = ui.add_enabled(!self.null, egui::TextEdit::singleline(&mut self.text)
-                .id(egui::Id::new("date-picker-text"))
-                .font(egui::TextStyle::Monospace)
-                .desired_width(f32::INFINITY));
+            let response = ui.add_enabled(
+                !self.null,
+                egui::TextEdit::singleline(&mut self.text)
+                    .id(egui::Id::new("date-picker-text"))
+                    .font(egui::TextStyle::Monospace)
+                    .desired_width(f32::INFINITY),
+            );
             if response.changed() {
                 self.dirty = true;
                 if let Some(moment) = parse(&self.text, self.kind) {
@@ -378,16 +468,27 @@ impl DatePicker {
                 }
             }
             if !self.null && parse(&self.text, self.kind).is_none() {
-                ui.label(RichText::new("Not a recognized value; the database will validate it on save.").small().color(ui.visuals().warn_fg_color));
+                ui.label(
+                    RichText::new("Not a recognized value; the database will validate it on save.")
+                        .small()
+                        .color(ui.visuals().warn_fg_color),
+                );
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 let staged = self.staged_value();
-                let apply = ui.add_enabled(staged.is_ok(), egui::Button::new("Apply · Enter"))
+                let apply = ui
+                    .add_enabled(staged.is_ok(), egui::Button::new("Apply · Enter"))
                     .on_hover_text("Stage this value. Changes are reviewed as SQL before saving.");
                 let enter = ui.input(|input| input.key_pressed(egui::Key::Enter));
-                if (apply.clicked() || enter) && let Ok(value) = staged {
-                    outcome = if self.dirty { Outcome::Apply(value) } else { Outcome::Close };
+                if (apply.clicked() || enter)
+                    && let Ok(value) = staged
+                {
+                    outcome = if self.dirty {
+                        Outcome::Apply(value)
+                    } else {
+                        Outcome::Close
+                    };
                 }
                 if ui.button("Cancel").clicked() {
                     outcome = Outcome::Close;
@@ -444,7 +545,13 @@ mod tests {
         // Accepted input forms are normalized.
         let moment = parse("2024-02-29T08:00Z", Kind::DateTimeTz).unwrap();
         assert_eq!(format(&moment, Kind::DateTimeTz), "2024-02-29 08:00:00+00");
-        assert_eq!(format(&parse("2024-02-29", Kind::DateTime).unwrap(), Kind::DateTime), "2024-02-29 00:00:00");
+        assert_eq!(
+            format(
+                &parse("2024-02-29", Kind::DateTime).unwrap(),
+                Kind::DateTime
+            ),
+            "2024-02-29 00:00:00"
+        );
     }
 
     #[test]
@@ -476,24 +583,51 @@ mod tests {
     }
 
     fn target() -> Target {
-        Target { table: "t".into(), row: vec![Value::Integer(1)], column: "at".into(), original: Value::Null }
+        Target {
+            table: "t".into(),
+            row: vec![Value::Integer(1)],
+            column: "at".into(),
+            original: Value::Null,
+        }
     }
 
     #[test]
     fn picker_keeps_unknown_text_and_normalizes_recognized_input() {
-        let picker = DatePicker::new(target(), &Value::Text("infinity".into()), Kind::DateTime, false);
+        let picker = DatePicker::new(
+            target(),
+            &Value::Text("infinity".into()),
+            Kind::DateTime,
+            false,
+        );
         assert_eq!(picker.text, "infinity");
-        assert_eq!(picker.staged_value().unwrap(), Value::Text("infinity".into()));
-        let mut picker = DatePicker::new(target(), &Value::Text("2024-02-29 12:00:00".into()), Kind::DateTime, true);
+        assert_eq!(
+            picker.staged_value().unwrap(),
+            Value::Text("infinity".into())
+        );
+        let mut picker = DatePicker::new(
+            target(),
+            &Value::Text("2024-02-29 12:00:00".into()),
+            Kind::DateTime,
+            true,
+        );
         let mut moment = picker.moment;
         moment.date = NaiveDate::from_ymd_opt(2024, 3, 1).unwrap();
         picker.set(moment);
-        assert_eq!(picker.staged_value().unwrap(), Value::Text("2024-03-01 12:00:00".into()));
+        assert_eq!(
+            picker.staged_value().unwrap(),
+            Value::Text("2024-03-01 12:00:00".into())
+        );
         picker.text = "2024-03-02T09:30".into();
-        assert_eq!(picker.staged_value().unwrap(), Value::Text("2024-03-02 09:30:00".into()));
+        assert_eq!(
+            picker.staged_value().unwrap(),
+            Value::Text("2024-03-02 09:30:00".into())
+        );
         picker.null = true;
         assert_eq!(picker.staged_value().unwrap(), Value::Null);
         let empty = DatePicker::new(target(), &Value::Null, Kind::Date, true);
-        assert!(empty.null && parse(&empty.text, Kind::Date).is_some(), "NULL opens on today");
+        assert!(
+            empty.null && parse(&empty.text, Kind::Date).is_some(),
+            "NULL opens on today"
+        );
     }
 }

@@ -29,6 +29,7 @@ fn fixture(ctx: &egui::Context) -> Rustable {
     app.prefs.activity_visible = false;
     app.label = "Disposable results fixture".into();
     app.engine = "SQLite".into();
+    app.capabilities = crate::db::ConnectorCapabilities::SQLITE;
     let tab = &mut app.tabs[0];
     tab.open = true;
     tab.sql = "-- Complete results, stored locally
@@ -89,7 +90,9 @@ impl Rustable {
                 }
                 if std::env::var_os("RUSTABLE_RESULT_INSPECTOR").is_some() {
                     self.app.inspector = true;
-                    if !self.app.grid().rows.is_empty() { self.app.selected = Some(0); }
+                    if !self.app.grid().rows.is_empty() {
+                        self.app.selected = Some(0);
+                    }
                     if self.frame > 3 {
                         let snapshot = (*self.app.tabs[0].grid).clone();
                         self.app.apply_progressive(Arc::new(snapshot));
@@ -137,14 +140,21 @@ impl Rustable {
                     grid.stream_id = 42;
                     app.pending = Some(Pending::Query(0));
                     if std::env::var_os("RUSTABLE_RESULT_TABLE").is_some() {
-                        let (_, rows, _) = grid.stored.as_ref().unwrap().window(0, None, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+                        let (_, rows, _) = grid
+                            .stored
+                            .as_ref()
+                            .unwrap()
+                            .window(0, None, &std::sync::atomic::AtomicBool::new(false))
+                            .unwrap();
                         grid.stored = None;
                         grid.rows = rows;
                         app.view = View::Data;
                         app.browse.table = "customers".into();
                         app.pending = Some(Pending::Table);
                         app.table = Arc::new(grid);
-                    } else { app.tabs[0].grid = Arc::new(grid); }
+                    } else {
+                        app.tabs[0].grid = Arc::new(grid);
+                    }
                 } else {
                     let grid = app.tabs[0].grid.clone();
                     app.tabs[0].pins.add(grid, 0).unwrap();
@@ -185,20 +195,30 @@ mod tests {
             let mut app = fixture(&ctx);
             let stored = app.tabs[0].grid.clone();
             app.view = view;
-            app.pending = Some(if view == View::Query { Pending::Query(0) } else { Pending::Table });
+            app.pending = Some(if view == View::Query {
+                Pending::Query(0)
+            } else {
+                Pending::Table
+            });
             for count in [1, 20, 100, 500] {
                 let grid = Arc::new(Grid {
-                    stream_id: 123, fetching: true,
+                    stream_id: 123,
+                    fetching: true,
                     columns: vec!["id".into(), "name".into()],
-                    rows: (0..count).map(|i| vec![Value::Integer(i), Value::Text(format!("Stream row {i}"))]).collect(),
+                    rows: (0..count)
+                        .map(|i| vec![Value::Integer(i), Value::Text(format!("Stream row {i}"))])
+                        .collect(),
                     ..Default::default()
                 });
                 app.apply_progressive(grid);
                 frame(&ctx, &mut app, 760.0, count as f64);
                 assert!(!app.can_edit_rows());
                 assert!(app.pending.is_some());
-                if count == 1 { app.selected = Some(0); }
-                else { assert_eq!(app.selected, Some(0)); }
+                if count == 1 {
+                    app.selected = Some(0);
+                } else {
+                    assert_eq!(app.selected, Some(0));
+                }
                 assert_eq!(app.grid().rows.len(), count as usize);
             }
             if view == View::Query {
@@ -208,7 +228,11 @@ mod tests {
                 disk.fetching = true;
                 app.apply_progressive(Arc::new(disk));
                 frame(&ctx, &mut app, 760.0, 501.0);
-                assert_eq!(app.selected, Some(499), "spill must preserve a resident offscreen selection");
+                assert_eq!(
+                    app.selected,
+                    Some(499),
+                    "spill must preserve a resident offscreen selection"
+                );
                 assert_eq!(app.grid().rows[499][0], Value::Integer(499));
             }
         }
@@ -225,7 +249,9 @@ mod tests {
         app.apply_progressive(Arc::new(source.clone()));
         for frame_index in 0..100 {
             frame(&ctx, &mut app, 1280.0, frame_index as f64);
-            if !app.grid().rows.is_empty() { break; }
+            if !app.grid().rows.is_empty() {
+                break;
+            }
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         assert!(!app.grid().rows.is_empty());
@@ -236,10 +262,20 @@ mod tests {
             app.apply_progressive(Arc::new(source.clone()));
             // Production draws the inspector BEFORE workspace synchronizes Pages.
             assert_eq!(app.grid().rows.first(), Some(&selected));
-            let output = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 760.0))),
-                time: Some(frame_index as f64), ..Default::default()
-            }, |ctx| { app.inspector(ctx); app.workspace(ctx); });
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 760.0),
+                    )),
+                    time: Some(frame_index as f64),
+                    ..Default::default()
+                },
+                |ctx| {
+                    app.inspector(ctx);
+                    app.workspace(ctx);
+                },
+            );
             fn empty_label(shape: &egui::Shape) -> bool {
                 match shape {
                     egui::Shape::Text(text) => text.galley.text() == "No row selected",
@@ -251,7 +287,10 @@ mod tests {
         }
         source.stream_id = 802;
         app.apply_progressive(Arc::new(source));
-        assert!(app.selected.is_none(), "a different result must not retain the old selection");
+        assert!(
+            app.selected.is_none(),
+            "a different result must not retain the old selection"
+        );
     }
 
     #[test]
@@ -261,22 +300,39 @@ mod tests {
         let (send, receive) = std::sync::mpsc::channel();
         app.worker.rx = receive;
         app.pending = Some(Pending::Query(0));
-        let mut grid = Grid { stream_id: 701, fetching: true,
-            columns: vec!["id".into()], rows: vec![vec![Value::Integer(7)]], ..Default::default() };
+        let mut grid = Grid {
+            stream_id: 701,
+            fetching: true,
+            columns: vec!["id".into()],
+            rows: vec![vec![Value::Integer(7)]],
+            ..Default::default()
+        };
         app.apply_progressive(Arc::new(grid.clone()));
         frame(&ctx, &mut app, 760.0, 0.0);
         app.selected = Some(0);
         grid.fetching = false;
-        send.send(Ok(Payload::Query { dialect: crate::sql::Dialect::Sqlite,
-            report: db::ScriptResult { grids: vec![Arc::new(grid)], ..Default::default() },
-            objects: None, schemas: Default::default() })).unwrap();
+        send.send(Ok(Payload::Query {
+            dialect: crate::sql::Dialect::Sqlite,
+            report: db::ScriptResult {
+                grids: vec![Arc::new(grid)],
+                ..Default::default()
+            },
+            objects: None,
+            schemas: Default::default(),
+        }))
+        .unwrap();
         app.poll();
         assert!(app.pending.is_none());
         assert_eq!(app.selected, Some(0));
         assert!(!app.tabs[0].grid.fetching);
         app.pending = Some(Pending::Table);
-        app.apply_progressive(Arc::new(Grid { stream_id: 702, fetching: true,
-            columns: vec!["id".into()], rows: vec![vec![Value::Integer(9)]], ..Default::default() }));
+        app.apply_progressive(Arc::new(Grid {
+            stream_id: 702,
+            fetching: true,
+            columns: vec!["id".into()],
+            rows: vec![vec![Value::Integer(9)]],
+            ..Default::default()
+        }));
         send.send(Err("Cancelled".into())).unwrap();
         app.poll();
         assert!(app.pending.is_none());
@@ -289,15 +345,22 @@ mod tests {
         let (first, final_grid) = std::thread::spawn(|| {
             let mailbox = Arc::new(db::progressive::Mailbox::default());
             let _scope = db::progressive::Scope::enter(mailbox.clone(), Arc::new(|| {}));
-            let mut grid = Grid { columns: vec!["id".into()], ..Default::default() };
+            let mut grid = Grid {
+                columns: vec!["id".into()],
+                ..Default::default()
+            };
             let mut collector = db::result_store::Collector::new(1);
             collector.start_stream(&mut grid);
             collector.push(vec![Value::Integer(0)]).unwrap();
             let first = mailbox.take().unwrap();
-            for row in 1..1000 { collector.push(vec![Value::Integer(row)]).unwrap(); }
+            for row in 1..1000 {
+                collector.push(vec![Value::Integer(row)]).unwrap();
+            }
             collector.finish(&mut grid).unwrap();
             (first, Arc::new(grid))
-        }).join().unwrap();
+        })
+        .join()
+        .unwrap();
         let ctx = egui::Context::default();
         let mut app = fixture(&ctx);
         app.pending = Some(Pending::Query(0));
@@ -307,17 +370,32 @@ mod tests {
         frame(&ctx, &mut app, 760.0, 1.0);
         let (send, receive) = std::sync::mpsc::channel();
         app.worker.rx = receive;
-        send.send(Ok(Payload::Query { dialect: crate::sql::Dialect::Sqlite,
-            report: db::ScriptResult { grids: vec![final_grid], ..Default::default() },
-            objects: None, schemas: Default::default() })).unwrap();
+        send.send(Ok(Payload::Query {
+            dialect: crate::sql::Dialect::Sqlite,
+            report: db::ScriptResult {
+                grids: vec![final_grid],
+                ..Default::default()
+            },
+            objects: None,
+            schemas: Default::default(),
+        }))
+        .unwrap();
         app.poll();
         frame(&ctx, &mut app, 760.0, 2.0);
         assert_eq!(app.selected, Some(0));
         assert!(!app.grid().fetching);
         assert_eq!(app.grid().row_count(), 1000);
         let mut rows = 0;
-        app.grid().visit_rows(&std::sync::atomic::AtomicBool::new(false), |_, _| { rows += 1; Ok(true) }).unwrap();
-        assert_eq!(rows, 1000, "export must use the completed store, not the selected partial prefix");
+        app.grid()
+            .visit_rows(&std::sync::atomic::AtomicBool::new(false), |_, _| {
+                rows += 1;
+                Ok(true)
+            })
+            .unwrap();
+        assert_eq!(
+            rows, 1000,
+            "export must use the completed store, not the selected partial prefix"
+        );
     }
 
     #[test]
@@ -333,7 +411,9 @@ mod tests {
             app.apply_progressive(Arc::new(source.clone()));
             for index in 0..100 {
                 frame(&ctx, &mut app, width, index as f64 / 120.0);
-                if !app.grid().rows.is_empty() { break; }
+                if !app.grid().rows.is_empty() {
+                    break;
+                }
                 std::thread::sleep(std::time::Duration::from_millis(2));
             }
             assert!(!app.grid().rows.is_empty());
@@ -344,13 +424,26 @@ mod tests {
                 let snapshot = Arc::new(source.clone());
                 let started = std::time::Instant::now();
                 app.apply_progressive(snapshot);
-                let output = ctx.run(egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 760.0))),
-                    time: Some(2.0 + index as f64 / 120.0 + if index >= 100 { 30.0 } else { 0.0 }),
-                    ..Default::default()
-                }, |ctx| { app.inspector(ctx); app.workspace(ctx); });
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 760.0),
+                        )),
+                        time: Some(
+                            2.0 + index as f64 / 120.0 + if index >= 100 { 30.0 } else { 0.0 },
+                        ),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        app.inspector(ctx);
+                        app.workspace(ctx);
+                    },
+                );
                 let _ = ctx.tessellate(output.shapes, output.pixels_per_point);
-                if index >= 20 { samples.push(started.elapsed().as_secs_f64() * 1000.0); }
+                if index >= 20 {
+                    samples.push(started.elapsed().as_secs_f64() * 1000.0);
+                }
                 assert_eq!(app.grid().rows[0][0], Value::Integer(0));
             }
             samples.sort_by(f64::total_cmp);
@@ -366,21 +459,47 @@ mod tests {
                 let ctx = egui::Context::default();
                 let mut app = fixture(&ctx);
                 app.view = view;
-                app.pending = Some(if view == View::Query { Pending::Query(0) } else { Pending::Table });
+                app.pending = Some(if view == View::Query {
+                    Pending::Query(0)
+                } else {
+                    Pending::Table
+                });
                 let mut samples = Vec::new();
                 for index in 0..180 {
                     // Snapshot creation is worker work; measure publication + real UI frames.
-                    let grid = Arc::new(Grid { stream_id: 99, fetching: true,
+                    let grid = Arc::new(Grid {
+                        stream_id: 99,
+                        fetching: true,
                         columns: (0..12).map(|i| format!("Column {i}")).collect(),
-                        rows: (0..(index * 3 + 1)).map(|r| (0..12).map(|c| Value::Integer(r+c)).collect()).collect(),
-                        ..Default::default() });
+                        rows: (0..(index * 3 + 1))
+                            .map(|r| (0..12).map(|c| Value::Integer(r + c)).collect())
+                            .collect(),
+                        ..Default::default()
+                    });
                     let started = std::time::Instant::now();
                     app.apply_progressive(grid);
-                    frame(&ctx, &mut app, width, index as f64 / 120.0 + if index >= 100 { 30.0 } else { 0.0 });
-                    if index >= 20 { samples.push(started.elapsed().as_secs_f64() * 1000.0); }
+                    frame(
+                        &ctx,
+                        &mut app,
+                        width,
+                        index as f64 / 120.0 + if index >= 100 { 30.0 } else { 0.0 },
+                    );
+                    if index >= 20 {
+                        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+                    }
                 }
                 samples.sort_by(f64::total_cmp);
-                crate::ui_benchmark::report(&format!("progressive/{}/{width}", if view == View::Query { "query" } else { "table" }), &samples);
+                crate::ui_benchmark::report(
+                    &format!(
+                        "progressive/{}/{width}",
+                        if view == View::Query {
+                            "query"
+                        } else {
+                            "table"
+                        }
+                    ),
+                    &samples,
+                );
             }
         }
     }
@@ -471,22 +590,45 @@ mod tests {
         assert!(app.tabs[0].result_pages.selection_outside_viewport());
         // Establish the standalone grid's hit-test regions before sending input.
         for _ in 0..2 {
-            let _ = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 760.0))),
-                ..Default::default()
-            }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui)); });
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 760.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui));
+                },
+            );
         }
         // A row-tail click replaces both an offscreen selection and logical Select All.
         for all_selected in [false, true] {
             app.tabs[0].result_pages.all_selected = all_selected;
             for pressed in [true, false] {
                 let pos = egui::pos2(1150.0, 250.0);
-                let _ = ctx.run(egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 760.0))),
-                    events: vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton {
-                        pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE,
-                    }], ..Default::default()
-                }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui)); });
+                let _ = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1200.0, 760.0),
+                        )),
+                        events: vec![
+                            egui::Event::PointerMoved(pos),
+                            egui::Event::PointerButton {
+                                pos,
+                                pressed,
+                                button: egui::PointerButton::Primary,
+                                modifiers: egui::Modifiers::NONE,
+                            },
+                        ],
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui));
+                    },
+                );
             }
             assert!(app.selected.is_some());
             assert_eq!(app.row_selection.rows.len(), 1);
@@ -541,7 +683,9 @@ mod tests {
                 modifiers: egui::Modifiers::COMMAND,
                 ..Default::default()
             },
-            |ctx| { app.select_all_rows_shortcut(ctx, Some(0)); },
+            |ctx| {
+                app.select_all_rows_shortcut(ctx, Some(0));
+            },
         );
         assert!(app.tabs[0].result_pages.all_selected);
         assert!(app.row_selection.rows.len() <= 256);
@@ -552,8 +696,11 @@ mod tests {
     fn cache_miss_paints_visible_row_wide_skeletons() {
         fn skeleton(shape: &egui::Shape, clip: egui::Rect) -> bool {
             match shape {
-                egui::Shape::Rect(rect) => rect.rect.intersect(clip).width() > 500.0
-                    && (rect.rect.height() - 6.0).abs() < 0.1 && rect.fill.a() > 0,
+                egui::Shape::Rect(rect) => {
+                    rect.rect.intersect(clip).width() > 500.0
+                        && (rect.rect.height() - 6.0).abs() < 0.1
+                        && rect.fill.a() > 0
+                }
                 egui::Shape::Vec(shapes) => shapes.iter().any(|shape| skeleton(shape, clip)),
                 _ => false,
             }
@@ -562,12 +709,23 @@ mod tests {
         let mut app = fixture(&ctx);
         wait_page(&ctx, &mut app, 760.0, 0);
         app.tabs[0].result_pages.offset = 50000;
-        let output = ctx.run(egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(760.0, 760.0))),
-            ..Default::default()
-        }, |ctx| app.workspace(ctx));
-        assert!(output.shapes.iter().any(|shape| skeleton(&shape.shape, shape.clip_rect)),
-            "missing rows must have a visible placeholder spanning the row");
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(760.0, 760.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| app.workspace(ctx),
+        );
+        assert!(
+            output
+                .shapes
+                .iter()
+                .any(|shape| skeleton(&shape.shape, shape.clip_rect)),
+            "missing rows must have a visible placeholder spanning the row"
+        );
     }
 
     #[test]
@@ -615,7 +773,10 @@ mod tests {
         while snapshot.strong_count() != 0 && std::time::Instant::now() < deadline {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        assert!(snapshot.upgrade().is_none(), "cancelled prefetch retained the closed result");
+        assert!(
+            snapshot.upgrade().is_none(),
+            "cancelled prefetch retained the closed result"
+        );
     }
     #[test]
     fn rapid_search_navigation_coalesces_to_latest_row() {

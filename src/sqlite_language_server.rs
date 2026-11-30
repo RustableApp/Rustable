@@ -338,7 +338,10 @@ mod tests {
         let db = rusqlite::Connection::open_in_memory().unwrap();
         db.execute_batch(&ddl).unwrap();
         let mut statement = db.prepare("SELECT * FROM \"odd\"\" table\"").unwrap();
-        assert_eq!(statement.column_names(), ["column\"name", "email", "ratio"]);
+        assert_eq!(
+            statement.column_names().collect::<Vec<_>>(),
+            ["column\"name", "email", "ratio"]
+        );
         assert!(statement.query([]).unwrap().next().unwrap().is_none());
         let oversized = object("large", &[("x", "TEXT")]);
         assert!(schema_ddl(&vec![oversized; OBJECT_LIMIT + 1]).is_err());

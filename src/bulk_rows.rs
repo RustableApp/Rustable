@@ -2,27 +2,41 @@ use super::*;
 
 impl Rustable {
     pub(super) fn page_grid_shortcut(&mut self, response: &egui::Response) {
-        if !response.enabled() || !response.has_focus() || self.view != View::Data
-            || self.pending.is_some() || self.edit.is_some() || self.rename.is_some()
-            || self.dialog_owns_workspace_shortcuts() || egui::Popup::is_any_open(&response.ctx)
+        if !response.enabled()
+            || !response.has_focus()
+            || self.view != View::Data
+            || self.pending.is_some()
+            || self.edit.is_some()
+            || self.rename.is_some()
+            || self.dialog_owns_workspace_shortcuts()
+            || egui::Popup::is_any_open(&response.ctx)
         {
             return;
         }
         // Paging clears row selection. Keep arrows on the grid even before
         // a row is selected on the new page, instead of egui focus traversal.
         response.ctx.memory_mut(|memory| {
-            memory.set_focus_lock_filter(response.id, egui::EventFilter {
-                horizontal_arrows: true, vertical_arrows: true, tab: true,
-                ..Default::default()
-            });
+            memory.set_focus_lock_filter(
+                response.id,
+                egui::EventFilter {
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    tab: true,
+                    ..Default::default()
+                },
+            );
         });
         let direction = response.ctx.input_mut(|input| {
-            if input.modifiers.shift || input.modifiers.alt { return None; }
+            if input.modifiers.shift || input.modifiers.alt {
+                return None;
+            }
             if input.consume_key(egui::Modifiers::COMMAND, egui::Key::ArrowRight) {
                 Some(true)
             } else if input.consume_key(egui::Modifiers::COMMAND, egui::Key::ArrowLeft) {
                 Some(false)
-            } else { None }
+            } else {
+                None
+            }
         });
         if let Some(next) = direction {
             self.change_table_page(next);
@@ -48,10 +62,17 @@ impl Rustable {
             || self.row_selection.rows.is_empty()
     }
 
-    pub(super) fn select_all_rows_shortcut(&mut self, ctx: &egui::Context, focused: Option<usize>) -> bool {
+    pub(super) fn select_all_rows_shortcut(
+        &mut self,
+        ctx: &egui::Context,
+        focused: Option<usize>,
+    ) -> bool {
         let Some(focused) = focused else { return false };
-        if self.edit.is_some() || self.dialog_owns_workspace_shortcuts() || self.rename.is_some()
-            || egui::Popup::is_any_open(ctx) || !matches!(self.view, View::Data | View::Query)
+        if self.edit.is_some()
+            || self.dialog_owns_workspace_shortcuts()
+            || self.rename.is_some()
+            || egui::Popup::is_any_open(ctx)
+            || !matches!(self.view, View::Data | View::Query)
         {
             return false;
         }
@@ -96,9 +117,17 @@ impl Rustable {
         }
     }
 
-    pub(super) fn navigate_rows_shortcut(&mut self, response: &egui::Response, index: usize, pending_rows: usize) {
-        if !response.enabled() || !response.has_focus()
-            || self.edit.is_some() || self.dialog_owns_workspace_shortcuts() || self.rename.is_some()
+    pub(super) fn navigate_rows_shortcut(
+        &mut self,
+        response: &egui::Response,
+        index: usize,
+        pending_rows: usize,
+    ) {
+        if !response.enabled()
+            || !response.has_focus()
+            || self.edit.is_some()
+            || self.dialog_owns_workspace_shortcuts()
+            || self.rename.is_some()
             || self.pending.is_some()
             || egui::Popup::is_any_open(&response.ctx)
             || !matches!(self.view, View::Data | View::Query)
@@ -119,7 +148,9 @@ impl Rustable {
         let grid = self.grid();
         let loaded = grid.rows.len();
         let count = loaded + pending_rows;
-        if index >= count { return; }
+        if index >= count {
+            return;
+        }
         let column_count = grid.columns.len();
         let mut focused = index;
         let mut moved = false;
@@ -164,7 +195,11 @@ impl Rustable {
                         self.row_selection.pending_cell_scroll = true;
                         moved = true;
                     } else {
-                        let next = if *key == egui::Key::ArrowDown { focused.saturating_add(1).min(count - 1) } else { focused.saturating_sub(1) };
+                        let next = if *key == egui::Key::ArrowDown {
+                            focused.saturating_add(1).min(count - 1)
+                        } else {
+                            focused.saturating_sub(1)
+                        };
                         if next >= loaded {
                             self.row_selection.focus_pending(next);
                         } else if focused >= loaded {
@@ -172,7 +207,12 @@ impl Rustable {
                             self.row_selection.click(next, false, false, None);
                             self.row_selection.cell_columns = columns;
                         } else {
-                            self.row_selection.move_vertical(focused, *key == egui::Key::ArrowDown, modifiers.shift, loaded);
+                            self.row_selection.move_vertical(
+                                focused,
+                                *key == egui::Key::ArrowDown,
+                                modifiers.shift,
+                                loaded,
+                            );
                         }
                         focused = next;
                         self.row_selection.pending_focus = Some(next);
@@ -188,9 +228,14 @@ impl Rustable {
         if moved {
             // A key arriving immediately after editor focus returns can precede
             // egui's focus-lock filter. Cancel its queued spatial focus traversal.
-            response.ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
-            self.selected = if focused >= loaded { Some(focused) } else {
-                (self.row_selection.rows.len() == 1).then(|| *self.row_selection.rows.first().unwrap())
+            response
+                .ctx
+                .memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+            self.selected = if focused >= loaded {
+                Some(focused)
+            } else {
+                (self.row_selection.rows.len() == 1)
+                    .then(|| *self.row_selection.rows.first().unwrap())
             };
             response.ctx.request_repaint();
         }
@@ -246,19 +291,31 @@ impl Rustable {
             );
             return;
         }
-        let columns = self.row_selection.cell_columns.unwrap_or((0, grid.columns.len().saturating_sub(1)));
+        let columns = self
+            .row_selection
+            .cell_columns
+            .unwrap_or((0, grid.columns.len().saturating_sub(1)));
         let text = row_copy::plain_cells(
             &grid.columns,
-            self.row_selection.rows.iter().map(|index| grid.rows[*index].as_slice()),
+            self.row_selection
+                .rows
+                .iter()
+                .map(|index| grid.rows[*index].as_slice()),
             &self.changes,
             self.staged_table(),
             columns,
         );
-        match text { Ok(text) => ctx.copy_text(text), Err(error) => self.error = Some(error) }
+        match text {
+            Ok(text) => ctx.copy_text(text),
+            Err(error) => self.error = Some(error),
+        }
     }
 
     pub(super) fn can_delete_rows(&self) -> bool {
-        self.can_edit_rows() && self.query_edit_target().is_none_or(|target| !target.projected)
+        self.can_edit_rows()
+            && self
+                .query_edit_target()
+                .is_none_or(|target| !target.projected)
     }
 
     pub(super) fn selected_rows_deleted(&self) -> bool {
@@ -320,8 +377,12 @@ fn field_summary<'a>(
                 table: target,
                 column: name,
                 original: source,
-                value, original_columns,
-            } if original_columns.as_ref().is_none_or(|names| names == &grid.columns) && table == Some(target.as_str())
+                value,
+                original_columns,
+            } if original_columns
+                .as_ref()
+                .is_none_or(|names| names == &grid.columns)
+                && table == Some(target.as_str())
                 && grid.columns.get(column) == Some(name)
                 && source == row =>
             {
@@ -368,8 +429,14 @@ fn field_summaries<'a>(
                         table: target,
                         column,
                         original,
-                        value, original_columns,
-                    } if original_columns.as_ref().is_none_or(|names| names == &grid.columns) && target == table && original == row => {
+                        value,
+                        original_columns,
+                    } if original_columns
+                        .as_ref()
+                        .is_none_or(|names| names == &grid.columns)
+                        && target == table
+                        && original == row =>
+                    {
                         if let Some(i) = grid.columns.iter().position(|name| name == column) {
                             // Preserve the same first-match semantics as field_summary.
                             staged[i].get_or_insert(value);
@@ -414,12 +481,7 @@ impl Rustable {
         let edit_columns = self.edit_columns().to_vec();
         let indices: Vec<_> = self.row_selection.rows.iter().copied().collect();
         let writable = self.can_edit_rows();
-        let summaries = field_summaries(
-            &grid,
-            &indices,
-            &self.changes,
-            staged_table.as_deref(),
-        );
+        let summaries = field_summaries(&grid, &indices, &self.changes, staged_table.as_deref());
         ui.strong(format!("{} rows selected", indices.len()));
         let mut start = None;
         let mut constant = None;
@@ -428,7 +490,11 @@ impl Rustable {
             .id_salt(("bulk-inspector", search))
             .show(ui, |ui| {
                 compact_inspector_spacing(ui);
-                for (column, name) in crate::search::Query::new(search).ranked(grid.columns.iter().enumerate(), |(_, name)| (name.as_str(), "")) {
+                for (column, name) in crate::search::Query::new(search)
+                    .ranked(grid.columns.iter().enumerate(), |(_, name)| {
+                        (name.as_str(), "")
+                    })
+                {
                     let (common, pending, values_writable) = summaries[column];
                     ui.horizontal(|ui| {
                         ui.label(
@@ -436,8 +502,7 @@ impl Rustable {
                                 .size(11.0)
                                 .color(ui.visuals().weak_text_color()),
                         );
-                        if let Some(metadata) = edit_columns.get(column)
-                        {
+                        if let Some(metadata) = edit_columns.get(column) {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -457,7 +522,9 @@ impl Rustable {
                         && values_writable
                         && edit_columns.get(column).is_some_and(|c| !c.generated);
                     let active = self.edit.as_ref().is_some_and(|e| {
-                        !e.bulk_rows.is_empty() && staged_table.as_deref() == Some(e.table.as_str()) && e.column == *name
+                        !e.bulk_rows.is_empty()
+                            && staged_table.as_deref() == Some(e.table.as_str())
+                            && e.column == *name
                     });
                     egui::Frame::new()
                         .fill(if pending || active {
@@ -502,10 +569,21 @@ impl Rustable {
                                                 constant = Some((column, Some(String::new())));
                                                 ui.close();
                                             }
-                                            if let Some(kind) = edit_columns.get(column).and_then(|c| crate::date_picker::kind(&c.data_type))
-                                                && ui.add_enabled(editable, egui::Button::new(now_label(kind))).clicked()
+                                            if let Some(kind) =
+                                                edit_columns.get(column).and_then(|c| {
+                                                    crate::date_picker::kind(&c.data_type)
+                                                })
+                                                && ui
+                                                    .add_enabled(
+                                                        editable,
+                                                        egui::Button::new(now_label(kind)),
+                                                    )
+                                                    .clicked()
                                             {
-                                                constant = Some((column, Some(crate::date_picker::now_text(kind))));
+                                                constant = Some((
+                                                    column,
+                                                    Some(crate::date_picker::now_text(kind)),
+                                                ));
                                                 ui.close();
                                             }
                                         })
@@ -528,7 +606,11 @@ impl Rustable {
                                                 let text = common
                                                     .map(|v| db::preview(v, 4096))
                                                     .unwrap_or_else(|| "Multiple values".into());
-                                                let response = inspector_value_preview(ui, &text, matches!(common, Some(Value::Null)));
+                                                let response = inspector_value_preview(
+                                                    ui,
+                                                    &text,
+                                                    matches!(common, Some(Value::Null)),
+                                                );
                                                 if response.clicked() && constant_enabled {
                                                     start = Some(column);
                                                 }
@@ -585,7 +667,9 @@ impl Rustable {
         }
         let grid = self.grid();
         let table = self.edit_table().to_owned();
-        let Some(name) = self.edit_columns().get(column).map(|c| c.name.clone()) else { return };
+        let Some(name) = self.edit_columns().get(column).map(|c| c.name.clone()) else {
+            return;
+        };
         let (common, _) = field_summary(&grid, &indices, column, &self.changes, Some(&table));
         if matches!(common, Some(Value::Blob(_)))
             || matches!(common, Some(Value::Text(t)) if t.len()>65536)
@@ -608,7 +692,8 @@ impl Rustable {
                 .iter()
                 .map(|i| (grid.rows[*i].clone(), grid.rows[*i][column].clone()))
                 .collect(),
-            bulk_changed: false, undo_initialized: false,
+            bulk_changed: false,
+            undo_initialized: false,
             insert_id: None,
             advance: 0,
             table,
@@ -624,7 +709,10 @@ impl Rustable {
 
     fn bulk_field_writable(&self, indices: &[usize], column: usize) -> bool {
         indices.len() >= 2
-            && self.edit_columns().get(column).is_some_and(|c| !c.generated)
+            && self
+                .edit_columns()
+                .get(column)
+                .is_some_and(|c| !c.generated)
             && indices.iter().all(|index| {
                 self.grid().rows.get(*index).is_some_and(|row| {
                     !row_is_deleted(&self.changes, self.edit_table(), row)
@@ -654,9 +742,20 @@ impl Rustable {
         }
         let indices: Vec<_> = self.row_selection.rows.iter().copied().collect();
         let visible = crate::search::Query::new(&self.field_search)
-            .ranked(self.edit_columns().iter().enumerate(), |(_, column)| (&column.name, ""));
-        let position = visible.iter().position(|(index, _)| *index == column)
-            .map_or(if direction > 0 { -1 } else { visible.len() as isize }, |index| index as isize);
+            .ranked(self.edit_columns().iter().enumerate(), |(_, column)| {
+                (&column.name, "")
+            });
+        let position = visible
+            .iter()
+            .position(|(index, _)| *index == column)
+            .map_or(
+                if direction > 0 {
+                    -1
+                } else {
+                    visible.len() as isize
+                },
+                |index| index as isize,
+            );
         let mut next = position + direction.signum() as isize;
         while next >= 0 && (next as usize) < visible.len() {
             let index = visible[next as usize].0;
@@ -679,7 +778,11 @@ impl Rustable {
                 .iter()
                 .zip(&edit.bulk_rows)
                 .all(|(index, (row, _))| self.grid().rows.get(*index) == Some(row)))
-        .then(|| self.edit_columns().iter().position(|c| c.name == edit.column))
+        .then(|| {
+            self.edit_columns()
+                .iter()
+                .position(|c| c.name == edit.column)
+        })
         .flatten();
         if !edit.bulk_changed {
             if let Some(column) = next {
@@ -696,12 +799,18 @@ impl Rustable {
         });
         match result {
             Ok(value) => {
-                let names: Option<Vec<String>> = (self.view == View::Query).then(|| self.edit_columns().iter().map(|column| column.name.clone()).collect());
+                let names: Option<Vec<String>> = (self.view == View::Query).then(|| {
+                    self.edit_columns()
+                        .iter()
+                        .map(|column| column.name.clone())
+                        .collect()
+                });
                 for (row, original_value) in edit.bulk_rows {
                     if self.changes.iter().any(|change| matches!(change, Change::Cell { table, column, original, value: staged, original_columns } if original_columns == &names && table == &edit.table && column == &edit.column && original == &row && staged == &value)) { continue; }
                     self.changes.retain(|change| !matches!(change, Change::Cell { table, column, original, original_columns, .. } if original_columns == &names && table == &edit.table && column == &edit.column && original == &row));
                     if original_value != value {
-                        self.changes.push(Change::Cell { original_columns: names.clone(),
+                        self.changes.push(Change::Cell {
+                            original_columns: names.clone(),
                             table: edit.table.clone(),
                             column: edit.column.clone(),
                             original: row,
@@ -735,6 +844,7 @@ mod tests {
         // UI-only fixture: do not race a queued demo-open command against paging.
         let mut app = Rustable::with_optional_connection(&ctx, Preferences::default(), None, None);
         app.engine = "SQLite".into();
+        app.capabilities = crate::db::ConnectorCapabilities::SQLITE;
         app.safe = false;
         app.view = View::Data;
         app.browse.table = "t".into();
@@ -774,19 +884,36 @@ mod tests {
         app.browse.offset = db::PAGE_SIZE;
         app.row_selection.clear();
         let frame = |app: &mut Rustable, key: Option<egui::Key>| {
-            let _ = ctx.run(egui::RawInput {
-                events: key.map(|key| egui::Event::Key {
-                    key, physical_key: None, pressed: true, repeat: false,
-                    modifiers: egui::Modifiers::COMMAND,
-                }).into_iter().collect(), ..Default::default()
-            }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    let _ = ui.button("Previous control");
-                    let response = ui.interact(egui::Rect::from_min_size(egui::pos2(100.0, 100.0), egui::vec2(200.0, 200.0)), grid_id, egui::Sense::focusable_noninteractive());
-                    app.page_grid_shortcut(&response);
-                    let _ = ui.button("Next control");
-                });
-            });
+            let _ = ctx.run(
+                egui::RawInput {
+                    events: key
+                        .map(|key| egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: egui::Modifiers::COMMAND,
+                        })
+                        .into_iter()
+                        .collect(),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let _ = ui.button("Previous control");
+                        let response = ui.interact(
+                            egui::Rect::from_min_size(
+                                egui::pos2(100.0, 100.0),
+                                egui::vec2(200.0, 200.0),
+                            ),
+                            grid_id,
+                            egui::Sense::focusable_noninteractive(),
+                        );
+                        app.page_grid_shortcut(&response);
+                        let _ = ui.button("Next control");
+                    });
+                },
+            );
         };
         frame(&mut app, None);
         ctx.memory_mut(|m| m.request_focus(grid_id));
@@ -802,19 +929,38 @@ mod tests {
         let mut app = app();
         app.browse.offset = db::PAGE_SIZE;
         let frame = |app: &mut Rustable, focus: bool, enabled: bool| {
-            ctx.memory_mut(|m| m.request_focus(if focus { grid_id } else { egui::Id::new("text-field") }));
-            let _ = ctx.run(egui::RawInput {
-                events: vec![egui::Event::Key {
-                    key: egui::Key::ArrowLeft, physical_key: None, pressed: true,
-                    repeat: false, modifiers: egui::Modifiers::COMMAND,
-                }], ..Default::default()
-            }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    if !enabled { ui.disable(); }
-                    let response = ui.interact(ui.available_rect_before_wrap(), grid_id, egui::Sense::focusable_noninteractive());
-                    app.page_grid_shortcut(&response);
-                });
+            ctx.memory_mut(|m| {
+                m.request_focus(if focus {
+                    grid_id
+                } else {
+                    egui::Id::new("text-field")
+                })
             });
+            let _ = ctx.run(
+                egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key: egui::Key::ArrowLeft,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::COMMAND,
+                    }],
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        if !enabled {
+                            ui.disable();
+                        }
+                        let response = ui.interact(
+                            ui.available_rect_before_wrap(),
+                            grid_id,
+                            egui::Sense::focusable_noninteractive(),
+                        );
+                        app.page_grid_shortcut(&response);
+                    });
+                },
+            );
         };
         frame(&mut app, false, true);
         assert_eq!(app.browse.offset, db::PAGE_SIZE);
@@ -837,6 +983,7 @@ mod tests {
     fn postgres_bulk_edits_and_deletes_stage_without_changing_loaded_values() {
         let mut app = app();
         app.engine = "PostgreSQL".into();
+        app.capabilities = crate::db::ConnectorCapabilities::POSTGRES;
         app.row_selection.rows.extend([0, 2]);
         app.start_bulk_edit(0);
         let draft = app.edit.as_mut().unwrap();
@@ -862,50 +1009,105 @@ mod tests {
         let table = Arc::make_mut(&mut app.table);
         table.columns.extend(["a".into(), "b".into()]);
         for (i, row) in table.rows.iter_mut().enumerate() {
-            row.extend([Value::Text(format!("start-{i}")), Value::Text(format!("end-{i}"))]);
+            row.extend([
+                Value::Text(format!("start-{i}")),
+                Value::Text(format!("end-{i}")),
+            ]);
         }
         let ctx = egui::Context::default();
-        let frame = |app: &mut Rustable, events| ctx.run(egui::RawInput {
-            events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
-            ..Default::default()
-        }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui)); });
+        let frame = |app: &mut Rustable, events| {
+            ctx.run(
+                egui::RawInput {
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 600.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui));
+                },
+            )
+        };
         fn position(shape: &egui::Shape, text: &str) -> Option<egui::Pos2> {
             match shape {
-                egui::Shape::Text(t) if t.galley.job.text == text => Some(t.pos + t.galley.size() * 0.5),
+                egui::Shape::Text(t) if t.galley.job.text == text => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
                 egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| position(s, text)),
                 _ => None,
             }
         }
         frame(&mut app, vec![]);
         let output = frame(&mut app, vec![]);
-        let point = |text| output.shapes.iter().find_map(|s| position(&s.shape, text)).unwrap();
+        let point = |text| {
+            output
+                .shapes
+                .iter()
+                .find_map(|s| position(&s.shape, text))
+                .unwrap()
+        };
         let start = point("end-2");
         let end = point("start-0");
-        let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
-        frame(&mut app, vec![egui::Event::PointerMoved(start), button(start, true)]);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(
+            &mut app,
+            vec![egui::Event::PointerMoved(start), button(start, true)],
+        );
         frame(&mut app, vec![egui::Event::PointerMoved(end)]);
         frame(&mut app, vec![button(end, false)]);
         assert_eq!(app.row_selection.cell_columns, Some((1, 2)));
-        assert_eq!(app.row_selection.rows.iter().copied().collect::<Vec<_>>(), vec![0, 1, 2]);
+        assert_eq!(
+            app.row_selection.rows.iter().copied().collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
         assert!(app.edit.is_none());
-        app.changes.push(Change::Cell { original_columns: None, table: "t".into(), column: "a".into(), original: app.table.rows[0].clone(), value: Value::Text("a, \"quoted\"".into()) });
-        for event in [egui::Event::Copy, egui::Event::Key {
-            key: egui::Key::C, physical_key: None, pressed: true, repeat: false,
-            modifiers: egui::Modifiers::COMMAND,
-        }] {
+        app.changes.push(Change::Cell {
+            original_columns: None,
+            table: "t".into(),
+            column: "a".into(),
+            original: app.table.rows[0].clone(),
+            value: Value::Text("a, \"quoted\"".into()),
+        });
+        for event in [
+            egui::Event::Copy,
+            egui::Event::Key {
+                key: egui::Key::C,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            },
+        ] {
             let output = frame(&mut app, vec![event]);
-            assert!(matches!(&output.platform_output.commands[..], [egui::OutputCommand::CopyText(text)] if text == "a, \"quoted\"\tend-0\nstart-1\tend-1\nstart-2\tend-2"));
+            assert!(
+                matches!(&output.platform_output.commands[..], [egui::OutputCommand::CopyText(text)] if text == "a, \"quoted\"\tend-0\nstart-1\tend-1\nstart-2\tend-2")
+            );
         }
         // Dragging the counter gutter selects every column, even if the
         // pointer ends over a data cell. Copy follows that full-row range.
         let gutter = point("1");
-        frame(&mut app, vec![egui::Event::PointerMoved(gutter), button(gutter, true)]);
+        frame(
+            &mut app,
+            vec![egui::Event::PointerMoved(gutter), button(gutter, true)],
+        );
         frame(&mut app, vec![egui::Event::PointerMoved(start)]);
         frame(&mut app, vec![button(start, false)]);
         assert_eq!(app.row_selection.cell_columns, None);
-        assert_eq!(app.row_selection.rows.iter().copied().collect::<Vec<_>>(), vec![0, 1, 2]);
+        assert_eq!(
+            app.row_selection.rows.iter().copied().collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
         let output = frame(&mut app, vec![egui::Event::Copy]);
-        assert!(matches!(&output.platform_output.commands[..], [egui::OutputCommand::CopyText(text)] if text == "1\ta, \"quoted\"\tend-0\n2\tstart-1\tend-1\n3\tstart-2\tend-2"));
+        assert!(
+            matches!(&output.platform_output.commands[..], [egui::OutputCommand::CopyText(text)] if text == "1\ta, \"quoted\"\tend-0\n2\tstart-1\tend-1\n3\tstart-2\tend-2")
+        );
     }
 
     #[test]
@@ -1086,22 +1288,41 @@ mod tests {
         assert!(app.edit.is_none());
         assert_eq!(app.changes.len(), 1);
         frame(&mut app, &ctx, vec![key(egui::Key::ArrowLeft, false)]);
-        assert_eq!(app.row_selection.cell_column, 0, "staging an edit restores arrow navigation");
+        assert_eq!(
+            app.row_selection.cell_column, 0,
+            "staging an edit restores arrow navigation"
+        );
         frame(&mut app, &ctx, vec![key(egui::Key::ArrowRight, false)]);
         frame(&mut app, &ctx, vec![key(egui::Key::Enter, false)]);
         frame(&mut app, &ctx, vec![]);
         frame(&mut app, &ctx, vec![egui::Event::Text("more".into())]);
         let next_row = text_position + egui::vec2(0.0, 26.0);
         for pressed in [true, false] {
-            frame(&mut app, &ctx, vec![egui::Event::PointerMoved(next_row), egui::Event::PointerButton {
-                pos: next_row, button: egui::PointerButton::Primary, pressed,
-                modifiers: egui::Modifiers::NONE,
-            }]);
+            frame(
+                &mut app,
+                &ctx,
+                vec![
+                    egui::Event::PointerMoved(next_row),
+                    egui::Event::PointerButton {
+                        pos: next_row,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
         }
-        assert!(app.edit.is_none(), "clicking another cell stages the editor");
+        assert!(
+            app.edit.is_none(),
+            "clicking another cell stages the editor"
+        );
         assert_eq!(app.selected, Some(1));
         frame(&mut app, &ctx, vec![key(egui::Key::ArrowUp, false)]);
-        assert_eq!(app.selected, Some(0), "click-away staging restores vertical arrows");
+        assert_eq!(
+            app.selected,
+            Some(0),
+            "click-away staging restores vertical arrows"
+        );
         frame(&mut app, &ctx, vec![key(egui::Key::ArrowLeft, false)]);
         assert_eq!(app.row_selection.cell_column, 0);
         frame(&mut app, &ctx, vec![key(egui::Key::ArrowRight, false)]);
@@ -1219,16 +1440,26 @@ mod tests {
             app.connections = false;
             app.selected = app.row_selection.click(0, false, false, None);
             let preview = db::csv_preview::load(
-                file.path(), Default::default(), None,
+                file.path(),
+                Default::default(),
+                None,
                 &std::sync::atomic::AtomicBool::new(false),
-            ).unwrap();
+            )
+            .unwrap();
             if review {
-                app.csv_review = Some((db::csv_import::Request {
-                    schema: None,
-                    source: preview.source.clone().unwrap(), options: preview.options,
-                    table: "t".into(), columns: vec![], destinations: vec![],
-                    empty_as_null: false, postgres_inserts: false,
-                }, vec![]));
+                app.csv_review = Some((
+                    db::csv_import::Request {
+                        schema: None,
+                        source: preview.source.clone().unwrap(),
+                        options: preview.options,
+                        table: "t".into(),
+                        columns: vec![],
+                        destinations: vec![],
+                        empty_as_null: false,
+                        postgres_inserts: false,
+                    },
+                    vec![],
+                ));
             } else {
                 app.csv_preview = Some(preview);
             }
@@ -1239,27 +1470,44 @@ mod tests {
                 (egui::Key::A, egui::Modifiers::COMMAND),
                 (egui::Key::Backspace, egui::Modifiers::NONE),
             ];
-            let mut events = keys.into_iter().map(|(key, modifiers)| egui::Event::Key {
-                key, physical_key: None, pressed: true, repeat: false, modifiers,
-            }).collect::<Vec<_>>();
+            let mut events = keys
+                .into_iter()
+                .map(|(key, modifiers)| egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                })
+                .collect::<Vec<_>>();
             events.push(egui::Event::Copy);
             let expected = events.clone();
-            let output = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    let response = ui.allocate_response(
-                        egui::vec2(200.0, 100.0), egui::Sense::focusable_noninteractive(),
-                    );
-                    // Simulate the first dialog frame while grid focus still exists.
-                    response.request_focus();
-                    app.navigate_rows_shortcut(&response, 0, 0);
-                    app.select_all_rows_shortcut(ctx, Some(0));
-                    app.copy_rows_shortcut(ctx, true);
-                    assert!(!app.row_delete_shortcut(ctx, true));
-                    assert_eq!(ctx.input(|i| i.events.clone()), expected);
-                });
-            });
+            let output = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let response = ui.allocate_response(
+                            egui::vec2(200.0, 100.0),
+                            egui::Sense::focusable_noninteractive(),
+                        );
+                        // Simulate the first dialog frame while grid focus still exists.
+                        response.request_focus();
+                        app.navigate_rows_shortcut(&response, 0, 0);
+                        app.select_all_rows_shortcut(ctx, Some(0));
+                        app.copy_rows_shortcut(ctx, true);
+                        assert!(!app.row_delete_shortcut(ctx, true));
+                        assert_eq!(ctx.input(|i| i.events.clone()), expected);
+                    });
+                },
+            );
             assert!(output.platform_output.commands.is_empty());
-            assert_eq!(app.row_selection.rows.iter().copied().collect::<Vec<_>>(), vec![0]);
+            assert_eq!(
+                app.row_selection.rows.iter().copied().collect::<Vec<_>>(),
+                vec![0]
+            );
             assert_eq!(app.row_selection.cell_column, 0);
             assert_eq!(app.selected, Some(0));
             assert!(app.changes.is_empty());
@@ -1290,7 +1538,8 @@ mod tests {
         assert!(!field_summaries(&app.table, &[0, 2], &app.changes, Some("t"))[0].2);
         assert!(!field_summaries(&app.table, &[0, 99], &app.changes, Some("t"))[0].2);
         app.changes.clear();
-        app.changes.push(Change::Cell { original_columns: None,
+        app.changes.push(Change::Cell {
+            original_columns: None,
             table: "t".into(),
             column: "id".into(),
             original: app.table.rows[0].clone(),
@@ -1311,7 +1560,8 @@ mod tests {
         };
         let indices: Vec<_> = (0..500).collect();
         let changes: Vec<_> = (0..500)
-            .map(|i| Change::Cell { original_columns: None,
+            .map(|i| Change::Cell {
+                original_columns: None,
                 table: "t".into(),
                 column: grid.columns[i % 12].clone(),
                 original: grid.rows[i].clone(),
@@ -1373,7 +1623,9 @@ mod tests {
                     }],
                     ..Default::default()
                 },
-                |ctx| { app.select_all_rows_shortcut(ctx, focused); },
+                |ctx| {
+                    app.select_all_rows_shortcut(ctx, focused);
+                },
             );
         };
         frame(&mut app, None);
@@ -1393,7 +1645,8 @@ mod tests {
         let mut app = app();
         app.safe = true;
         app.row_selection.rows.extend([0, 2]);
-        app.changes.push(Change::Cell { original_columns: None,
+        app.changes.push(Change::Cell {
+            original_columns: None,
             table: "t".into(),
             column: "id".into(),
             original: app.table.rows[0].clone(),
@@ -1480,7 +1733,8 @@ mod tests {
     fn mixed_selection_delete_is_idempotent_and_restore_preserves_edits() {
         let mut app = app();
         let first = app.table.rows[0].clone();
-        app.changes.push(Change::Cell { original_columns: None,
+        app.changes.push(Change::Cell {
+            original_columns: None,
             table: "t".into(),
             column: "id".into(),
             original: first.clone(),
@@ -1522,7 +1776,8 @@ mod tests {
         app.pending = None;
         app.edit = Some(CellEdit {
             bulk_rows: Vec::new(),
-            bulk_changed: false, undo_initialized: false,
+            bulk_changed: false,
+            undo_initialized: false,
             insert_id: None,
             advance: 0,
             table: "t".into(),

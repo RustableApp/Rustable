@@ -71,7 +71,9 @@ impl RowSelection {
         if self.rows.contains(&index) {
             self.focused = Some(index);
             (self.rows.len() == 1).then_some(index)
-        } else { self.click(index, false, false, None) }
+        } else {
+            self.click(index, false, false, None)
+        }
     }
 
     pub fn select_all(&mut self, count: usize, focused: usize) -> Option<usize> {

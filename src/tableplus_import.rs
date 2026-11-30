@@ -245,8 +245,10 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Candidate>, String> {
                     .unwrap_or_else(|| "Local".into());
                 let color = text(r, "statusColor");
                 let color = color.trim_start_matches('#');
-                if color.len() == 6 && color.is_ascii()
-                    && let Ok(rgb) = u32::from_str_radix(color, 16) {
+                if color.len() == 6
+                    && color.is_ascii()
+                    && let Ok(rgb) = u32::from_str_radix(color, 16)
+                {
                     profile.color = [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8];
                 }
                 if let Err(e) = profile.validate() {
@@ -303,7 +305,7 @@ pub(super) fn convert(v: &Value, warnings: &mut Vec<String>) -> Result<Connectio
         driver.as_str(),
         "postgresql" | "postgres" | "mysql" | "mariadb" | "sqlite" | "redis"
     ) {
-        return Err("This database engine is not supported by Rustable.".into());
+        return Err("Importing this engine from TablePlus is not available yet. Create the connection manually in Rustable.".into());
     }
     if flag(v, "isUseSocket") {
         return Err("Unix socket connections must be configured manually.".into());
@@ -327,7 +329,8 @@ pub(super) fn convert(v: &Value, warnings: &mut Vec<String>) -> Result<Connectio
             );
         }
         warnings.push("SSH passwords/private keys are not imported. Configure an SSH agent or select your key after import; the gateway must already be trusted.".into());
-        Some(SshOptions { ignore_config: false,
+        Some(SshOptions {
+            ignore_config: false,
             host: text(v, "ServerAddress"),
             port: port(v, "ServerPort", 22)?,
             user: text(v, "ServerUser"),
@@ -653,6 +656,19 @@ impl Dialog {
                                         ui.label(format!("Environment: {}", p.environment));
                                         // Profiles contain configuration only, never credentials.
                                         match &p.connection {
+                                            ConnectionKind::Cassandra(c) => { ui.label(format!("Cassandra · {}", c.host)); }
+                                            ConnectionKind::InfluxDb(c) => { ui.label(format!("InfluxDB · {}", c.endpoint)); }
+                                            ConnectionKind::Warehouse(c) => { ui.label(format!("{} · {}", c.engine.label(), c.database)); }
+                                            ConnectionKind::PgCompatible(c) => { ui.label(c.label()); }
+                                            ConnectionKind::DuckDb(c) => { ui.label(c.path.display().to_string()); }
+
+                                            ConnectionKind::DynamoDb(c) => { ui.label(format!("DynamoDB · {}", c.region)); }
+                                            ConnectionKind::Athena(c) => { ui.label(format!("Amazon Athena · {} · {}", c.aws.region, c.workgroup)); }
+                                            ConnectionKind::Jdbc(c) => { ui.label(format!("{} · {}:{}/{}", c.engine.label(), c.host, c.port, c.database)); }
+                                            ConnectionKind::SqlServer(c) => { ui.label(c.label()); }
+                                            ConnectionKind::Service(c) => { ui.label(c.label()); }
+                                            ConnectionKind::Document(c) => { ui.label(format!("{} · {}", c.engine.label(), c.endpoint)); }
+
                                             ConnectionKind::SQLite { path } => {
                                                 ui.label(format!("File: {}", path.display()));
                                             }
@@ -668,6 +684,7 @@ impl Dialog {
                                                 ));
                                             }
                                             ConnectionKind::Mysql(c)
+                                            | ConnectionKind::SingleStore(c)
                                             | ConnectionKind::MariaDb(c) => {
                                                 ui.label(format!(
                                                     "{}:{} · {} · User: {} · TLS: {} · SSH: {}",
@@ -751,7 +768,10 @@ mod tests {
         for tablepro in [false, true] {
             let ctx = egui::Context::default();
             let mut dialog = Dialog::pick_source(ctx.clone(), tablepro);
-            assert!(dialog.pending.is_none(), "explain the export before opening a picker");
+            assert!(
+                dialog.pending.is_none(),
+                "explain the export before opening a picker"
+            );
             let (tx, rx) = std::sync::mpsc::channel();
             dialog.pending = Some(rx);
             tx.send(Ok(None)).unwrap();
@@ -759,7 +779,10 @@ mod tests {
             let _ = ctx.run(egui::RawInput::default(), |ctx| {
                 decision = dialog.show(ctx, &ConnectionProfiles::default());
             });
-            assert!(decision.is_none(), "picker cancellation returns to the introduction");
+            assert!(
+                decision.is_none(),
+                "picker cancellation returns to the introduction"
+            );
             assert!(dialog.pending.is_none());
         }
     }
@@ -769,18 +792,35 @@ mod tests {
         for dark in [false, true] {
             for preview in [false, true] {
                 let ctx = egui::Context::default();
-                ctx.set_visuals(if dark { egui::Visuals::dark() } else { egui::Visuals::light() });
+                ctx.set_visuals(if dark {
+                    egui::Visuals::dark()
+                } else {
+                    egui::Visuals::light()
+                });
                 let mut dialog = Dialog::pick_source(ctx.clone(), false);
-                if preview { dialog.candidates = sample(); }
+                if preview {
+                    dialog.candidates = sample();
+                }
                 let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 700.0));
                 for _ in 0..3 {
-                    let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ctx| {
-                        dialog.show(ctx, &ConnectionProfiles::default());
-                    });
+                    let _ = ctx.run(
+                        egui::RawInput {
+                            screen_rect: Some(screen),
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            dialog.show(ctx, &ConnectionProfiles::default());
+                        },
+                    );
                 }
-                let rect = ctx.data(|data| data.get_temp::<egui::Rect>(egui::Id::new("import-dialog-rect"))).unwrap();
+                let rect = ctx
+                    .data(|data| data.get_temp::<egui::Rect>(egui::Id::new("import-dialog-rect")))
+                    .unwrap();
                 assert!(screen.contains_rect(rect), "dialog overflow: {rect:?}");
-                assert!(rect.width() <= 570.0, "dialog should remain compact: {rect:?}");
+                assert!(
+                    rect.width() <= 570.0,
+                    "dialog should remain compact: {rect:?}"
+                );
             }
         }
     }
@@ -961,7 +1001,11 @@ mod import_ui_performance {
         for dark in [false, true] {
             for preview in [false, true] {
                 let ctx = egui::Context::default();
-                ctx.set_visuals(if dark { egui::Visuals::dark() } else { egui::Visuals::light() });
+                ctx.set_visuals(if dark {
+                    egui::Visuals::dark()
+                } else {
+                    egui::Visuals::light()
+                });
                 let mut candidates = Vec::new();
                 if preview {
                     for _ in 0..40 {
@@ -969,24 +1013,46 @@ mod import_ui_performance {
                     }
                 }
                 let mut dialog = Dialog {
-                    tablepro: false, pending: None,
-                    locked: if preview { None } else { Some(Zeroizing::new(vec![])) },
-                    password: Zeroizing::new(String::new()), candidates,
-                    duplicates: Duplicates::Skip, passwords: false, error: None,
+                    tablepro: false,
+                    pending: None,
+                    locked: if preview {
+                        None
+                    } else {
+                        Some(Zeroizing::new(vec![]))
+                    },
+                    password: Zeroizing::new(String::new()),
+                    candidates,
+                    duplicates: Duplicates::Skip,
+                    passwords: false,
+                    error: None,
                 };
                 let store = ConnectionProfiles::default();
                 let mut samples = Vec::new();
                 for frame in 0..120 {
                     let start = std::time::Instant::now();
-                    let output = ctx.run(egui::RawInput {
-                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0))),
-                        time: Some(frame as f64 / 120.0), ..Default::default()
-                    }, |ctx| { dialog.show(ctx, &store); });
+                    let output = ctx.run(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(1200.0, 900.0),
+                            )),
+                            time: Some(frame as f64 / 120.0),
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            dialog.show(ctx, &store);
+                        },
+                    );
                     std::hint::black_box(ctx.tessellate(output.shapes, output.pixels_per_point));
-                    if frame >= 20 { samples.push(start.elapsed().as_secs_f64() * 1000.0); }
+                    if frame >= 20 {
+                        samples.push(start.elapsed().as_secs_f64() * 1000.0);
+                    }
                 }
                 samples.sort_by(f64::total_cmp);
-                println!("IMPORT_UI dark={dark} preview={preview} p50={} p95={} p99={} max={}", samples[50], samples[95], samples[99], samples[99]);
+                println!(
+                    "IMPORT_UI dark={dark} preview={preview} p50={} p95={} p99={} max={}",
+                    samples[50], samples[95], samples[99], samples[99]
+                );
             }
         }
     }
@@ -998,9 +1064,17 @@ mod postgres_tls_tests {
     #[test]
     fn imports_postgres_picker_modes_without_weakening_unknown_values() {
         use crate::connection::PostgresTlsMode::*;
-        for (value, expected) in [(0, Prefer), (1, Disable), (2, Require), (4, VerifyCa), (5, VerifyFull)] {
+        for (value, expected) in [
+            (0, Prefer),
+            (1, Disable),
+            (2, Require),
+            (4, VerifyCa),
+            (5, VerifyFull),
+        ] {
             let value = serde_json::json!({"Driver":"PostgreSQL", "tLSMode":value});
-            let ConnectionKind::Postgres(profile) = convert(&value, &mut vec![]).unwrap() else { panic!() };
+            let ConnectionKind::Postgres(profile) = convert(&value, &mut vec![]).unwrap() else {
+                panic!()
+            };
             assert_eq!(profile.tls, expected);
         }
         assert!(postgres_tls_mode("3").is_err());

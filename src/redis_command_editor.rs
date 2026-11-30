@@ -11,9 +11,25 @@ pub(crate) struct Editor {
 }
 impl Editor {
     #[cfg(test)]
-    pub(crate) fn show_capability_benchmark(&mut self, ui: &mut egui::Ui, text: &mut String, enabled: bool) -> Option<String> {
-        let caps = crate::redis_capabilities::Capabilities { version: Some([6,2,0]), commands: [Some(false);4] };
-        self.show_with_context(ui, text, enabled, &crate::redis_completion::Context { capabilities: Some(&caps), ..Default::default() })
+    pub(crate) fn show_capability_benchmark(
+        &mut self,
+        ui: &mut egui::Ui,
+        text: &mut String,
+        enabled: bool,
+    ) -> Option<String> {
+        let caps = crate::redis_capabilities::Capabilities {
+            version: Some([6, 2, 0]),
+            commands: [Some(false); 4],
+        };
+        self.show_with_context(
+            ui,
+            text,
+            enabled,
+            &crate::redis_completion::Context {
+                capabilities: Some(&caps),
+                ..Default::default()
+            },
+        )
     }
     pub fn focus(&mut self) {
         self.focus_requested = true;
@@ -254,8 +270,11 @@ impl Editor {
                                         )
                                         .wrap(),
                                     );
-                                    let warning = selected.map_or(self.suggestions.warning, |i| i.warning);
-                                    if !warning.is_empty() { ui.colored_label(ui.visuals().warn_fg_color, warning); }
+                                    let warning =
+                                        selected.map_or(self.suggestions.warning, |i| i.warning);
+                                    if !warning.is_empty() {
+                                        ui.colored_label(ui.visuals().warn_fg_color, warning);
+                                    }
                                     if !self.suggestions.argument.is_empty() {
                                         ui.weak(format!("Expected: {}", self.suggestions.argument));
                                     }
@@ -611,18 +630,39 @@ mod tests {
         let mut text = "GE".to_owned();
         let (_, id) = frame(&ctx, &mut editor, &mut text, vec![], true, true);
         let mut state = egui::text_edit::TextEditState::load(&ctx, id).unwrap();
-        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(2))));
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::one(
+                egui::text::CCursor::new(2),
+            )));
         state.store(&ctx, id);
         frame(&ctx, &mut editor, &mut text, vec![], true, true);
         editor.selected = 2;
-        frame(&ctx, &mut editor, &mut text, vec![egui::Event::Text("T".into())], true, true);
+        frame(
+            &ctx,
+            &mut editor,
+            &mut text,
+            vec![egui::Event::Text("T".into())],
+            true,
+            true,
+        );
         assert_eq!(text, "GET");
         assert_eq!(editor.selected, 0);
         assert_eq!(editor.suggestions.items[0].label, "GET");
-        frame(&ctx, &mut editor, &mut text, vec![egui::Event::Key {
-            key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false,
-            modifiers: egui::Modifiers::NONE,
-        }], true, true);
+        frame(
+            &ctx,
+            &mut editor,
+            &mut text,
+            vec![egui::Event::Key {
+                key: egui::Key::Tab,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            true,
+            true,
+        );
         assert_eq!(text, "GET ");
     }
 
@@ -724,26 +764,58 @@ mod tests {
         let ctx = egui::Context::default();
         let mut editor = Editor::default();
         let mut text = "LMP".to_owned();
-        let old = crate::redis_capabilities::Capabilities { version: Some([6,2,0]), ..Default::default() };
-        let new = crate::redis_capabilities::Capabilities { version: Some([7,2,0]), ..Default::default() };
+        let old = crate::redis_capabilities::Capabilities {
+            version: Some([6, 2, 0]),
+            ..Default::default()
+        };
+        let new = crate::redis_capabilities::Capabilities {
+            version: Some([7, 2, 0]),
+            ..Default::default()
+        };
         for frame in 0..6 {
             let caps = if frame < 3 { &old } else { &new };
-            let _ = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0,500.0))), ..Default::default() }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    let id = ui.make_persistent_id("redis-command-editor");
-                    ui.memory_mut(|m| m.request_focus(id));
-                    if let Some(mut state) = egui::text_edit::TextEditState::load(ctx, id) {
-                        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(3))));
-                        state.store(ctx,id);
-                    }
-                    editor.show_with_context(ui, &mut text, true, &crate::redis_completion::Context { capabilities: Some(caps), ..Default::default() });
-                });
-            });
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 500.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let id = ui.make_persistent_id("redis-command-editor");
+                        ui.memory_mut(|m| m.request_focus(id));
+                        if let Some(mut state) = egui::text_edit::TextEditState::load(ctx, id) {
+                            state
+                                .cursor
+                                .set_char_range(Some(egui::text::CCursorRange::one(
+                                    egui::text::CCursor::new(3),
+                                )));
+                            state.store(ctx, id);
+                        }
+                        editor.show_with_context(
+                            ui,
+                            &mut text,
+                            true,
+                            &crate::redis_completion::Context {
+                                capabilities: Some(caps),
+                                ..Default::default()
+                            },
+                        );
+                    });
+                },
+            );
             if frame >= 1 {
-                let item = editor.suggestions.items.iter().find(|i| i.label == "LMPOP").unwrap();
+                let item = editor
+                    .suggestions
+                    .items
+                    .iter()
+                    .find(|i| i.label == "LMPOP")
+                    .unwrap();
                 assert_eq!(item.warning.is_empty(), frame >= 3);
             }
-            assert_eq!(text,"LMP");
+            assert_eq!(text, "LMP");
         }
     }
     #[test]

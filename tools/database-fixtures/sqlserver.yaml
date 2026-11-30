@@ -1,0 +1,19 @@
+# Disposable only. Pinned official x86 image; emulation is not Microsoft-supported.
+name: rustable-sqlserver-qa
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-CU28-ubuntu-22.04@sha256:4525e3efac9f3e241cb003bb2ff2a82818b502f37e12049d788b1a9fa7e13b7f
+    platform: linux/amd64
+    user: "0:0"
+    cpus: 4
+    mem_limit: 4g
+    ports:
+      - "127.0.0.1:43322:1433"
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: Rustable-SqlServer-QA-Only!42
+      MSSQL_MEMORY_LIMIT_MB: "2048"
+    volumes:
+      - ../../target/connection-expansion/sqlserver-tls:/qa:ro
+      - ../../target/connection-expansion/sqlserver-tls/mssql.conf:/var/opt/mssql/mssql.conf:ro

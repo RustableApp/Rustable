@@ -5,6 +5,8 @@ mod csv;
 pub mod csv_options;
 pub mod filters;
 pub mod foreign_keys;
+#[cfg(not(target_arch = "wasm32"))]
+mod function_safety;
 mod json;
 #[cfg(not(target_arch = "wasm32"))]
 mod mysql;
@@ -37,9 +39,21 @@ pub mod progress;
 pub mod progressive;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use postgres::async_client_config as probe_client_config;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod athena;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod browser;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod cloud_warehouse;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod duckdb;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod jdbc;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod service_sql;
 mod sqlite;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod sqlserver;
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) mod transport;
 #[cfg(target_arch = "wasm32")]
@@ -90,16 +104,262 @@ impl TransactionState {
     }
 }
 
+/// Non-secret request settings captured only after a connection succeeds.
+/// This is active connection context, not a historical query's execution record.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum WarehouseContext {
+    BigQuery {
+        project: String,
+        dataset: String,
+        location: String,
+        maximum_bytes_billed: Option<u64>,
+    },
+    Snowflake {
+        database: String,
+        schema: String,
+        warehouse: String,
+        role: String,
+    },
+    Athena {
+        region: String,
+        workgroup: String,
+        catalog: String,
+        database: String,
+    },
+}
+impl WarehouseContext {
+    pub fn warehouse(settings: &crate::cloud_warehouse_connection::Settings) -> Self {
+        use crate::cloud_warehouse_connection::Engine;
+        match settings.engine {
+            Engine::BigQuery => Self::BigQuery {
+                project: settings.project.clone(),
+                dataset: settings.database.clone(),
+                location: settings.location.clone(),
+                maximum_bytes_billed: settings.maximum_bytes_billed,
+            },
+            Engine::Snowflake => Self::Snowflake {
+                database: settings.database.clone(),
+                schema: settings.schema.clone(),
+                warehouse: settings.warehouse.clone(),
+                role: settings.role.clone(),
+            },
+        }
+    }
+    pub fn athena(settings: &crate::aws_connection::AthenaSettings) -> Self {
+        Self::Athena {
+            region: settings.aws.region.clone(),
+            workgroup: settings.workgroup.clone(),
+            catalog: settings.catalog.clone(),
+            database: settings.database.clone(),
+        }
+    }
+    pub fn summary(&self) -> String {
+        match self {
+            Self::BigQuery {
+                project,
+                dataset,
+                maximum_bytes_billed,
+                ..
+            } => {
+                let cap = match maximum_bytes_billed {
+                    Some(bytes) if *bytes >= 1_073_741_824 => {
+                        format!("≤ {:.2} GiB", *bytes as f64 / 1_073_741_824.0)
+                    }
+                    Some(bytes) if *bytes >= 1_048_576 => {
+                        format!("≤ {:.2} MiB", *bytes as f64 / 1_048_576.0)
+                    }
+                    Some(bytes) => format!("≤ {bytes} B"),
+                    None => "No query byte cap".into(),
+                };
+                format!("{cap} · {project}.{dataset}")
+            }
+            Self::Snowflake {
+                database,
+                schema,
+                warehouse,
+                ..
+            } => format!(
+                "{database}.{schema} · {}",
+                if warehouse.is_empty() {
+                    "default warehouse"
+                } else {
+                    warehouse
+                }
+            ),
+            Self::Athena {
+                database,
+                workgroup,
+                ..
+            } => format!("{database} · {workgroup}"),
+        }
+    }
+    pub fn fields(&self) -> Vec<(&'static str, String)> {
+        let value = |text: &str| {
+            if text.is_empty() {
+                "Not specified · server default".into()
+            } else {
+                text.into()
+            }
+        };
+        match self {
+            Self::BigQuery {
+                project,
+                dataset,
+                location,
+                maximum_bytes_billed,
+            } => vec![
+                ("Billing project", value(project)),
+                ("Dataset", value(dataset)),
+                ("Location", value(location)),
+                (
+                    "Maximum billed bytes",
+                    maximum_bytes_billed.map_or_else(
+                        || "No per-query byte cap configured".into(),
+                        |bytes| {
+                            if bytes >= 1_073_741_824 {
+                                format!("{:.2} GiB ({bytes} bytes)", bytes as f64 / 1_073_741_824.0)
+                            } else if bytes >= 1_048_576 {
+                                format!("{:.2} MiB ({bytes} bytes)", bytes as f64 / 1_048_576.0)
+                            } else {
+                                format!("{bytes} bytes")
+                            }
+                        },
+                    ),
+                ),
+            ],
+            Self::Snowflake {
+                database,
+                schema,
+                warehouse,
+                role,
+            } => vec![
+                ("Database", value(database)),
+                ("Schema", value(schema)),
+                ("Warehouse", value(warehouse)),
+                ("Role", value(role)),
+            ],
+            Self::Athena {
+                region,
+                workgroup,
+                catalog,
+                database,
+            } => vec![
+                ("Region", value(region)),
+                ("Workgroup", value(workgroup)),
+                ("Catalog", value(catalog)),
+                ("Database", value(database)),
+            ],
+        }
+    }
+}
+
+pub fn byte_count_label(bytes: u64) -> String {
+    if bytes >= 1_073_741_824 {
+        format!("{:.2} GiB ({bytes} bytes)", bytes as f64 / 1_073_741_824.0)
+    } else if bytes >= 1_048_576 {
+        format!("{:.2} MiB ({bytes} bytes)", bytes as f64 / 1_048_576.0)
+    } else {
+        format!("{bytes} bytes")
+    }
+}
+
+/// Immutable metadata for the completed result that owns it, not current UI settings.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WarehouseExecution {
+    pub context: WarehouseContext,
+    pub provider_id: String,
+    pub returned_location: Option<String>,
+    pub bytes_processed: Option<u64>,
+    pub bytes_billed: Option<u64>,
+    pub bytes_scanned: Option<u64>,
+    pub reused_result: Option<bool>,
+}
+impl WarehouseExecution {
+    pub fn new(context: WarehouseContext, provider_id: String) -> Self {
+        Self {
+            context,
+            provider_id,
+            returned_location: None,
+            bytes_processed: None,
+            bytes_billed: None,
+            bytes_scanned: None,
+            reused_result: None,
+        }
+    }
+}
+
+/// Implemented UI operations, supplied by the driver without querying the server.
+/// Permissions and per-table eligibility can further restrict these capabilities.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ConnectorCapabilities {
+    pub row_edits: bool,
+    pub csv_import: bool,
+    pub full_table_export: bool,
+    pub table_details: bool,
+    pub schema_edits: bool,
+    #[serde(default)]
+    pub index_edits: bool,
+    #[serde(default)]
+    pub table_create: bool,
+    #[serde(default)]
+    pub column_drop: bool,
+}
+impl ConnectorCapabilities {
+    pub const SQLITE: Self = Self {
+        row_edits: true,
+        csv_import: true,
+        full_table_export: true,
+        table_details: true,
+        schema_edits: true,
+        index_edits: true,
+        table_create: false,
+        column_drop: false,
+    };
+    pub const POSTGRES: Self = Self::SQLITE;
+    pub const MYSQL: Self = Self {
+        schema_edits: false,
+        index_edits: false,
+        ..Self::SQLITE
+    };
+    pub fn read_only_reason(self) -> Option<&'static str> {
+        (!self.row_edits).then_some("This connector supports browsing and SQL execution, but not reviewed grid edits. Copy values or export loaded rows instead.")
+    }
+    pub fn export_reason(self) -> &'static str {
+        if self.full_table_export {
+            "Export saved database values using the current filter and sort, across all pages"
+        } else {
+            "Full-table export is unavailable for this connector. Export loaded rows instead; no new query will run."
+        }
+    }
+    pub fn import_reason(self) -> &'static str {
+        if self.csv_import {
+            "Preview and map a CSV file before reviewing the import"
+        } else {
+            "CSV import is unavailable for this connector. SQL execution and loaded-row export remain available."
+        }
+    }
+}
+
 /// A session owns one driver on its worker thread; only owned results cross threads.
 trait Driver: Send {
+    fn capabilities(&self) -> ConnectorCapabilities {
+        ConnectorCapabilities::default()
+    }
     #[cfg(not(target_arch = "wasm32"))]
-    fn postgres_control(&self) -> Option<PostgresControl> { None }
+    fn postgres_control(&self) -> Option<PostgresControl> {
+        None
+    }
 
     fn set_cancellation(&mut self, _cancel: Arc<AtomicBool>) {}
-    fn ensure_connected(&mut self) -> Result<(), String> { Ok(()) }
+    fn ensure_connected(&mut self) -> Result<(), String> {
+        Ok(())
+    }
     fn definition(&mut self, name: &str) -> Result<String, String> {
-        self.objects()?.into_iter().find(|object| object.name == name)
-            .map(|object| object.ddl).filter(|ddl| !ddl.trim().is_empty())
+        self.objects()?
+            .into_iter()
+            .find(|object| object.name == name)
+            .map(|object| object.ddl)
+            .filter(|ddl| !ddl.trim().is_empty())
             .ok_or_else(|| "No definition is available for this object".into())
     }
     fn export_definition(&mut self, name: &str) -> Result<String, String> {
@@ -115,7 +375,9 @@ trait Driver: Send {
         TransactionState::Idle
     }
     fn engine_name(&self) -> &'static str;
-    fn sql_dialect(&self) -> crate::sql::Dialect { crate::sql::Dialect::for_engine(self.engine_name()) }
+    fn sql_dialect(&self) -> crate::sql::Dialect {
+        crate::sql::Dialect::for_engine(self.engine_name())
+    }
     fn objects(&mut self) -> Result<Vec<Object>, String>;
     fn schema_catalog(&self) -> SchemaCatalog {
         SchemaCatalog::default()
@@ -126,7 +388,10 @@ trait Driver: Send {
     fn execute(&mut self, sql: &str, safe: bool, cancel: &AtomicBool) -> ScriptResult;
     fn browse(&mut self, request: &Browse) -> Result<TableData, String>;
     fn table_details(&mut self, table: &str) -> Result<(Vec<Index>, Vec<Object>), String> {
-        let result = self.browse(&Browse { table: table.into(), ..Browse::default() })?;
+        let result = self.browse(&Browse {
+            table: table.into(),
+            ..Browse::default()
+        })?;
         Ok((result.indexes, result.triggers))
     }
     fn validate_export_path(&self, _path: &std::path::Path) -> Result<(), String> {
@@ -142,7 +407,12 @@ trait Driver: Send {
         Err("Full-table export is not supported by this driver".into())
     }
     #[cfg(any(test, target_arch = "wasm32"))]
-    fn export_table_bytes(&mut self, _browse: &Browse, _cancel: &AtomicBool, _format: ExportFormat) -> Result<Vec<u8>, String> {
+    fn export_table_bytes(
+        &mut self,
+        _browse: &Browse,
+        _cancel: &AtomicBool,
+        _format: ExportFormat,
+    ) -> Result<Vec<u8>, String> {
         Err("Browser table export is not supported by this driver".into())
     }
     fn import_csv(
@@ -217,6 +487,12 @@ pub struct Grid {
     pub truncated: bool,
     pub affected: usize,
     pub elapsed: Duration,
+    /// Bounded backend execution details (job ID, scanned bytes, result reuse), never credentials.
+    #[serde(default)]
+    pub execution_note: Option<String>,
+    /// Captured submitted settings and validated provider metadata, retained with pins.
+    #[serde(default)]
+    pub warehouse_execution: Option<Arc<WarehouseExecution>>,
     pub total_rows: Option<RowTotal>,
 }
 
@@ -317,7 +593,13 @@ pub struct Browse {
 }
 
 impl Browse {
-    pub fn page_size(&self) -> usize { if self.limit == 0 { PAGE_SIZE } else { self.limit.clamp(1, 5000) } }
+    pub fn page_size(&self) -> usize {
+        if self.limit == 0 {
+            PAGE_SIZE
+        } else {
+            self.limit.clamp(1, 5000)
+        }
+    }
     /// Header clicks cycle descending, ascending, then the default table order.
     pub fn cycle_sort(&mut self, column: String) {
         self.sort = match self.sort.as_ref() {
@@ -357,9 +639,22 @@ pub enum Command {
     },
     Open(Option<PathBuf>),
     #[cfg(any(test, target_arch = "wasm32"))]
-    OpenBrowserDatabase { name: String, bytes: Vec<u8> },
+    OpenBrowserDatabase {
+        name: String,
+        bytes: Vec<u8>,
+    },
     OpenPostgres(#[serde(with = "unavailable_transport")] crate::connection::PostgresConfig),
+    OpenAthena(#[serde(with = "unavailable_transport")] crate::aws_connection::AthenaConfig),
+    OpenSqlServer(#[serde(with = "unavailable_transport")] crate::sqlserver_connection::Config),
+    OpenJdbc(#[serde(with = "unavailable_transport")] crate::jdbc_connection::Config),
+    OpenWarehouse(
+        #[serde(with = "unavailable_transport")] crate::cloud_warehouse_connection::Config,
+    ),
+    OpenPgCompatible(#[serde(with = "unavailable_transport")] crate::pg_compatible::Config),
+    OpenDuckDb(#[serde(with = "unavailable_transport")] crate::duckdb_connection::Settings),
+    OpenService(#[serde(with = "unavailable_transport")] crate::service_connection::Config),
     OpenMysql(#[serde(with = "unavailable_transport")] crate::connection::MysqlConfig),
+    OpenSingleStore(#[serde(with = "unavailable_transport")] crate::connection::MysqlConfig),
     Query {
         sql: String,
         safe: bool,
@@ -406,7 +701,17 @@ pub enum Command {
 impl Command {
     pub fn replaces_connection(&self) -> bool {
         match self {
-            Self::Open(_) | Self::OpenPostgres(_) | Self::OpenMysql(_) => true,
+            Self::Open(_)
+            | Self::OpenPostgres(_)
+            | Self::OpenMysql(_)
+            | Self::OpenSingleStore(_)
+            | Self::OpenService(_)
+            | Self::OpenAthena(_)
+            | Self::OpenSqlServer(_)
+            | Self::OpenJdbc(_)
+            | Self::OpenWarehouse(_)
+            | Self::OpenPgCompatible(_)
+            | Self::OpenDuckDb(_) => true,
             #[cfg(any(test, target_arch = "wasm32"))]
             Self::OpenBrowserDatabase { .. } => true,
             _ => false,
@@ -416,8 +721,15 @@ impl Command {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub enum Payload {
-    Definition { name: String, sql: String },
-    TableDetails { name: String, indexes: Vec<Index>, triggers: Vec<Object> },
+    Definition {
+        name: String,
+        sql: String,
+    },
+    TableDetails {
+        name: String,
+        indexes: Vec<Index>,
+        triggers: Vec<Object>,
+    },
     Databases(Vec<String>),
     Schema {
         objects: Vec<Object>,
@@ -434,13 +746,18 @@ pub enum Payload {
     },
     Imported(u64),
     ImportTarget(Object),
-    CsvPreview(#[cfg_attr(not(target_arch = "wasm32"), serde(with = "unavailable_transport"))] csv_preview::Preview),
+    CsvPreview(
+        #[cfg_attr(not(target_arch = "wasm32"), serde(with = "unavailable_transport"))]
+        csv_preview::Preview,
+    ),
     Planned(ChangePlan),
     Applied {
         refreshed: Option<Result<Vec<RefreshedRow>, String>>,
         objects: Option<Result<Vec<Object>, String>>,
     },
     Connected {
+        capabilities: ConnectorCapabilities,
+        context: Option<WarehouseContext>,
         dialect: crate::sql::Dialect,
         engine: String,
         label: String,
@@ -455,7 +772,8 @@ pub enum Payload {
         schemas: SchemaCatalog,
     },
     Table {
-        details_loaded: bool,        sql: String,
+        details_loaded: bool,
+        sql: String,
         parameters: Vec<Value>,
         grid: Grid,
         columns: Vec<Column>,
@@ -465,7 +783,10 @@ pub enum Payload {
     },
     Exported(PathBuf),
     #[cfg(target_arch = "wasm32")]
-    Download { bytes: Vec<u8>, format: ExportFormat },
+    Download {
+        bytes: Vec<u8>,
+        format: ExportFormat,
+    },
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -509,16 +830,27 @@ impl Worker {
                 let mut connection = None;
                 while let Ok(command) = commands.recv() {
                     let operation = telemetry.begin();
-                    let stream_scope = matches!(command, Command::Query { .. } | Command::Browse(_)).then(|| {
-                        let ctx = ctx.clone();
-                        progressive::Scope::enter(snapshots.clone(), Arc::new(move || ctx.request_repaint_of(viewport_id)))
-                    });
+                    let stream_scope =
+                        matches!(command, Command::Query { .. } | Command::Browse(_)).then(|| {
+                            let ctx = ctx.clone();
+                            progressive::Scope::enter(
+                                snapshots.clone(),
+                                Arc::new(move || ctx.request_repaint_of(viewport_id)),
+                            )
+                        });
                     let result = handle(&mut connection, command, &stop);
                     drop(stream_scope);
                     snapshots.take();
-                    *control_status.lock().unwrap() = connection.as_ref().and_then(|driver| driver.postgres_control());
-                    transaction_status.store(connection.as_mut().map_or(TransactionState::Idle,
-                        |driver| driver.transaction_state()) as u8, Ordering::Release);
+                    *control_status.lock().unwrap() = connection
+                        .as_ref()
+                        .and_then(|driver| driver.postgres_control());
+                    transaction_status.store(
+                        connection
+                            .as_mut()
+                            .map_or(TransactionState::Idle, |driver| driver.transaction_state())
+                            as u8,
+                        Ordering::Release,
+                    );
                     drop(operation);
                     if results.send(result).is_err() {
                         break;
@@ -538,10 +870,16 @@ impl Worker {
         }
     }
 
-    pub(crate) fn take_progressive(&self) -> Option<Arc<Grid>> { self.progressive.take() }
+    pub(crate) fn take_progressive(&self) -> Option<Arc<Grid>> {
+        self.progressive.take()
+    }
 
-    pub(crate) fn postgres_control(&self) -> Option<PostgresControl> { self.control.lock().unwrap().clone() }
-    pub(crate) fn take_notice(&self) -> Option<String> { self.progress.take_notice() }
+    pub(crate) fn postgres_control(&self) -> Option<PostgresControl> {
+        self.control.lock().unwrap().clone()
+    }
+    pub(crate) fn take_notice(&self) -> Option<String> {
+        self.progress.take_notice()
+    }
 
     pub fn transaction_state(&self) -> TransactionState {
         match self.transaction.load(Ordering::Acquire) {
@@ -576,7 +914,42 @@ impl Worker {
 fn query_needs_catalog_refresh(sql: &str, dialect: crate::sql::Dialect) -> bool {
     let ranges = match dialect {
         crate::sql::Dialect::Sqlite => crate::sql::statements(sql),
+        crate::sql::Dialect::SqlServer => {
+            let parsed =
+                sqlparser::parser::Parser::parse_sql(&sqlparser::dialect::MsSqlDialect {}, sql);
+            return parsed.map_or(true, |statements| statements.iter().any(|statement| !matches!(statement, sqlparser::ast::Statement::Query(query) if !query.to_string().to_ascii_uppercase().contains(" INTO "))));
+        }
         crate::sql::Dialect::Mysql(mode) => match crate::sql::mysql::ranges(sql, mode, true) {
+            Ok(ranges) => ranges,
+            Err(_) => return true,
+        },
+        crate::sql::Dialect::ClickHouse => {
+            if crate::sql::clickhouse::ranges(sql, true).is_err() {
+                return true;
+            }
+            return sqlparser::parser::Parser::parse_sql(
+                &sqlparser::dialect::ClickHouseDialect {},
+                sql,
+            )
+            .map_or(true, |statements| {
+                statements
+                    .iter()
+                    .any(|statement| !matches!(statement, sqlparser::ast::Statement::Query(_)))
+            });
+        }
+        crate::sql::Dialect::Oracle => match crate::sql::oracle::ranges(sql, true) {
+            Ok(ranges) => ranges,
+            Err(_) => return true,
+        },
+        crate::sql::Dialect::BigQuery => match crate::sql::bigquery::ranges(sql, true) {
+            Ok(ranges) => ranges,
+            Err(_) => return true,
+        },
+        crate::sql::Dialect::Snowflake => match crate::sql::snowflake::ranges(sql, true) {
+            Ok(ranges) => ranges,
+            Err(_) => return true,
+        },
+        crate::sql::Dialect::Redshift => match crate::sql::redshift_statements(sql) {
             Ok(ranges) => ranges,
             Err(_) => return true,
         },
@@ -645,17 +1018,38 @@ fn handle(
     command: Command,
     cancel: &Arc<AtomicBool>,
 ) -> Result<Payload, String> {
+    let context = match &command {
+        Command::OpenWarehouse(config) => Some(WarehouseContext::warehouse(&config.settings)),
+        Command::OpenAthena(config) => Some(WarehouseContext::athena(&config.settings)),
+        _ => None,
+    };
     if command.replaces_connection()
-        && connection.as_mut().is_some_and(|driver| driver.transaction_state().blocks_replacement()) {
-        return Err("Finish the SQL transaction with COMMIT or ROLLBACK before switching connections.".into());
+        && connection
+            .as_mut()
+            .is_some_and(|driver| driver.transaction_state().blocks_replacement())
+    {
+        return Err(
+            "Finish the SQL transaction with COMMIT or ROLLBACK before switching connections."
+                .into(),
+        );
     }
     #[cfg(any(test, target_arch = "wasm32"))]
     if let Command::OpenBrowserDatabase { name, bytes } = command {
-        let mut driver: Box<dyn Driver> = Box::new(sqlite::SqliteDriver::open_bytes(&bytes, cancel.clone())?);
+        let mut driver: Box<dyn Driver> =
+            Box::new(sqlite::SqliteDriver::open_bytes(&bytes, cancel.clone())?);
         let objects = driver.objects()?;
         let schemas = driver.schema_catalog();
         *connection = Some(driver);
-        return Ok(Payload::Connected { dialect: crate::sql::Dialect::Sqlite, engine: "SQLite".into(), label: format!("{name} · browser copy"), database: None, objects, schemas });
+        return Ok(Payload::Connected {
+            context,
+            capabilities: ConnectorCapabilities::SQLITE,
+            dialect: crate::sql::Dialect::Sqlite,
+            engine: "SQLite".into(),
+            label: format!("{name} · browser copy"),
+            database: None,
+            objects,
+            schemas,
+        });
     }
     if let Command::Open(path) = command {
         let mut driver: Box<dyn Driver> =
@@ -664,12 +1058,15 @@ fn handle(
         let schemas = driver.schema_catalog();
         let engine = driver.engine_name().to_owned();
         let dialect = driver.sql_dialect();
+        let capabilities = driver.capabilities();
         let label = path
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| "Studio demo · in memory".into());
         // Replace the current session only after the candidate is fully usable.
         *connection = Some(driver);
         return Ok(Payload::Connected {
+            context,
+            capabilities,
             dialect,
             engine,
             label,
@@ -679,7 +1076,19 @@ fn handle(
         });
     }
     #[cfg(target_arch = "wasm32")]
-    if matches!(&command, Command::OpenPostgres(_) | Command::OpenMysql(_)) {
+    if matches!(
+        &command,
+        Command::OpenPostgres(_)
+            | Command::OpenMysql(_)
+            | Command::OpenSingleStore(_)
+            | Command::OpenService(_)
+            | Command::OpenAthena(_)
+            | Command::OpenSqlServer(_)
+            | Command::OpenJdbc(_)
+            | Command::OpenWarehouse(_)
+            | Command::OpenPgCompatible(_)
+            | Command::OpenDuckDb(_)
+    ) {
         return Err("Direct server connections require the desktop app.".into());
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -690,9 +1099,12 @@ fn handle(
         let schemas = driver.schema_catalog();
         let engine = driver.engine_name().to_owned();
         let dialect = driver.sql_dialect();
+        let capabilities = driver.capabilities();
         let label = config.label();
         *connection = Some(driver);
         return Ok(Payload::Connected {
+            context,
+            capabilities,
             dialect,
             engine,
             label,
@@ -703,18 +1115,259 @@ fn handle(
     }
     #[cfg(not(target_arch = "wasm32"))]
     if let Command::OpenMysql(config) = command {
-        if cancel.load(Ordering::Acquire) { return Err("Connection cancelled".into()); }
+        if cancel.load(Ordering::Acquire) {
+            return Err("Connection cancelled".into());
+        }
         let mut driver = mysql::open(&config, cancel)?;
         driver.set_cancellation(cancel.clone());
         let objects = driver.objects()?;
         let schemas = driver.schema_catalog();
         let engine = driver.engine_name().to_owned();
         let dialect = driver.sql_dialect();
+        let capabilities = driver.capabilities();
         let database = schemas.selected.clone();
         let label = config.to_string();
-        if cancel.load(Ordering::Acquire) { return Err("Connection cancelled".into()); }
+        if cancel.load(Ordering::Acquire) {
+            return Err("Connection cancelled".into());
+        }
         *connection = Some(driver);
-        return Ok(Payload::Connected { dialect, engine, label, database, objects, schemas });
+        return Ok(Payload::Connected {
+            context,
+            capabilities,
+            dialect,
+            engine,
+            label,
+            database,
+            objects,
+            schemas,
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Command::OpenSingleStore(config) = command {
+        if cancel.load(Ordering::Acquire) {
+            return Err("Connection cancelled".into());
+        }
+        let mut driver = mysql::singlestore::open(&config, cancel.clone())?;
+        driver.set_cancellation(cancel.clone());
+        let objects = driver.objects()?;
+        let schemas = driver.schema_catalog();
+        let engine = driver.engine_name().to_owned();
+        let dialect = driver.sql_dialect();
+        let capabilities = driver.capabilities();
+        let database = schemas.selected.clone();
+        let label = config.to_string();
+        if cancel.load(Ordering::Acquire) {
+            return Err("Connection cancelled".into());
+        }
+        *connection = Some(driver);
+        return Ok(Payload::Connected {
+            context,
+            capabilities,
+            dialect,
+            engine,
+            label,
+            database,
+            objects,
+            schemas,
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Command::OpenAthena(config) = command {
+        let label = format!(
+            "Amazon Athena · {} · {}",
+            config.settings.aws.region, config.settings.workgroup
+        );
+        let database = Some(config.settings.database.clone());
+        let mut driver: Box<dyn Driver> =
+            Box::new(athena::AthenaDriver::open(config, cancel.clone())?);
+        let objects = driver.objects()?;
+        let schemas = driver.schema_catalog();
+        let engine = driver.engine_name().to_owned();
+        let dialect = driver.sql_dialect();
+        let capabilities = driver.capabilities();
+        if cancel.load(Ordering::Acquire) {
+            return Err("Connection cancelled".into());
+        }
+        *connection = Some(driver);
+        return Ok(Payload::Connected {
+            context,
+            capabilities,
+            dialect,
+            engine,
+            label,
+            database,
+            objects,
+            schemas,
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Command::OpenJdbc(config) = command {
+        let label = format!(
+            "{} · {}:{}/{}",
+            config.settings.engine.label(),
+            config.settings.host,
+            config.settings.port,
+            config.settings.database
+        );
+        let database = Some(config.settings.database.clone());
+        let mut driver: Box<dyn Driver> = Box::new(jdbc::JdbcDriver::open(config, cancel.clone())?);
+        let objects = driver.objects()?;
+        let schemas = driver.schema_catalog();
+        let engine = driver.engine_name().to_owned();
+        let dialect = driver.sql_dialect();
+        let capabilities = driver.capabilities();
+        if cancel.load(Ordering::Acquire) {
+            return Err("Connection cancelled".into());
+        }
+        *connection = Some(driver);
+        return Ok(Payload::Connected {
+            context,
+            capabilities,
+            dialect,
+            engine,
+            label,
+            database,
+            objects,
+            schemas,
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Command::OpenSqlServer(config) = command {
+        let label = config.settings.label();
+        let database = Some(config.settings.database.clone());
+        let mut driver: Box<dyn Driver> =
+            Box::new(sqlserver::SqlServerDriver::open(config, cancel.clone())?);
+        let objects = driver.objects()?;
+        let schemas = driver.schema_catalog();
+        let engine = driver.engine_name().to_owned();
+        let dialect = driver.sql_dialect();
+        let capabilities = driver.capabilities();
+        if cancel.load(Ordering::Acquire) {
+            return Err("Connection cancelled".into());
+        }
+        *connection = Some(driver);
+        return Ok(Payload::Connected {
+            context,
+            capabilities,
+            dialect,
+            engine,
+            label,
+            database,
+            objects,
+            schemas,
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Command::OpenWarehouse(config) = command {
+        let label = format!(
+            "{} · {}",
+            config.settings.engine.label(),
+            config.settings.database
+        );
+        let database = Some(config.settings.database.clone());
+        let mut driver: Box<dyn Driver> = Box::new(cloud_warehouse::CloudWarehouseDriver::open(
+            config,
+            cancel.clone(),
+        )?);
+        let objects = driver.objects()?;
+        let schemas = driver.schema_catalog();
+        let engine = driver.engine_name().to_owned();
+        let dialect = driver.sql_dialect();
+        let capabilities = driver.capabilities();
+        if cancel.load(Ordering::Acquire) {
+            return Err("Connection cancelled".into());
+        }
+        *connection = Some(driver);
+        return Ok(Payload::Connected {
+            context,
+            capabilities,
+            dialect,
+            engine,
+            label,
+            database,
+            objects,
+            schemas,
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Command::OpenPgCompatible(config) = command {
+        let label = format!("{} · {}", config.engine.label(), config.connection.label());
+        let database = Some(config.connection.database.clone());
+        let mut driver: Box<dyn Driver> = Box::new(postgres::compatible::CompatibleDriver::open(
+            config,
+            cancel.clone(),
+        )?);
+        let objects = driver.objects()?;
+        let schemas = driver.schema_catalog();
+        let engine = driver.engine_name().to_owned();
+        let dialect = driver.sql_dialect();
+        let capabilities = driver.capabilities();
+        if cancel.load(Ordering::Acquire) {
+            return Err("Connection cancelled".into());
+        }
+        *connection = Some(driver);
+        return Ok(Payload::Connected {
+            context,
+            capabilities,
+            dialect,
+            engine,
+            label,
+            database,
+            objects,
+            schemas,
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Command::OpenDuckDb(config) = command {
+        let label = config.path.display().to_string();
+        let database = None;
+        let mut driver: Box<dyn Driver> =
+            Box::new(duckdb::DuckDbDriver::open(config, cancel.clone())?);
+        let objects = driver.objects()?;
+        let schemas = driver.schema_catalog();
+        let engine = driver.engine_name().to_owned();
+        let dialect = driver.sql_dialect();
+        let capabilities = driver.capabilities();
+        if cancel.load(Ordering::Acquire) {
+            return Err("Connection cancelled".into());
+        }
+        *connection = Some(driver);
+        return Ok(Payload::Connected {
+            context,
+            capabilities,
+            dialect,
+            engine,
+            label,
+            database,
+            objects,
+            schemas,
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Command::OpenService(config) = command {
+        let label = config.settings.label();
+        let database = Some(config.settings.database.clone());
+        let mut driver: Box<dyn Driver> =
+            Box::new(service_sql::ServiceSqlDriver::open(config, cancel.clone())?);
+        let objects = driver.objects()?;
+        let schemas = driver.schema_catalog();
+        let engine = driver.engine_name().to_owned();
+        let dialect = driver.sql_dialect();
+        let capabilities = driver.capabilities();
+        if cancel.load(Ordering::Acquire) {
+            return Err("Connection cancelled".into());
+        }
+        *connection = Some(driver);
+        return Ok(Payload::Connected {
+            context,
+            capabilities,
+            dialect,
+            engine,
+            label,
+            database,
+            objects,
+            schemas,
+        });
     }
     if let Command::PreviewCsv {
         path,
@@ -765,10 +1418,7 @@ fn handle(
     driver.ensure_connected()?;
     match command {
         Command::Query { sql, safe } => {
-            let refresh = query_needs_catalog_refresh(
-                &sql,
-                driver.sql_dialect(),
-            );
+            let refresh = query_needs_catalog_refresh(&sql, driver.sql_dialect());
             let report = driver.execute(&sql, safe, cancel);
             cancel.store(false, Ordering::Relaxed);
             Ok(Payload::Query {
@@ -860,16 +1510,32 @@ fn handle(
             })
         }
         Command::Browse(browse) => driver.browse(&browse).map(Payload::from),
-        Command::Plan(changes) => driver.plan(&changes).map(Payload::Planned),
+        Command::Plan(changes) => {
+            let capabilities = driver.capabilities();
+            if changes.iter().any(|c| {
+                matches!(c, Change::CreateTable { .. }) && !capabilities.table_create
+                    || matches!(c, Change::DropColumn { .. }) && !capabilities.column_drop
+            }) {
+                return Err(
+                    "This connector does not support these reviewed schema operations.".into(),
+                );
+            }
+            driver.plan(&changes).map(Payload::Planned)
+        }
         Command::Apply(plan) => {
             driver.apply(&plan)?;
             // A metadata refresh failure must never turn a committed batch into
             // a retryable save failure: repeating it could duplicate mutations.
             cancel.store(false, Ordering::Relaxed);
-            let refreshed = plan.refresh_results.then(|| read_saved_rows(driver.as_mut(), &plan));
+            let refreshed = plan
+                .refresh_results
+                .then(|| read_saved_rows(driver.as_mut(), &plan));
             Ok(Payload::Applied {
                 refreshed,
-                objects: plan.statements.iter().any(|statement| statement.expected_rows.is_none())
+                objects: plan
+                    .statements
+                    .iter()
+                    .any(|statement| statement.expected_rows.is_none())
                     .then(|| driver.objects()),
             })
         }
@@ -879,7 +1545,15 @@ fn handle(
         | Command::SaveScript { .. }
         | Command::Open(_)
         | Command::OpenPostgres(_)
+        | Command::OpenSqlServer(_)
+        | Command::OpenJdbc(_)
+        | Command::OpenWarehouse(_)
+        | Command::OpenPgCompatible(_)
+        | Command::OpenDuckDb(_)
+        | Command::OpenAthena(_)
+        | Command::OpenService(_)
         | Command::OpenMysql(_)
+        | Command::OpenSingleStore(_)
         | Command::Export { .. }
         | Command::PreviewCsv { .. } => unreachable!(),
     }
@@ -898,9 +1572,13 @@ pub fn display(value: &Value) -> String {
 /// Text preview only: the value remains binary for editing, predicates and export.
 pub(crate) fn readable_binary(bytes: &[u8]) -> Option<&str> {
     // Avoid repeatedly scanning arbitrarily large binary payloads while painting.
-    if bytes.is_empty() || bytes.len() > 65536 { return None; }
+    if bytes.is_empty() || bytes.len() > 65536 {
+        return None;
+    }
     let text = std::str::from_utf8(bytes).ok()?;
-    text.chars().all(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t')).then_some(text)
+    text.chars()
+        .all(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t'))
+        .then_some(text)
 }
 
 /// Copy the complete displayed value. Binary values stay binary internally;
@@ -909,10 +1587,14 @@ pub(crate) fn readable_binary(bytes: &[u8]) -> Option<&str> {
 pub fn clipboard_text(value: &Value) -> String {
     match value {
         Value::Blob(bytes) => {
-            if let Some(text) = readable_binary(bytes) { return text.to_owned(); }
+            if let Some(text) = readable_binary(bytes) {
+                return text.to_owned();
+            }
             use std::fmt::Write;
             let mut output = String::with_capacity(bytes.len().saturating_mul(2));
-            for byte in bytes { write!(output, "{byte:02x}").expect("writing into String"); }
+            for byte in bytes {
+                write!(output, "{byte:02x}").expect("writing into String");
+            }
             output
         }
         _ => display(value),
@@ -945,11 +1627,20 @@ mod binary_preview_tests {
         assert_eq!(preview(&value, 4096), hash);
         assert_eq!(clipboard_text(&value), hash);
         assert_eq!(clipboard_text(&Value::Blob(vec![0, 255, 10])), "00ff0a");
-        assert_eq!(clipboard_text(&Value::Text("日本語".repeat(5000))), "日本語".repeat(5000));
+        assert_eq!(
+            clipboard_text(&Value::Text("日本語".repeat(5000))),
+            "日本語".repeat(5000)
+        );
         assert!(matches!(&value, Value::Blob(bytes) if bytes == hash.as_bytes()));
-        assert_eq!(preview(&Value::Blob("日本語".as_bytes().to_vec()), 2), "日本…");
+        assert_eq!(
+            preview(&Value::Blob("日本語".as_bytes().to_vec()), 2),
+            "日本…"
+        );
         assert_eq!(preview(&Value::Blob(vec![0, 255]), 4096), "BLOB · 2 bytes");
-        assert_eq!(preview(&Value::Blob(b"text\0binary".to_vec()), 4096), "BLOB · 11 bytes");
+        assert_eq!(
+            preview(&Value::Blob(b"text\0binary".to_vec()), 4096),
+            "BLOB · 11 bytes"
+        );
     }
 }
 
@@ -1284,10 +1975,16 @@ mod worker_tests {
         let cancel = Arc::new(AtomicBool::new(false));
         for expected_rows in [Some(1), None] {
             let plan = ChangePlan {
-                statements: vec![PlannedStatement { sql: String::new(), parameters: vec![], expected_rows }],
+                statements: vec![PlannedStatement {
+                    sql: String::new(),
+                    parameters: vec![],
+                    expected_rows,
+                }],
                 ..Default::default()
             };
-            let Payload::Applied { objects, .. } = handle(&mut driver, Command::Apply(plan), &cancel).unwrap() else {
+            let Payload::Applied { objects, .. } =
+                handle(&mut driver, Command::Apply(plan), &cancel).unwrap()
+            else {
                 panic!("expected applied changes");
             };
             assert_eq!(objects.is_some(), expected_rows.is_none());
@@ -1582,6 +2279,14 @@ mod worker_tests {
 /// Immutable review data: execution uses these exact statements and parameters.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Change {
+    CreateTable {
+        table: String,
+        definition: TableDefinition,
+    },
+    DropColumn {
+        table: String,
+        column: String,
+    },
     /// Omitted fields use database defaults; explicit Value::Null remains NULL.
     /// Each entry represents a distinct row, including identical entries.
     InsertRow {
@@ -1631,7 +2336,9 @@ pub enum Change {
 impl Change {
     pub fn table(&self) -> &str {
         match self {
-            Self::InsertRow { table, .. }
+            Self::CreateTable { table, .. }
+            | Self::DropColumn { table, .. }
+            | Self::InsertRow { table, .. }
             | Self::DeleteRow { table, .. }
             | Self::CreateIndex { table, .. }
             | Self::DropIndex { table, .. }
@@ -1664,28 +2371,49 @@ pub struct ChangePlan {
 impl ChangePlan {
     /// Batch adjacent deletes only, preserving operation order and every locked
     /// original-row check. Bound SQL size, expression depth and parameter count.
-    fn push_delete(&mut self, table: &str, batch: bool, predicate: impl FnOnce(&mut Vec<Value>) -> Result<String, String>) -> Result<(), String> {
+    fn push_delete(
+        &mut self,
+        table: &str,
+        batch: bool,
+        predicate: impl FnOnce(&mut Vec<Value>) -> Result<String, String>,
+    ) -> Result<(), String> {
         let prefix = format!("DELETE FROM {table} WHERE ");
         let previous = self.statements.last().filter(|s| {
-            batch && s.sql.starts_with(&prefix) && s.expected_rows.is_some_and(|n| n < 128)
-                && s.parameters.len() < 512 && s.sql.len() < 64 * 1024
+            batch
+                && s.sql.starts_with(&prefix)
+                && s.expected_rows.is_some_and(|n| n < 128)
+                && s.parameters.len() < 512
+                && s.sql.len() < 64 * 1024
         });
         let mut parameters = previous.map_or_else(Vec::new, |s| s.parameters.clone());
         let condition = predicate(&mut parameters)?;
         if previous.is_some() {
             let index = self.statements.len() - 1;
-            for check in self.preconditions.iter_mut().rev().take_while(|c| c.before_statement == index + 1) {
+            for check in self
+                .preconditions
+                .iter_mut()
+                .rev()
+                .take_while(|c| c.before_statement == index + 1)
+            {
                 check.before_statement = index;
             }
             let statement = &mut self.statements[index];
             let old = statement.sql.trim_end_matches(';');
             let old_predicate = &old[prefix.len()..];
-            let old_predicate = if statement.expected_rows == Some(1) { format!("({old_predicate})") } else { old_predicate.to_owned() };
+            let old_predicate = if statement.expected_rows == Some(1) {
+                format!("({old_predicate})")
+            } else {
+                old_predicate.to_owned()
+            };
             statement.sql = format!("{prefix}{old_predicate} OR ({condition});");
             statement.parameters = parameters;
             statement.expected_rows = statement.expected_rows.map(|n| n + 1);
         } else {
-            self.statements.push(PlannedStatement { sql: format!("{prefix}{condition};"), parameters, expected_rows: Some(1) });
+            self.statements.push(PlannedStatement {
+                sql: format!("{prefix}{condition};"),
+                parameters,
+                expected_rows: Some(1),
+            });
         }
         Ok(())
     }
@@ -1701,6 +2429,14 @@ pub struct PlannedStatement {
     pub sql: String,
     pub parameters: Vec<Value>,
     pub expected_rows: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TableDefinition {
+    pub schema: String,
+    pub name: String,
+    pub columns: Vec<ColumnDefinition>,
+    pub primary_key: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -1779,10 +2515,14 @@ mod row_total_tests {
 // Keep every enum discriminant stable, including native-only operations.
 mod unavailable_transport {
     pub fn serialize<T, S: serde::Serializer>(_: &T, _: S) -> Result<S::Ok, S::Error> {
-        Err(serde::ser::Error::custom("This operation requires the desktop app"))
+        Err(serde::ser::Error::custom(
+            "This operation requires the desktop app",
+        ))
     }
     pub fn deserialize<'de, T, D: serde::Deserializer<'de>>(_: D) -> Result<T, D::Error> {
-        Err(serde::de::Error::custom("This operation requires the desktop app"))
+        Err(serde::de::Error::custom(
+            "This operation requires the desktop app",
+        ))
     }
 }
 
@@ -1790,7 +2530,7 @@ mod unavailable_transport {
 mod browser_database_tests {
     use super::*;
     fn fixture() -> Vec<u8> {
-        let source = rusqlite::Connection::open_in_memory().unwrap();
+        let mut source = rusqlite::Connection::open_in_memory().unwrap();
         source.execute_batch("CREATE TABLE imported(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO imported VALUES(1,'original');").unwrap();
         source.serialize(rusqlite::MAIN_DB).unwrap().to_vec()
     }
@@ -1800,31 +2540,114 @@ mod browser_database_tests {
         let original = bytes.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let mut connection = None;
-        let result = handle(&mut connection, Command::OpenBrowserDatabase { name: "fixture.sqlite".into(), bytes }, &cancel).unwrap();
+        let result = handle(
+            &mut connection,
+            Command::OpenBrowserDatabase {
+                name: "fixture.sqlite".into(),
+                bytes,
+            },
+            &cancel,
+        )
+        .unwrap();
         assert!(matches!(result, Payload::Connected { .. }));
         let driver = connection.as_mut().unwrap();
-        assert!(driver.execute("UPDATE imported SET name='changed';", false, &cancel).error.is_none());
-        for invalid in [b"not sqlite".to_vec(), original[..100].to_vec(), vec![0; 8 * 1024 * 1024 + 1]] {
-            assert!(handle(&mut connection, Command::OpenBrowserDatabase { name: "invalid".into(), bytes: invalid }, &cancel).is_err());
+        assert!(
+            driver
+                .execute("UPDATE imported SET name='changed';", false, &cancel)
+                .error
+                .is_none()
+        );
+        for invalid in [
+            b"not sqlite".to_vec(),
+            original[..100].to_vec(),
+            vec![0; 8 * 1024 * 1024 + 1],
+        ] {
+            assert!(
+                handle(
+                    &mut connection,
+                    Command::OpenBrowserDatabase {
+                        name: "invalid".into(),
+                        bytes: invalid
+                    },
+                    &cancel
+                )
+                .is_err()
+            );
         }
-        let mut wal = original.clone(); wal[18] = 2; wal[19] = 2;
-        assert!(handle(&mut connection, Command::OpenBrowserDatabase { name: "wal".into(), bytes: wal }, &cancel).err().unwrap().contains("WAL"));
-        let report = connection.as_mut().unwrap().execute("SELECT name FROM imported", false, &cancel);
+        let mut wal = original.clone();
+        wal[18] = 2;
+        wal[19] = 2;
+        assert!(
+            handle(
+                &mut connection,
+                Command::OpenBrowserDatabase {
+                    name: "wal".into(),
+                    bytes: wal
+                },
+                &cancel
+            )
+            .err()
+            .unwrap()
+            .contains("WAL")
+        );
+        let report =
+            connection
+                .as_mut()
+                .unwrap()
+                .execute("SELECT name FROM imported", false, &cancel);
         assert_eq!(report.grids[0].rows[0][0], Value::Text("changed".into()));
-        assert!(connection.as_mut().unwrap().execute("BEGIN", false, &cancel).error.is_none());
-        assert!(handle(&mut connection, Command::OpenBrowserDatabase { name: "replacement".into(), bytes: original.clone() }, &cancel).is_err());
-        assert!(connection.as_mut().unwrap().execute("ROLLBACK", false, &cancel).error.is_none());
+        assert!(
+            connection
+                .as_mut()
+                .unwrap()
+                .execute("BEGIN", false, &cancel)
+                .error
+                .is_none()
+        );
+        assert!(
+            handle(
+                &mut connection,
+                Command::OpenBrowserDatabase {
+                    name: "replacement".into(),
+                    bytes: original.clone()
+                },
+                &cancel
+            )
+            .is_err()
+        );
+        assert!(
+            connection
+                .as_mut()
+                .unwrap()
+                .execute("ROLLBACK", false, &cancel)
+                .error
+                .is_none()
+        );
         let mut fresh = sqlite::SqliteDriver::open_bytes(&original, cancel.clone()).unwrap();
-        assert_eq!(fresh.execute("SELECT name FROM imported", false, &cancel).grids[0].rows[0][0], Value::Text("original".into()));
+        assert_eq!(
+            fresh
+                .execute("SELECT name FROM imported", false, &cancel)
+                .grids[0]
+                .rows[0][0],
+            Value::Text("original".into())
+        );
     }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-pub(crate) fn probe_mysql(config: &crate::connection::MysqlConfig, cancel: &AtomicBool) -> Result<(), String> {
-    if cancel.load(Ordering::Acquire) { return Err("Connection test cancelled".into()); }
+pub(crate) fn probe_mysql(
+    config: &crate::connection::MysqlConfig,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    if cancel.load(Ordering::Acquire) {
+        return Err("Connection test cancelled".into());
+    }
     let mut driver = mysql::open(config, cancel)?;
     let report = driver.execute("SELECT 1", false, cancel);
-    match report.error { Some(error) => Err(error), None => Ok(()) }
+    match report.error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
 }
 
 /// At most 64 rows per bound read, safely below SQLite compound-select and
@@ -1853,7 +2676,11 @@ impl ChangePlan {
                 && batch.parameters.len() < 400
         });
         let index = index.unwrap_or_else(|| {
-            self.readbacks.push(RowReadback { table: table.into(), columns, ..Default::default() });
+            self.readbacks.push(RowReadback {
+                table: table.into(),
+                columns,
+                ..Default::default()
+            });
             self.readbacks.len() - 1
         });
         &mut self.readbacks[index]
@@ -1861,7 +2688,9 @@ impl ChangePlan {
 }
 impl RowReadback {
     fn push(&mut self, original: &[Value], table_sql: &str, predicate: &str) {
-        if !self.sql.is_empty() { self.sql.push_str(" UNION ALL "); }
+        if !self.sql.is_empty() {
+            self.sql.push_str(" UNION ALL ");
+        }
         let mysql = table_sql.starts_with('`');
         let quote = if mysql { '`' } else { '"' };
         let projection = self
@@ -1885,16 +2714,28 @@ impl RowReadback {
         self.originals.push(original.to_vec());
     }
 }
-fn read_saved_rows(driver: &mut dyn Driver, plan: &ChangePlan) -> Result<Vec<RefreshedRow>, String> {
+fn read_saved_rows(
+    driver: &mut dyn Driver,
+    plan: &ChangePlan,
+) -> Result<Vec<RefreshedRow>, String> {
     let mut remaining = BYTE_LIMIT;
     let mut result = Vec::new();
-    if plan.readbacks.iter().map(|batch| batch.originals.len()).sum::<usize>() > QUERY_LIMIT {
+    if plan
+        .readbacks
+        .iter()
+        .map(|batch| batch.originals.len())
+        .sum::<usize>()
+        > QUERY_LIMIT
+    {
         return Err("Too many saved rows to refresh automatically. Rerun the query.".into());
     }
     for batch in &plan.readbacks {
         let grid = driver.readback(batch, remaining)?;
         if grid.truncated || grid.columns.get(1..) != Some(batch.columns.as_slice()) {
-            return Err("Saved rows exceeded the refresh limit or their columns changed. Rerun the query.".into());
+            return Err(
+                "Saved rows exceeded the refresh limit or their columns changed. Rerun the query."
+                    .into(),
+            );
         }
         let mut seen = vec![false; batch.originals.len()];
         for mut row in grid.rows {
@@ -1902,7 +2743,9 @@ fn read_saved_rows(driver: &mut dyn Driver, plan: &ChangePlan) -> Result<Vec<Ref
                 return Err("Invalid saved-row identity".into());
             };
             let index = usize::try_from(*index).map_err(|_| "Invalid saved-row identity")?;
-            if index >= seen.len() || seen[index] { return Err("Saved-row identity changed. Rerun the query.".into()); }
+            if index >= seen.len() || seen[index] {
+                return Err("Saved-row identity changed. Rerun the query.".into());
+            }
             seen[index] = true;
             row.remove(0);
             let bytes = row
@@ -1933,15 +2776,251 @@ fn read_saved_rows(driver: &mut dyn Driver, plan: &ChangePlan) -> Result<Vec<Ref
 }
 
 /// Validate a named result snapshot against fresh metadata, preserving result order.
-fn projected_columns<T: Clone>(columns: &[T], names: Option<&[String]>, name: impl Fn(&T) -> &str, primary: impl Fn(&T) -> bool) -> Result<Vec<T>, String> {
-    let Some(names) = names else { return Ok(columns.to_vec()); };
+fn projected_columns<T: Clone>(
+    columns: &[T],
+    names: Option<&[String]>,
+    name: impl Fn(&T) -> &str,
+    primary: impl Fn(&T) -> bool,
+) -> Result<Vec<T>, String> {
+    let Some(names) = names else {
+        return Ok(columns.to_vec());
+    };
     let mut seen = std::collections::HashSet::new();
-    let selected = names.iter().map(|n| {
-        if !seen.insert(n) { return Err("Duplicate result columns cannot be edited".to_owned()); }
-        columns.iter().find(|column| name(column) == n).cloned().ok_or_else(|| "Result columns changed. Run the query again.".to_owned())
-    }).collect::<Result<Vec<_>, _>>()?;
-    if !columns.iter().any(&primary) || columns.iter().filter(|column| primary(column)).any(|key| !selected.iter().any(|column| name(column) == name(key))) {
+    let selected = names
+        .iter()
+        .map(|n| {
+            if !seen.insert(n) {
+                return Err("Duplicate result columns cannot be edited".to_owned());
+            }
+            columns
+                .iter()
+                .find(|column| name(column) == n)
+                .cloned()
+                .ok_or_else(|| "Result columns changed. Run the query again.".to_owned())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if !columns.iter().any(&primary)
+        || columns
+            .iter()
+            .filter(|column| primary(column))
+            .any(|key| !selected.iter().any(|column| name(column) == name(key)))
+    {
         return Err("Include every primary-key column in the query result before editing.".into());
     }
     Ok(selected)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn probe_service(
+    config: crate::service_connection::Config,
+    cancel: &Arc<AtomicBool>,
+) -> Result<(), String> {
+    if cancel.load(Ordering::Acquire) {
+        return Err("Connection test cancelled".into());
+    }
+    let mut driver = service_sql::ServiceSqlDriver::open(config, cancel.clone())?;
+    driver.objects()?;
+    if cancel.load(Ordering::Acquire) {
+        return Err("Connection test cancelled".into());
+    }
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn probe_athena(
+    config: crate::aws_connection::AthenaConfig,
+    cancel: &Arc<AtomicBool>,
+) -> Result<(), String> {
+    let mut driver = athena::AthenaDriver::open(config, cancel.clone())?;
+    driver.objects().map(|_| ())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn probe_sqlserver(
+    config: crate::sqlserver_connection::Config,
+    cancel: &Arc<AtomicBool>,
+) -> Result<(), String> {
+    let mut driver = sqlserver::SqlServerDriver::open(config, cancel.clone())?;
+    driver.objects().map(|_| ())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn probe_new_sql(command: Command, cancel: &Arc<AtomicBool>) -> Result<(), String> {
+    let mut connection = None;
+    handle(&mut connection, command, cancel).map(|_| ())
+}
+
+#[cfg(test)]
+mod connector_capability_tests {
+    use super::*;
+    #[test]
+    fn new_schema_operations_fail_closed_on_existing_sqlite_driver() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut connection = None;
+        handle(&mut connection, Command::Open(None), &cancel).unwrap();
+        for change in [
+            Change::CreateTable {
+                table: "\"main\".\"blocked\"".into(),
+                definition: TableDefinition {
+                    schema: "main".into(),
+                    name: "blocked".into(),
+                    columns: vec![],
+                    primary_key: vec![],
+                },
+            },
+            Change::DropColumn {
+                table: "customers".into(),
+                column: "name".into(),
+            },
+        ] {
+            assert!(
+                handle(
+                    &mut connection,
+                    Command::Plan(vec![change.clone()]),
+                    &cancel
+                )
+                .err()
+                .unwrap()
+                .contains("does not support")
+            );
+            assert!(
+                connection
+                    .as_mut()
+                    .unwrap()
+                    .plan(&[change])
+                    .unwrap_err()
+                    .contains("does not support")
+            );
+        }
+        let old = r#"{"row_edits":true,"csv_import":true,"full_table_export":true,"table_details":true,"schema_edits":true,"index_edits":true}"#;
+        let capabilities: ConnectorCapabilities = serde_json::from_str(old).unwrap();
+        assert!(!capabilities.table_create && !capabilities.column_drop);
+    }
+
+    #[test]
+    fn connection_publishes_serializable_driver_capabilities() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut connection = None;
+        let payload = handle(&mut connection, Command::Open(None), &cancel).unwrap();
+        let Payload::Connected {
+            context,
+            capabilities,
+            ..
+        } = payload
+        else {
+            panic!("connected payload");
+        };
+        assert!(
+            context.is_none(),
+            "local connection must clear warehouse context"
+        );
+        assert_eq!(capabilities, ConnectorCapabilities::SQLITE);
+        let encoded = serde_json::to_string(&capabilities).unwrap();
+        assert_eq!(
+            serde_json::from_str::<ConnectorCapabilities>(&encoded).unwrap(),
+            capabilities
+        );
+        assert_eq!(connection.as_ref().unwrap().capabilities(), capabilities);
+        assert!(!ConnectorCapabilities::default().row_edits);
+        const {
+            assert!(!ConnectorCapabilities::MYSQL.schema_edits);
+        }
+    }
+}
+
+#[cfg(test)]
+mod warehouse_context_tests {
+    use super::*;
+    #[test]
+    fn warehouse_context_uses_explicit_settings_and_excludes_endpoint_auth() {
+        use crate::cloud_warehouse_connection::{Engine, Settings};
+        let mut settings = Settings::for_engine(Engine::BigQuery);
+        settings.project = "billing-project".into();
+        settings.database = "dataset".into();
+        settings.location = "EU".into();
+        settings.maximum_bytes_billed = Some(1_073_741_824);
+        settings.endpoint = "https://private-endpoint.example".into();
+        let context = WarehouseContext::warehouse(&settings);
+        assert!(context.summary().contains("1.00 GiB"));
+        assert_eq!(
+            context.fields().last().unwrap().1,
+            "1.00 GiB (1073741824 bytes)"
+        );
+        assert!(context.summary().contains("billing-project.dataset"));
+        let encoded = serde_json::to_string(&context).unwrap();
+        assert!(!encoded.contains("endpoint"));
+        assert!(!encoded.contains("token"));
+        assert_eq!(
+            serde_json::from_str::<WarehouseContext>(&encoded).unwrap(),
+            context
+        );
+        settings.engine = Engine::Snowflake;
+        settings.role.clear();
+        let context = WarehouseContext::warehouse(&settings);
+        assert_eq!(
+            context
+                .fields()
+                .iter()
+                .find(|(key, _)| *key == "Role")
+                .unwrap()
+                .1,
+            "Not specified · server default"
+        );
+    }
+    #[test]
+    fn missing_cost_cap_and_athena_policy_are_not_invented() {
+        let mut settings = crate::cloud_warehouse_connection::Settings::for_engine(
+            crate::cloud_warehouse_connection::Engine::BigQuery,
+        );
+        settings.maximum_bytes_billed = None;
+        assert!(
+            WarehouseContext::warehouse(&settings)
+                .summary()
+                .contains("No query byte cap")
+        );
+        let athena = crate::aws_connection::AthenaSettings {
+            database: "events".into(),
+            workgroup: "finance".into(),
+            ..Default::default()
+        };
+        let context = WarehouseContext::athena(&athena);
+        assert_eq!(context.summary(), "events · finance");
+        assert_eq!(context.fields().len(), 4);
+    }
+}
+
+#[cfg(test)]
+mod warehouse_execution_tests {
+    use super::*;
+    #[test]
+    fn result_snapshot_retains_context_through_clone_and_transport() {
+        let mut settings = crate::cloud_warehouse_connection::Settings::for_engine(
+            crate::cloud_warehouse_connection::Engine::BigQuery,
+        );
+        settings.project = "submitted-project".into();
+        settings.maximum_bytes_billed = Some(1024);
+        let execution = WarehouseExecution::new(
+            WarehouseContext::warehouse(&settings),
+            "validated-job-id".into(),
+        );
+        let original = Arc::new(Grid {
+            warehouse_execution: Some(Arc::new(execution)),
+            ..Default::default()
+        });
+        let pinned = original.clone();
+        settings.project = "next-project".into();
+        settings.maximum_bytes_billed = Some(2048);
+        let encoded = serde_json::to_vec(pinned.as_ref()).unwrap();
+        let restored: Grid = serde_json::from_slice(&encoded).unwrap();
+        let details = restored.warehouse_execution.unwrap();
+        assert!(
+            matches!(&details.context, WarehouseContext::BigQuery { project, maximum_bytes_billed: Some(1024), .. } if project == "submitted-project")
+        );
+        assert_ne!(details.context, WarehouseContext::warehouse(&settings));
+        assert_eq!(details.provider_id, "validated-job-id");
+        assert!(
+            details.bytes_billed.is_none(),
+            "missing response metrics stay unknown"
+        );
+    }
 }

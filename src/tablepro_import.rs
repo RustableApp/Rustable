@@ -226,11 +226,21 @@ mod tests {
     #[test]
     fn postgres_tls_modes_survive_import() {
         use crate::connection::PostgresTlsMode::*;
-        for (name, expected) in [("disabled", Disable), ("preferred", Prefer), ("required", Require), ("verify_ca", VerifyCa), ("verify_identity", VerifyFull)] {
+        for (name, expected) in [
+            ("disabled", Disable),
+            ("preferred", Prefer),
+            ("required", Require),
+            ("verify_ca", VerifyCa),
+            ("verify_identity", VerifyFull),
+        ] {
             let mut data = bundle();
             data["connections"][0]["sslConfig"] = json!({"mode": name});
             let rows = parse(&serde_json::to_vec(&data).unwrap()).unwrap();
-            let crate::connection_profiles::ConnectionKind::Postgres(profile) = &rows[0].profile.as_ref().unwrap().connection else { panic!() };
+            let crate::connection_profiles::ConnectionKind::Postgres(profile) =
+                &rows[0].profile.as_ref().unwrap().connection
+            else {
+                panic!()
+            };
             assert_eq!(profile.tls, expected);
         }
     }

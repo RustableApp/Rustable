@@ -4,10 +4,33 @@ use eframe::egui;
 pub(super) fn show(ui: &mut egui::Ui, activity: &mut bool, inspector: &mut bool) {
     crate::icons::toolbar_group(ui, 2, |ui| {
         for (index, visible) in [activity, inspector].into_iter().enumerate() {
-            let name = if index == 0 { "activity log" } else { "row inspector" };
-            let mut response = crate::icons::button(ui, if index == 0 { "panel-bottom" } else { "panel-right" }, crate::icons::TOOLBAR_BUTTON, *visible);
-            if response.clicked() { *visible = !*visible; response.mark_changed(); }
-            response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, ui.is_enabled(), *visible, name));
+            let name = if index == 0 {
+                "activity log"
+            } else {
+                "row inspector"
+            };
+            let mut response = crate::icons::button(
+                ui,
+                if index == 0 {
+                    "panel-bottom"
+                } else {
+                    "panel-right"
+                },
+                crate::icons::TOOLBAR_BUTTON,
+                *visible,
+            );
+            if response.clicked() {
+                *visible = !*visible;
+                response.mark_changed();
+            }
+            response.widget_info(|| {
+                egui::WidgetInfo::selected(
+                    egui::WidgetType::SelectableLabel,
+                    ui.is_enabled(),
+                    *visible,
+                    name,
+                )
+            });
             response.on_hover_text(format!("{} {name}", if *visible { "Hide" } else { "Show" }));
         }
     });

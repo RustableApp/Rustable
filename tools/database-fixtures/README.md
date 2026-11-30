@@ -698,3 +698,124 @@ all targeting 127.0.0.1, and cannot be combined with built-in SSH. Set Host to t
 real database hostname and map that hostname and database port to the local port;
 no `/etc/hosts` edit is needed. A Cluster may need a mapping for every advertised
 node, not just the seed.
+
+## Optional SingleStore connector smoke test
+
+The separate fixture uses the official `singlestoredb-dev:0.2.62` release
+([upstream changelog](https://github.com/singlestore-labs/singlestoredb-dev-image/blob/main/CHANGELOG.md)),
+with one aggregator and one leaf. It binds only `127.0.0.1:43321`, uses public
+fixture credentials and no host mounts/volumes. Container removal discards data.
+The 4-CPU/6-GiB limits keep this development cluster bounded; they are fixture
+choices, not stated production requirements. Do not run during latency/UI benchmarks.
+
+The fixture pins the older-base image because 0.2.90 failed on this Docker host
+with an x86-64-v3 CPU requirement. Apple Silicon still runs this image through
+x86-64 emulation; no production performance claim is made.
+The official development image is intended for functional testing, not production
+or performance benchmarks. See its [platform guidance](https://github.com/singlestore-labs/singlestoredb-dev-image#how-to-run-the-docker-image-on-apple-silicon).
+
+```sh
+docker compose -f tools/database-fixtures/singlestore.yaml up -d --wait
+RUSTABLE_SINGLESTORE_QA=1 mise exec -- cargo test --lib db::mysql::singlestore::live_tests -- --ignored --nocapture
+docker compose -f tools/database-fixtures/singlestore.yaml down
+```
+
+The test refuses arbitrary endpoints and reports the real server version. It
+checks startup/session metadata, empty column headers, affected counts, catalog,
+browsing/definitions, safe-mode refusal, explicit transaction rollback, SQL-mode
+changes and recovery after a server error. This loopback fixture disables TLS;
+it does not establish TLS/SSH or multi-node production parity. Passed against
+SingleStore 9.0.9 (image 0.2.62) on 2026-11-29; logs/digests are retained under
+`target/connection-expansion/driver-checks/singlestore/`. The initial 0.2.90 image
+failed to start due to x86-64-v3 requirements. The live test discovered that this
+server ignores NO_BACKSLASH_ESCAPES; it now asserts the authoritative returned
+mode instead of requiring MySQL-specific mode support. Own fixture resources
+were removed after the passing run.
+
+## Disposable MongoDB document adapter
+
+The separate MongoDB fixture binds only `127.0.0.1:47017`, stores all database
+files in tmpfs, creates a read-only `rustable_reader` user, and seeds 503 documents
+with nested values, Unicode and exact BSON Decimal128 numbers. It uses a public
+local-test-only password. The opt-in test has no host/port override.
+
+```sh
+docker compose -f tools/database-fixtures/mongodb.compose.yml up -d --wait
+RUSTABLE_MONGODB_QA=1 mise exec -- cargo test --lib document_backend::live_tests -- --ignored --nocapture
+docker compose -f tools/database-fixtures/mongodb.compose.yml down
+```
+
+The native test exercises the actual MongoDB driver authentication, catalog,
+read-only find filters, bounded pages, empty collections, decimal/Unicode JSON,
+syntax-error recovery, wrong credentials and pre-dispatch cancellation. It prints
+the server version from this fixture. These checks do not verify TLS, a hosted
+MongoDB service, SRV discovery, replicas or in-flight server cancellation. The
+fixture opts into plaintext explicitly; product defaults retain TLS verification.
+
+## Oracle Free (ARM64, disposable JDBC smoke)
+
+`oracle.compose.yml` pins Oracle Free 23.26.4 slim-faststart to the verified ARM64
+manifest digest. It uses only loopback `127.0.0.1:41521`, public fixture credentials,
+a 4 GiB memory cap, two CPUs, and the existing `FREEPDB1`. The only bind mount is
+this repository's read-only seed SQL; no user database files are mounted. The
+project name is explicitly `rustable-oracle-qa` so teardown targets only this
+fixture.
+
+Faststart stores pre-expanded database files in `/opt/oracle/oradata`; a tmpfs on
+that directory would hide the seed, and re-extracting into memory would compete
+with Oracle's memory inside the 4 GiB cap. Database changes therefore use the
+container's disposable writable layer (and any image-declared anonymous volumes),
+with temporary files in a 128 MiB tmpfs. Removing this fixture with `down -v`
+removes its disposable data; no named persistent volume is configured.
+
+After benchmarks are finished and the JDBC runtime is staged:
+
+```sh
+docker compose -f tools/database-fixtures/oracle.compose.yml up -d --wait
+RUSTABLE_ORACLE_QA=1 mise exec -- cargo test --lib db::jdbc::live_tests -- --ignored --nocapture
+docker compose -f tools/database-fixtures/oracle.compose.yml down -v
+```
+
+The ignored Rust smoke is integrated. The seed has
+exact decimals, Unicode, NULLs, an empty table and a separate write-probe table.
+The planned smoke covers real JDBC connect/catalog/browse/filter, Safe mode
+mutation denial, explicit unsafe writes and recovery after query errors. It uses
+explicit plaintext loopback and does not establish TLS or WAN behavior.
+
+Sources: [image publisher](https://github.com/gvenzl/oci-oracle-free),
+[faststart layout](https://github.com/gvenzl/oci-oracle-free/blob/main/Dockerfile.faststart).
+
+A live Vertica fixture is unavailable on this ARM64 host: the official CE image
+was inaccessible during investigation, no supported native ARM64 server image was
+verified, and [current vendor guidance](https://docs.rocketsoftware.com/bundle/vertica_25.4/page/getting-started/community-edition-ce.html)
+describes the transition from CE to registered trials. No unsupported emulation
+or third-party repackaged binary is used; Vertica live validation remains open.
+
+Oracle smoke passed against native ARM64 Oracle Free 23.26.4. It also checks DATE,
+TIMESTAMP(6), TIMESTAMP WITH TIME ZONE, RAW, BLOB and CLOB values. This exposed and
+fixed Oracle proprietary temporal type codes using an unsupported character-stream
+accessor; those now use the driver's value-preserving string accessor.
+
+Optional live TLS setup, after the plaintext smoke and before teardown:
+
+```sh
+RUSTABLE_ORACLE_QA=1 mise exec -- python tools/database-fixtures/oracle-tls.py
+RUSTABLE_ORACLE_TLS_QA=1 mise exec -- cargo test --lib db::jdbc::live_tests::native_oracle_tls -- --ignored --nocapture
+docker compose -f tools/database-fixtures/oracle.compose.yml down -v
+```
+
+The helper uses pinned OraclePKI via mise/Maven and the existing mise Java/keytool
+to create a seven-day localhost certificate/wallet and private test truststore in
+`target/oracle-tls-qa`. The slim image lacks Java/PKI jars, so no tools are installed
+in the host or container. It streams only generated wallet files into the fixture,
+switches the same loopback port to TCPS and registers services over local IPC.
+It does not alter global Java/system trust. The private wrapper selects the test
+truststore for this test only. TLS mode passed an actual query with the trusted
+certificate, rejected `127.0.0.1` against certificate CN `localhost` (ORA-17965),
+and rejected the private certificate with default trust (PKIX path failure).
+Recreate the fixture before running plaintext smoke again.
+
+MongoDB 8.0.38 native ARM64 smoke also passed; its Compose file now pins the ARM
+manifest digest and caps resources at four GiB/two CPUs. Both fixtures were removed
+with their own explicit Compose project names. Successful and initial failing
+logs are retained under `target/connection-expansion/connector-live/mongodb-oracle`.

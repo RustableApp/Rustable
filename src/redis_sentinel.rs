@@ -381,9 +381,17 @@ mod tests {
                 .query(&mut connection)
                 .unwrap();
             let mut session = Session::verified_primary(connection, &settings);
-            let report = session.execute_report("INCR counter\nINCR later", false).unwrap();
-            assert!(matches!(report.entries[0].status, crate::redis_command_results::Status::Failed));
-            assert!(matches!(report.entries[1].status, crate::redis_command_results::Status::NotRun));
+            let report = session
+                .execute_report("INCR counter\nINCR later", false)
+                .unwrap();
+            assert!(matches!(
+                report.entries[0].status,
+                crate::redis_command_results::Status::Failed
+            ));
+            assert!(matches!(
+                report.entries[1].status,
+                crate::redis_command_results::Status::NotRun
+            ));
             let error = &report.entries[0].output;
             assert!(
                 error.contains(if demoted {
@@ -513,7 +521,8 @@ mod tests {
             std::path::PathBuf::from(std::env::var_os("RUSTABLE_SENTINEL_TLS_CA").unwrap());
         let data_ca =
             std::path::PathBuf::from(std::env::var_os("RUSTABLE_SENTINEL_DATA_TLS_CA").unwrap());
-        let certs = std::path::PathBuf::from(std::env::var_os("RUSTABLE_SENTINEL_TLS_CERTS").unwrap());
+        let certs =
+            std::path::PathBuf::from(std::env::var_os("RUSTABLE_SENTINEL_TLS_CERTS").unwrap());
         let settings = Settings {
             client_certificate: Some(certs.join("data-client.crt")),
             client_key: Some(certs.join("data-client.key")),
@@ -538,17 +547,38 @@ mod tests {
                 2 => candidate.sentinel.as_mut().unwrap().root_certificate = Some(data_ca.clone()),
                 3 => candidate.sentinel.as_mut().unwrap().seeds[0].host = "localhost".into(),
                 4 => candidate.root_certificate = None,
-                5 => { candidate.client_certificate = None; candidate.client_key = None; }
-                6 => { let discovery = candidate.sentinel.as_mut().unwrap(); discovery.client_certificate = None; discovery.client_key = None; }
-                7 => { candidate.verify_tls = false; candidate.root_certificate = None; }
-                8 => { let discovery = candidate.sentinel.as_mut().unwrap(); discovery.verify_tls = false; discovery.root_certificate = None; }
-                9 => { candidate.verify_tls = false; candidate.sentinel.as_mut().unwrap().root_certificate = Some(data_ca.clone()); }
+                5 => {
+                    candidate.client_certificate = None;
+                    candidate.client_key = None;
+                }
+                6 => {
+                    let discovery = candidate.sentinel.as_mut().unwrap();
+                    discovery.client_certificate = None;
+                    discovery.client_key = None;
+                }
+                7 => {
+                    candidate.verify_tls = false;
+                    candidate.root_certificate = None;
+                }
+                8 => {
+                    let discovery = candidate.sentinel.as_mut().unwrap();
+                    discovery.verify_tls = false;
+                    discovery.root_certificate = None;
+                }
+                9 => {
+                    candidate.verify_tls = false;
+                    candidate.sentinel.as_mut().unwrap().root_certificate = Some(data_ca.clone());
+                }
                 10 => {
                     let discovery = candidate.sentinel.as_mut().unwrap();
                     discovery.seeds[0].host = "sentinel.fixture.test".into();
                     discovery.verify_tls = false;
                     discovery.root_certificate = None;
-                    candidate.port_forwards = vec![crate::redis_settings::PortForward { host: "sentinel.fixture.test".into(), port: 26420, local_port: 26420 }];
+                    candidate.port_forwards = vec![crate::redis_settings::PortForward {
+                        host: "sentinel.fixture.test".into(),
+                        port: 26420,
+                        local_port: 26420,
+                    }];
                 }
                 _ => {}
             }
@@ -560,7 +590,10 @@ mod tests {
             );
             assert_eq!(session.is_ok(), succeeds, "session trust case {fault}");
             if let Ok(mut session) = session {
-                assert_eq!(session.execute("PING", true).unwrap(), vec![redis::Value::SimpleString("PONG".into())]);
+                assert_eq!(
+                    session.execute("PING", true).unwrap(),
+                    vec![redis::Value::SimpleString("PONG".into())]
+                );
             }
             for command in [redis::cmd("MONITOR"), {
                 let mut command = redis::cmd("SUBSCRIBE");
@@ -579,11 +612,14 @@ mod tests {
                     let reply = redis::Parser::new().parse_value(&mut stream).unwrap();
                     match command.args_iter().next().unwrap() {
                         redis::Arg::Simple(b"MONITOR") => assert_eq!(reply, redis::Value::Okay),
-                        _ => assert_eq!(reply, redis::Value::Array(vec![
-                            redis::Value::BulkString(b"subscribe".to_vec()),
-                            redis::Value::BulkString(b"tls-proof".to_vec()),
-                            redis::Value::Int(1),
-                        ])),
+                        _ => assert_eq!(
+                            reply,
+                            redis::Value::Array(vec![
+                                redis::Value::BulkString(b"subscribe".to_vec()),
+                                redis::Value::BulkString(b"tls-proof".to_vec()),
+                                redis::Value::Int(1),
+                            ])
+                        ),
                     }
                 }
                 control.stop();

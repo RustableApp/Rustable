@@ -48,8 +48,14 @@ enum Storage {
 impl Source {
     #[cfg(any(test, target_arch = "wasm32"))]
     pub fn from_bytes(path: PathBuf, bytes: Vec<u8>) -> Result<Self, String> {
-        if bytes.len() > 8 * 1024 * 1024 { return Err("Browser CSV files are limited to 8 MiB".into()); }
-        Ok(Self { path, bytes: bytes.len() as u64, storage: Storage::Memory(bytes) })
+        if bytes.len() > 8 * 1024 * 1024 {
+            return Err("Browser CSV files are limited to 8 MiB".into());
+        }
+        Ok(Self {
+            path,
+            bytes: bytes.len() as u64,
+            storage: Storage::Memory(bytes),
+        })
     }
     #[cfg(target_arch = "wasm32")]
     fn capture(_path: &Path, _cancel: &AtomicBool) -> Result<Self, String> {
@@ -77,7 +83,10 @@ impl Source {
     fn open(&self) -> Result<Box<dyn Read + '_>, String> {
         match &self.storage {
             #[cfg(not(target_arch = "wasm32"))]
-            Storage::File(file) => file.reopen().map(|file| Box::new(file) as Box<dyn Read>).map_err(|e| e.to_string()),
+            Storage::File(file) => file
+                .reopen()
+                .map(|file| Box::new(file) as Box<dyn Read>)
+                .map_err(|e| e.to_string()),
             #[cfg(any(test, target_arch = "wasm32"))]
             Storage::Memory(bytes) => {
                 if bytes.len() > 8 * 1024 * 1024 || bytes.len() as u64 != self.bytes {
@@ -299,16 +308,30 @@ mod tests {
     #[test]
     fn memory_snapshot_reparses_and_visits_all_rows_without_filesystem_access() {
         let path = PathBuf::from("browser.csv");
-        let text = format!("id;name\n{}", (1..=150).map(|n| format!("{n};日本\n")).collect::<String>());
+        let text = format!(
+            "id;name\n{}",
+            (1..=150).map(|n| format!("{n};日本\n")).collect::<String>()
+        );
         let source = Arc::new(Source::from_bytes(path.clone(), text.into_bytes()).unwrap());
         let cancel = AtomicBool::new(false);
-        let options = Options { delimiter: b';', ..Default::default() };
+        let options = Options {
+            delimiter: b';',
+            ..Default::default()
+        };
         let preview = load(&path, options, Some(source.clone()), &cancel).unwrap();
         assert_eq!(preview.rows.len(), 100);
         assert!(preview.more);
         assert_eq!(preview.rows[0], ["1", "日本"]);
         let mut visited = 0;
-        assert_eq!(visit(&source, options, 2, &cancel, |row| { visited += 1; assert_eq!(row.get(1), Some("日本")); Ok(()) }).unwrap(), 150);
+        assert_eq!(
+            visit(&source, options, 2, &cancel, |row| {
+                visited += 1;
+                assert_eq!(row.get(1), Some("日本"));
+                Ok(())
+            })
+            .unwrap(),
+            150
+        );
         assert_eq!(visited, 150);
         assert!(load(Path::new("different.csv"), options, Some(source), &cancel).is_err());
         assert!(Source::from_bytes(path, vec![0; 8 * 1024 * 1024 + 1]).is_err());
@@ -321,7 +344,9 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let preview = load(&path, Options::default(), None, &cancel).unwrap();
         let source = preview.source.clone().unwrap();
-        let Storage::File(file) = &source.storage else { panic!("expected file snapshot") };
+        let Storage::File(file) = &source.storage else {
+            panic!("expected file snapshot")
+        };
         let snapshot_path = file.path().to_owned();
         std::fs::write(&path, "id,name\n2,replaced\n").unwrap();
         let reloaded = load(

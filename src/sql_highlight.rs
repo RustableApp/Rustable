@@ -8,7 +8,10 @@ pub const EDITOR_LINE_HEIGHT: f32 = 18.0;
 #[derive(Default)]
 struct Highlighter;
 impl egui::cache::ComputerMut<(&str, bool, bool, bool), Arc<LayoutJob>> for Highlighter {
-    fn compute(&mut self, (code, dark, editor, solarized): (&str, bool, bool, bool)) -> Arc<LayoutJob> {
+    fn compute(
+        &mut self,
+        (code, dark, editor, solarized): (&str, bool, bool, bool),
+    ) -> Arc<LayoutJob> {
         let mut job = highlight_palette(code, dark, solarized);
         if editor {
             for section in &mut job.sections {
@@ -34,7 +37,15 @@ impl std::hash::Hash for LayoutKey<'_> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         // Highlighting is a pure function of text/theme/editor. Hash those inputs,
         // not every format record in the supplied immutable intermediate job.
-        (self.text, self.dark, self.solarized, self.editor, self.width, self.max_rows).hash(state);
+        (
+            self.text,
+            self.dark,
+            self.solarized,
+            self.editor,
+            self.width,
+            self.max_rows,
+        )
+            .hash(state);
     }
 }
 #[derive(Default)]
@@ -71,7 +82,11 @@ pub fn selection_style(visuals: &mut egui::Visuals) {
 }
 
 /// Roomier typography for the editable SQL pane; compact previews retain their density.
-pub fn editor_layout(ui: &egui::Ui, text: &dyn egui::TextBuffer, width: f32) -> std::sync::Arc<egui::Galley> {
+pub fn editor_layout(
+    ui: &egui::Ui,
+    text: &dyn egui::TextBuffer,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
     layout_rows(ui, text, width, usize::MAX, true)
 }
 
@@ -80,7 +95,13 @@ pub fn preview(ui: &egui::Ui, text: &str, width: f32) -> std::sync::Arc<egui::Ga
     layout_rows(ui, &text, width, 2, false)
 }
 
-fn layout_rows(ui: &egui::Ui, text: &dyn egui::TextBuffer, width: f32, max_rows: usize, editor: bool) -> std::sync::Arc<egui::Galley> {
+fn layout_rows(
+    ui: &egui::Ui,
+    text: &dyn egui::TextBuffer,
+    width: f32,
+    max_rows: usize,
+    editor: bool,
+) -> std::sync::Arc<egui::Galley> {
     type SyntaxCache = egui::cache::FrameCache<Arc<LayoutJob>, Highlighter>;
     type LayoutCache = egui::cache::FrameCache<Arc<LayoutJob>, LayoutComputer>;
     let width = width.max(1.0).round().to_bits();
@@ -89,10 +110,19 @@ fn layout_rows(ui: &egui::Ui, text: &dyn egui::TextBuffer, width: f32, max_rows:
     let job = ui.ctx().memory_mut(|memory| {
         // Keep syntax alive across frames so resizing only prepares a new wrap,
         // without re-tokenizing an unchanged document.
-        let highlighted = memory.caches.cache::<SyntaxCache>()
-            .get((text.as_str(), dark, editor, solarized));
+        let highlighted =
+            memory
+                .caches
+                .cache::<SyntaxCache>()
+                .get((text.as_str(), dark, editor, solarized));
         memory.caches.cache::<LayoutCache>().get(LayoutKey {
-            text: text.as_str(), dark, solarized, editor, width, max_rows, highlighted: &highlighted,
+            text: text.as_str(),
+            dark,
+            solarized,
+            editor,
+            width,
+            max_rows,
+            highlighted: &highlighted,
         })
     });
     ui.fonts_mut(|fonts| fonts.layout_job_shared(job))
@@ -136,8 +166,17 @@ fn highlight_palette(code: &str, dark: bool, solarized: bool) -> LayoutJob {
     };
     let (plain, keyword, string, identifier, number, comment) = if solarized {
         use crate::solarized::*;
-        (if dark { BASE0 } else { BASE00 }, GREEN, CYAN, BLUE, MAGENTA, if dark { BASE01 } else { BASE1 })
-    } else { (plain, keyword, string, identifier, number, comment) };
+        (
+            if dark { BASE0 } else { BASE00 },
+            GREEN,
+            CYAN,
+            BLUE,
+            MAGENTA,
+            if dark { BASE01 } else { BASE1 },
+        )
+    } else {
+        (plain, keyword, string, identifier, number, comment)
+    };
     let mut job = LayoutJob::default();
     if code.is_empty() {
         // Empty LayoutJobs have a zero-height galley row. Retain the editor
@@ -201,7 +240,10 @@ fn highlight_palette(code: &str, dark: bool, solarized: bool) -> LayoutJob {
             {
                 index += 1;
             }
-            if KEYWORDS.iter().any(|word| word.eq_ignore_ascii_case(&code[start..index])) {
+            if KEYWORDS
+                .iter()
+                .any(|word| word.eq_ignore_ascii_case(&code[start..index]))
+            {
                 color = keyword;
             }
         } else {
@@ -329,7 +371,11 @@ mod tests {
                 // Exercise a real font-definition replacement, not an identical
                 // set_fonts request that egui deliberately ignores.
                 let mut fonts = egui::FontDefinitions::default();
-                fonts.families.get_mut(&egui::FontFamily::Monospace).unwrap().reverse();
+                fonts
+                    .families
+                    .get_mut(&egui::FontFamily::Monospace)
+                    .unwrap()
+                    .reverse();
                 ctx.set_fonts(fonts);
                 ctx.set_pixels_per_point(2.0);
             }
@@ -376,7 +422,10 @@ mod tests {
                     let dark = ui.visuals().dark_mode;
                     ui.visuals_mut().dark_mode = !dark;
                     let changed = editor_layout(ui, &"SELECT 42", 300.0);
-                    assert_ne!(changed.job.sections[0].format.color, current.job.sections[0].format.color);
+                    assert_ne!(
+                        changed.job.sections[0].format.color,
+                        current.job.sections[0].format.color
+                    );
                 });
             });
         }
@@ -391,7 +440,10 @@ mod tests {
                 let visuals = ui.visuals().clone();
                 crate::solarized::apply(ui.visuals_mut());
                 let solarized = editor_layout(ui, &"SELECT 42", 300.0);
-                assert_eq!(solarized.job.sections[0].format.color, crate::solarized::GREEN);
+                assert_eq!(
+                    solarized.job.sections[0].format.color,
+                    crate::solarized::GREEN
+                );
                 assert!(!Arc::ptr_eq(&original.job, &solarized.job));
                 let repeated = editor_layout(ui, &"SELECT 42", 300.0);
                 assert!(Arc::ptr_eq(&solarized.job, &repeated.job));
@@ -437,15 +489,25 @@ mod tests {
         let whitespace = highlight(&" ".repeat(32_768), true);
         assert_eq!(whitespace.sections.len(), 1);
         let lowercase = highlight("select", true);
-        assert_eq!(lowercase.sections[0].format, highlight("SELECT", true).sections[0].format);
-        assert_ne!(lowercase.sections[0].format, highlight("selection", true).sections[0].format);
+        assert_eq!(
+            lowercase.sections[0].format,
+            highlight("SELECT", true).sections[0].format
+        );
+        assert_ne!(
+            lowercase.sections[0].format,
+            highlight("selection", true).sections[0].format
+        );
     }
 
     #[test]
     fn selection_preserves_token_colors_in_both_themes() {
         for dark in [false, true] {
             let ctx = egui::Context::default();
-            let mut visuals = if dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+            let mut visuals = if dark {
+                egui::Visuals::dark()
+            } else {
+                egui::Visuals::light()
+            };
             let sql = "SELECT 42; -- comment\n/* comment */";
             let job = highlight(sql, dark);
             for section in &job.sections {
@@ -457,10 +519,15 @@ mod tests {
             let _ = ctx.run(egui::RawInput::default(), |ctx| {
                 let original = ctx.fonts_mut(|fonts| fonts.layout_job(job.clone()));
                 let glyph_colors = |galley: &egui::Galley| -> Vec<Color32> {
-                    galley.rows.iter().flat_map(|row| {
-                        row.visuals.mesh.vertices[row.visuals.glyph_vertex_range.clone()]
-                            .iter().map(|vertex| vertex.color)
-                    }).collect()
+                    galley
+                        .rows
+                        .iter()
+                        .flat_map(|row| {
+                            row.visuals.mesh.vertices[row.visuals.glyph_vertex_range.clone()]
+                                .iter()
+                                .map(|vertex| vertex.color)
+                        })
+                        .collect()
                 };
                 let range = egui::text::CCursorRange::two(
                     egui::text::CCursor::new(0),
@@ -468,14 +535,30 @@ mod tests {
                 );
                 // Ordinary fields retain the existing selected-text override.
                 let mut ordinary = original.clone();
-                egui::text_selection::visuals::paint_text_selection(&mut ordinary, &visuals, &range, None);
+                egui::text_selection::visuals::paint_text_selection(
+                    &mut ordinary,
+                    &visuals,
+                    &range,
+                    None,
+                );
                 assert_ne!(glyph_colors(&ordinary), glyph_colors(&original));
                 selection_style(&mut visuals);
                 let mut selected = original.clone();
-                egui::text_selection::visuals::paint_text_selection(&mut selected, &visuals, &range, None);
+                egui::text_selection::visuals::paint_text_selection(
+                    &mut selected,
+                    &visuals,
+                    &range,
+                    None,
+                );
                 assert_eq!(glyph_colors(&selected), glyph_colors(&original));
-                assert!(selected.rows[0].visuals.mesh.vertices.iter()
-                    .any(|vertex| vertex.color == visuals.selection.bg_fill));
+                assert!(
+                    selected.rows[0]
+                        .visuals
+                        .mesh
+                        .vertices
+                        .iter()
+                        .any(|vertex| vertex.color == visuals.selection.bg_fill)
+                );
             });
         }
     }
@@ -536,7 +619,6 @@ mod tests {
         );
     }
 }
-
 
 #[cfg(test)]
 #[path = "sql_highlight_performance.rs"]

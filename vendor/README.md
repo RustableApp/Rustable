@@ -554,3 +554,117 @@ already be different when egui processes a frame.
 Regression coverage is in `src/native_click_tests.rs`, the existing connection
 manager and workspace interaction tests, and the identical baseline/candidate
 workload `src/click_benchmark.rs` (`scripts/ui-performance.py --native-clicks`).
+
+## Compatible-product text prefixes
+
+The additive `query_text_raw_with_prefix` (async) and
+`query_text_bounded_with_prefix` (sync) APIs support the separate Redshift,
+CockroachDB and Greenplum adapters. They send non-row-returning setup prefixes
+and a text-result query in a single Sync group. Setup failure skips execution;
+custom type OIDs are retained without catalog lookup. Prefix command responses
+are consumed before exposing the query metadata/rows. Existing PostgreSQL text
+and typed call sites remain unchanged. The shared text stream additionally
+accepts NoData from portal descriptions for DML/transaction statements, consuming
+the following completion in the same response without another Sync. See
+`docs/PG-COMPATIBLE-DRIVERS.md` and
+`db::postgres::compatible_tests::compatible_text_protocol_and_wan_budget` for
+exchange-count, empty/custom-type and failed-prefix checks.
+
+### CockroachDB owned read-only text query
+
+`query_text_raw_read_only` and `query_text_bounded_read_only` add an idle-session
+API for CockroachDB: BEGIN READ ONLY, string-mode setup, the bound query and
+ROLLBACK share one Sync. The generated suffix responses are consumed only for
+this new API; existing streams keep suffix handling disabled. Callers must reject
+use inside user transactions and issue error-only rollback when the server skips
+the suffix after ErrorResponse. Actual CockroachDB tests disproved the previous
+SET LOCAL-only assumption and verify enforcement plus one-exchange latency; see
+`docs/PG-COMPATIBLE-DRIVERS.md`. This is additive; normal PostgreSQL call sites
+continue using their existing APIs.
+
+### Redshift/Greenplum owned read-only wrappers
+
+The compatible adapters now also use owned BEGIN READ ONLY/query/ROLLBACK for
+Redshift and Greenplum, refusing Safe operations inside existing user transactions.
+Redshift's documented read-only transaction support replaces an unverified
+implicit-Sync assumption about `SET LOCAL readonly`. Additive
+`query_text_raw_read_only_without_string_setup` and
+`query_text_bounded_read_only_without_string_setup` omit only PostgreSQL's
+unsupported string-mode setting for Redshift. Greenplum uses the original owned
+wrapper with string setup. Every healthy operation still has one Sync; only
+errors need separate rollback. Existing native PostgreSQL calls remain unchanged.
+Protocol coverage is `owned_readonly_compatible_wrappers_gate_mutations_and_cleanup`;
+actual Redshift/Greenplum deployments are not claimed tested.
+
+### MySQL abort-only socket handles
+
+`Conn::shutdown_handle` returns a cached opaque Arc-backed clone of the actual TCP
+socket; it exposes only peer address and shutdown, never reads/writes or TLS bypass.
+`Conn::new_with_socket_hook` registers sockets before TLS/authentication so a
+cancellation watchdog can stop stalled setup as well as the primary read. The
+existing `Conn::new` delegates with an empty hook. The shared Rustable cancellation
+helper scopes and joins all workers, gates KILL dispatch against completion, and
+invalidates an aborted session without replay. No healthy SQL request or cleanup
+exchange is added. Rustable's connection options explicitly disable automatic
+Unix-socket fallback. See `src/db/mysql/cancellation.rs` for protocol/failure tests.
+
+The TLS adapter explicitly selects the crate's configured crypto provider for
+both ClientConfig and WebPkiServerVerifier. This avoids a process panic when other
+connectors enable another rustls provider in the same dependency graph; CA/hostname
+verification and client certificates remain unchanged. No global provider is set.
+
+## Scylla 1.10.0 routing metadata bounds
+
+`vendor/scylla` is the crates.io `scylla 1.10.0` source (upstream commit
+`c241e54c3b0a0316e5a9828fecafd4e293e7ea5a`, crate path `scylla`), retaining its
+Apache-2.0 license and package provenance. The additive local option
+`SessionBuilder::schema_metadata_name_limits` defaults to `None`, preserving
+upstream behavior. When enabled, a shared per-refresh budget counts distinct
+keyspace/table-or-view identities across partitioner, table and view fetching,
+and conservatively charges retained name/map bytes before insertion. It rejects
+oversized metadata without publishing the partial refresh. The same budget spans
+all three stages, rather than resetting separately for each map.
+
+Rustable pairs this option with minimal native schema metadata and its own bounded
+column/key catalog, preserving driver token/tablet routing. These checks bound
+retained routing names and application column metadata; they do not claim to bound
+all SDK memory, topology data, or response frames before driver decoding. The
+full-column/UDT fetch mode retains upstream behavior outside this routing-name
+budget. Local changes are confined to configuration plumbing, one error variant,
+the shared budget helper, and checks in the existing metadata collectors. No retry,
+TLS, serialization, routing or query execution behavior is changed by the patch.
+
+The initial connection path normally tolerates schema-fetch failures by using
+dummy metadata. The local patch treats only `SchemaNameBudgetExceeded` as a hard
+failure so an explicitly configured limit cannot silently remove routing/schema
+information. Real Cassandra 5.0.9 low-count and low-byte limits exercise this branch;
+the first failing run and corrected pass are retained in the connection-expansion
+Cassandra qualification artifacts. Ordinary metadata errors keep upstream behavior.
+
+Transaction-finalization and exceptional export synchronization use the same
+abort handle without opening a KILL channel. This preserves COMMIT/ROLLBACK
+semantics and bounds cancellation while a confirmation response is stalled.
+Completion joins the scoped watcher before connection reuse. Deadlines apply per
+blocking phase, not as a claim of a two-second whole-operation deadline; no healthy
+transaction exchange was added. Real withheld COMMIT/ROLLBACK/metadata tests live
+in `src/db/mysql/transport_tests.rs`.
+
+## AWS config 1.13.4 credential-process lifecycle
+
+`aws-config` is pinned to the upstream crates.io 1.13.4 package (Apache-2.0).
+The profile/default-chain and nested assume-role resolution are unchanged. The
+external credential-process runner uses bounded concurrent pipes (128 KiB stdout,
+64 KiB stderr), a 20-second deadline, process-wrap 10.0.1 Unix process groups or
+Windows Job Objects, and joined cancellation cleanup on an isolated worker.
+Credential output is zeroized and command/output text is excluded from diagnostics.
+See `aws-config/RUSTABLE-PATCH.md` for changed files, limitations and provenance;
+`docs/design/AWS-CREDENTIAL-SOURCES.md` records the integration qualification.
+
+## Tiberius 0.13.0 Attention message boundaries
+
+Pinned published package and both upstream licenses are retained under `tiberius`.
+Attention draining now crosses non-acknowledging TDS message boundaries, without
+changing ordinary result completion. Interrupted partial-token decoding poisons
+the connection rather than attempting unsafe reuse. Missing/malformed ACK remains
+an error; Rustable retains its bounded recovery wait and disconnect fallback.
+See `tiberius/RUSTABLE-PATCH.md` for exact provenance, protocol references and tests.

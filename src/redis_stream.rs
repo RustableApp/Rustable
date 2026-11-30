@@ -16,11 +16,17 @@ struct TunneledTransport {
     _tunnel: crate::ssh_tunnel::Tunnel,
 }
 impl Read for TunneledTransport {
-    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> { self.stream.read(bytes) }
+    fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+        self.stream.read(bytes)
+    }
 }
 impl Write for TunneledTransport {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> { self.stream.write(bytes) }
-    fn flush(&mut self) -> std::io::Result<()> { self.stream.flush() }
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.stream.write(bytes)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
 }
 #[derive(Default)]
 pub(crate) struct Control {
@@ -68,7 +74,11 @@ impl Control {
         }
         let open = |resolved: &Settings, verify: bool| {
             use zeroize::Zeroize;
-            let mut reader = std::io::BufReader::with_capacity(8192, self.connect(resolved).map_err(|e| format!("Redis startup transport: {e}"))?);
+            let mut reader = std::io::BufReader::with_capacity(
+                8192,
+                self.connect(resolved)
+                    .map_err(|e| format!("Redis startup transport: {e}"))?,
+            );
             let authenticated = !password.is_empty() || !resolved.username.is_empty();
             let mut packed = zeroize::Zeroizing::new(Vec::new());
             if authenticated {
@@ -101,35 +111,70 @@ impl Control {
             use std::io::BufRead;
             let deadline = Instant::now() + settings.connect_timeout;
             let mut last = String::from("Cluster stream startup deadline reached");
-            let addresses = std::iter::once((settings.host.as_str(), settings.port)).chain(settings.cluster_seeds.iter().map(|seed| (seed.host.as_str(), seed.port)));
+            let addresses = std::iter::once((settings.host.as_str(), settings.port)).chain(
+                settings
+                    .cluster_seeds
+                    .iter()
+                    .map(|seed| (seed.host.as_str(), seed.port)),
+            );
             for (index, (host, port)) in addresses.enumerate() {
-                if self.cancelled() { return Err("Stopped".into()); }
+                if self.cancelled() {
+                    return Err("Stopped".into());
+                }
                 let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() { break; }
+                if remaining.is_zero() {
+                    break;
+                }
                 let budget = remaining / (settings.cluster_seeds.len() + 1 - index) as u32;
-                let candidate = Settings { host: host.into(), port, cluster_seeds: vec![], connect_timeout: budget, read_timeout: settings.read_timeout.min(budget), ..settings.clone() };
+                let candidate = Settings {
+                    host: host.into(),
+                    port,
+                    cluster_seeds: vec![],
+                    connect_timeout: budget,
+                    read_timeout: settings.read_timeout.min(budget),
+                    ..settings.clone()
+                };
                 let result = open(&candidate, false).and_then(|reader| {
                     let mut reader = reader.ok_or("Redis stream unavailable")?;
                     // Preserve the command reply for the existing parser. A proxy may
                     // accept TCP but close before Redis returns any startup bytes.
-                    if reader.fill_buf().map_err(|e| format!("Redis startup transport: {e}"))?.is_empty() {
+                    if reader
+                        .fill_buf()
+                        .map_err(|e| format!("Redis startup transport: {e}"))?
+                        .is_empty()
+                    {
                         return Err("Redis closed during startup".into());
                     }
                     Ok(reader)
                 });
                 match result {
                     Ok(reader) => {
-                        if self.cancelled() { self.release(); return Err("Stopped".into()); }
-                        if Instant::now() >= deadline { self.release(); last = "Cluster stream startup deadline reached after response".into(); break; }
+                        if self.cancelled() {
+                            self.release();
+                            return Err("Stopped".into());
+                        }
+                        if Instant::now() >= deadline {
+                            self.release();
+                            last = "Cluster stream startup deadline reached after response".into();
+                            break;
+                        }
                         let slot = self.socket.lock().unwrap();
                         let socket = slot.as_ref().ok_or("Redis stream is closed")?;
-                        socket.set_read_timeout(Some(settings.read_timeout)).map_err(|e| e.to_string())?;
-                        socket.set_write_timeout(Some(settings.read_timeout)).map_err(|e| e.to_string())?;
+                        socket
+                            .set_read_timeout(Some(settings.read_timeout))
+                            .map_err(|e| e.to_string())?;
+                        socket
+                            .set_write_timeout(Some(settings.read_timeout))
+                            .map_err(|e| e.to_string())?;
                         return Ok(reader);
                     }
                     Err(error) => {
                         self.release();
-                        if error != "Redis closed during startup" && !error.starts_with("Redis startup transport: ") { return Err(error); }
+                        if error != "Redis closed during startup"
+                            && !error.starts_with("Redis startup transport: ")
+                        {
+                            return Err(error);
+                        }
                         last = error;
                     }
                 }
@@ -162,7 +207,6 @@ impl Control {
         }
     }
     pub fn connect(&self, settings: &Settings) -> Result<Box<dyn Transport>, String> {
-
         settings.validate()?;
         if settings.sentinel.is_some() {
             return Err("Sentinel connections require the discovery credential path.".into());
@@ -170,11 +214,18 @@ impl Control {
         // DNS and TLS stay on this worker. Stop during setup is remembered; a socket
         // is registered before TLS, so cancellation also interrupts the handshake.
         let tunnel = crate::redis_settings::start_tunnel(settings, &self.cancelled)?;
-        let endpoint = tunnel.as_ref().map(|tunnel| ("127.0.0.1", tunnel.local_port()))
+        let endpoint = tunnel
+            .as_ref()
+            .map(|tunnel| ("127.0.0.1", tunnel.local_port()))
             .unwrap_or((settings.host.as_str(), settings.port));
         let addresses = if let Some(forward) = settings.forwarded_endpoint() {
             vec![forward]
-        } else { endpoint.to_socket_addrs().map_err(|e| e.to_string())?.collect() };
+        } else {
+            endpoint
+                .to_socket_addrs()
+                .map_err(|e| e.to_string())?
+                .collect()
+        };
         let deadline = Instant::now() + settings.connect_timeout;
         let mut connected = None;
         let mut last_error = "No Redis addresses resolved".to_string();
@@ -210,7 +261,8 @@ impl Control {
         }
         let stream: Box<dyn Transport> = if settings.tls {
             let mut builder = native_tls::TlsConnector::builder();
-            builder.danger_accept_invalid_certs(!settings.verify_tls)
+            builder
+                .danger_accept_invalid_certs(!settings.verify_tls)
                 .danger_accept_invalid_hostnames(!settings.verify_tls);
             if let Some(path) = &settings.root_certificate {
                 let pem = crate::redis_settings::read_pem(path, "CA certificate")?;
@@ -221,7 +273,10 @@ impl Control {
             if let (Some(cert), Some(key)) = (&settings.client_certificate, &settings.client_key) {
                 let cert = crate::redis_settings::read_pem(cert, "client certificate")?;
                 let key = crate::redis_settings::read_pem(key, "client private key")?;
-                builder.identity(native_tls::Identity::from_pkcs8(&cert, &key).map_err(|e| format!("Redis client identity: {e}"))?);
+                builder.identity(
+                    native_tls::Identity::from_pkcs8(&cert, &key)
+                        .map_err(|e| format!("Redis client identity: {e}"))?,
+                );
             }
             let connector = builder.build().map_err(|e| e.to_string())?;
             Box::new(
@@ -232,8 +287,14 @@ impl Control {
         } else {
             Box::new(socket)
         };
-        if let Some(tunnel) = tunnel { Ok(Box::new(TunneledTransport { stream, _tunnel: tunnel })) }
-        else { Ok(stream) }
+        if let Some(tunnel) = tunnel {
+            Ok(Box::new(TunneledTransport {
+                stream,
+                _tunnel: tunnel,
+            }))
+        } else {
+            Ok(stream)
+        }
     }
 }
 
@@ -251,7 +312,9 @@ fn startup_reply(reader: &mut impl std::io::BufRead) -> Result<redis::Value, Str
         *nodes -= 1;
         let mut line = Vec::new();
         loop {
-            let available = reader.fill_buf().map_err(|e| format!("Redis startup transport: {e}"))?;
+            let available = reader
+                .fill_buf()
+                .map_err(|e| format!("Redis startup transport: {e}"))?;
             if available.is_empty() {
                 return Err("Redis closed during startup".into());
             }
@@ -296,7 +359,9 @@ fn startup_reply(reader: &mut impl std::io::BufRead) -> Result<redis::Value, Str
                     return Err("Redis startup response exceeds size limit".into());
                 }
                 let mut value = vec![0; n + 2];
-                reader.read_exact(&mut value).map_err(|e| format!("Redis startup transport: {e}"))?;
+                reader
+                    .read_exact(&mut value)
+                    .map_err(|e| format!("Redis startup transport: {e}"))?;
                 *bytes -= n + 2;
                 if !value.ends_with(b"\r\n") {
                     return Err("Invalid Redis bulk terminator".into());
@@ -331,49 +396,110 @@ mod sentinel_guard_tests {
     #[test]
     fn cluster_stream_fallback_preserves_startup_pipeline_and_cancellation() {
         use std::{io::Write, net::TcpListener};
-        for (name, authenticated) in ["MONITOR", "SUBSCRIBE", "PSUBSCRIBE", "PUBSUB"].into_iter().flat_map(|name| [true, false].map(|auth| (name, auth))) {
+        for (name, authenticated) in ["MONITOR", "SUBSCRIBE", "PSUBSCRIBE", "PUBSUB"]
+            .into_iter()
+            .flat_map(|name| [true, false].map(|auth| (name, auth)))
+        {
             let dead = TcpListener::bind("127.0.0.1:0").unwrap();
             let dead_port = dead.local_addr().unwrap().port();
             let live = TcpListener::bind("127.0.0.1:0").unwrap();
             let port = live.local_addr().unwrap().port();
             let closed_proxy = std::thread::spawn(move || {
                 let (mut socket, _) = dead.accept().unwrap();
-                socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
                 let mut parser = redis::Parser::new();
-                for _ in 0..(if authenticated { 2 } else { 1 }) { parser.parse_value(&mut socket).unwrap(); }
+                for _ in 0..(if authenticated { 2 } else { 1 }) {
+                    parser.parse_value(&mut socket).unwrap();
+                }
                 // A TCP proxy accepts but Redis cannot supply an AUTH/command reply.
             });
             let peer = std::thread::spawn(move || {
                 let (mut socket, _) = live.accept().unwrap();
-                socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
                 let mut parser = redis::Parser::new();
                 if authenticated {
-                    let auth: Vec<Vec<u8>> = redis::from_redis_value(parser.parse_value(&mut socket).unwrap()).unwrap();
+                    let auth: Vec<Vec<u8>> =
+                        redis::from_redis_value(parser.parse_value(&mut socket).unwrap()).unwrap();
                     assert_eq!(auth, [b"AUTH".to_vec(), b"fixture-password".to_vec()]);
                 }
-                let command: Vec<Vec<u8>> = redis::from_redis_value(parser.parse_value(&mut socket).unwrap()).unwrap();
+                let command: Vec<Vec<u8>> =
+                    redis::from_redis_value(parser.parse_value(&mut socket).unwrap()).unwrap();
                 assert_eq!(command[0], name.as_bytes());
                 // Both requests must arrive before either reply, with no preflight.
-                socket.write_all(if authenticated { b"+OK\r\n+OK\r\n" } else { b"+OK\r\n" }).unwrap();
+                socket
+                    .write_all(if authenticated {
+                        b"+OK\r\n+OK\r\n"
+                    } else {
+                        b"+OK\r\n"
+                    })
+                    .unwrap();
             });
-            let settings = Settings { host: "127.0.0.1".into(), port: dead_port, cluster: true, tls: false,
-                cluster_seeds: vec![crate::redis_settings::SentinelSeed { host: "127.0.0.1".into(), port }], ..Default::default() };
+            let settings = Settings {
+                host: "127.0.0.1".into(),
+                port: dead_port,
+                cluster: true,
+                tls: false,
+                cluster_seeds: vec![crate::redis_settings::SentinelSeed {
+                    host: "127.0.0.1".into(),
+                    port,
+                }],
+                ..Default::default()
+            };
             let control = Control::default();
             let mut command = redis::cmd(name);
-            if name != "MONITOR" { command.arg(if name == "PUBSUB" { "CHANNELS" } else { "channel" }); }
-            let mut reader = control.start(&settings, if authenticated { "fixture-password" } else { "" }, "", &command).unwrap();
+            if name != "MONITOR" {
+                command.arg(if name == "PUBSUB" {
+                    "CHANNELS"
+                } else {
+                    "channel"
+                });
+            }
+            let mut reader = control
+                .start(
+                    &settings,
+                    if authenticated {
+                        "fixture-password"
+                    } else {
+                        ""
+                    },
+                    "",
+                    &command,
+                )
+                .unwrap();
             assert_eq!(startup_reply(&mut reader).unwrap(), redis::Value::Okay);
             peer.join().unwrap();
             closed_proxy.join().unwrap();
         }
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
-        let settings = Settings { host: "127.0.0.1".into(), port: listener.local_addr().unwrap().port(), cluster: true, tls: false,
-            cluster_seeds: vec![crate::redis_settings::SentinelSeed { host: "127.0.0.1".into(), port: 1 }], ..Default::default() };
+        let settings = Settings {
+            host: "127.0.0.1".into(),
+            port: listener.local_addr().unwrap().port(),
+            cluster: true,
+            tls: false,
+            cluster_seeds: vec![crate::redis_settings::SentinelSeed {
+                host: "127.0.0.1".into(),
+                port: 1,
+            }],
+            ..Default::default()
+        };
         let control = Control::default();
         control.stop();
-        assert!(control.start(&settings, "", "", &redis::cmd("MONITOR")).err().unwrap().contains("Stopped"));
-        assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+        assert!(
+            control
+                .start(&settings, "", "", &redis::cmd("MONITOR"))
+                .err()
+                .unwrap()
+                .contains("Stopped")
+        );
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
     }
     #[test]
     fn cluster_stream_alternate_never_downgrades_tls() {
@@ -385,14 +511,34 @@ mod sentinel_guard_tests {
         drop(dead);
         let peer = std::thread::spawn(move || {
             let (mut socket, _) = alternate.accept().unwrap();
-            socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
             let mut header = [0; 1];
             socket.read_exact(&mut header).unwrap();
-            assert_eq!(header[0], 0x16, "alternate must receive TLS handshake, never plaintext AUTH");
+            assert_eq!(
+                header[0], 0x16,
+                "alternate must receive TLS handshake, never plaintext AUTH"
+            );
         });
-        let settings = Settings { host: "127.0.0.1".into(), port: dead_port, cluster: true, tls: true,
-            cluster_seeds: vec![crate::redis_settings::SentinelSeed { host: "127.0.0.1".into(), port }], ..Default::default() };
-        assert!(Control::default().start(&settings, "secret", "", &redis::cmd("MONITOR")).err().unwrap().contains("TLS"));
+        let settings = Settings {
+            host: "127.0.0.1".into(),
+            port: dead_port,
+            cluster: true,
+            tls: true,
+            cluster_seeds: vec![crate::redis_settings::SentinelSeed {
+                host: "127.0.0.1".into(),
+                port,
+            }],
+            ..Default::default()
+        };
+        assert!(
+            Control::default()
+                .start(&settings, "secret", "", &redis::cmd("MONITOR"))
+                .err()
+                .unwrap()
+                .contains("TLS")
+        );
         peer.join().unwrap();
     }
     #[test]
@@ -405,15 +551,37 @@ mod sentinel_guard_tests {
         let other_port = alternate.local_addr().unwrap().port();
         let peer = std::thread::spawn(move || {
             let (mut socket, _) = first.accept().unwrap();
-            socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
             let mut parser = redis::Parser::new();
-            for _ in 0..2 { parser.parse_value(&mut socket).unwrap(); }
-            socket.write_all(b"-WRONGPASS denied\r\n-NOAUTH denied\r\n").unwrap();
+            for _ in 0..2 {
+                parser.parse_value(&mut socket).unwrap();
+            }
+            socket
+                .write_all(b"-WRONGPASS denied\r\n-NOAUTH denied\r\n")
+                .unwrap();
         });
-        let settings = Settings { host: "127.0.0.1".into(), port, cluster: true, tls: false,
-            cluster_seeds: vec![crate::redis_settings::SentinelSeed { host: "127.0.0.1".into(), port: other_port }], ..Default::default() };
-        assert!(Control::default().start(&settings, "bad", "", &redis::cmd("MONITOR")).is_err());
-        assert_eq!(alternate.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+        let settings = Settings {
+            host: "127.0.0.1".into(),
+            port,
+            cluster: true,
+            tls: false,
+            cluster_seeds: vec![crate::redis_settings::SentinelSeed {
+                host: "127.0.0.1".into(),
+                port: other_port,
+            }],
+            ..Default::default()
+        };
+        assert!(
+            Control::default()
+                .start(&settings, "bad", "", &redis::cmd("MONITOR"))
+                .is_err()
+        );
+        assert_eq!(
+            alternate.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
         peer.join().unwrap();
     }
     #[test]

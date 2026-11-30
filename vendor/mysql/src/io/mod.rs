@@ -31,6 +31,45 @@ use crate::error::{
 mod tcp;
 mod tls;
 
+/// Avoid process-global provider selection when another connector enables a
+/// second rustls backend. Raw `rustls` users must explicitly install a provider.
+#[cfg(feature = "rustls")]
+pub(crate) fn tls_crypto_provider() -> io::Result<rustls::crypto::CryptoProvider> {
+    #[cfg(feature = "rustls-tls-ring")]
+    {
+        Ok(rustls::crypto::ring::default_provider())
+    }
+    #[cfg(all(not(feature = "rustls-tls-ring"), feature = "rustls-tls"))]
+    {
+        Ok(rustls::crypto::aws_lc_rs::default_provider())
+    }
+    #[cfg(not(any(feature = "rustls-tls-ring", feature = "rustls-tls")))]
+    {
+        rustls::crypto::CryptoProvider::get_default()
+            .map(|p| (**p).clone())
+            .ok_or_else(|| {
+                io::Error::other(
+                    "Select a mysql rustls TLS backend or install an explicit crypto provider",
+                )
+            })
+    }
+}
+
+/// Opaque, cloneable handle that can only abort a TCP connection.
+/// It cannot read or write protocol bytes and does not alter TLS verification.
+#[derive(Clone, Debug)]
+pub struct ShutdownHandle(std::sync::Arc<net::TcpStream>);
+impl ShutdownHandle {
+    /// Aborts both directions of this exact socket, including any TLS wrapper.
+    pub fn shutdown(&self) -> io::Result<()> {
+        self.0.shutdown(net::Shutdown::Both)
+    }
+    /// The established destination, suitable for a cancellation control channel.
+    pub fn peer_addr(&self) -> io::Result<SocketAddr> {
+        self.0.peer_addr()
+    }
+}
+
 #[derive(Debug, Read, Write)]
 pub enum Stream {
     #[cfg(unix)]
@@ -41,6 +80,20 @@ pub enum Stream {
 }
 
 impl Stream {
+    pub(crate) fn shutdown_handle(&self) -> io::Result<Option<ShutdownHandle>> {
+        let socket = match self {
+            Stream::TcpStream(TcpStream::Insecure(stream)) => stream.get_ref(),
+            #[cfg(feature = "native-tls")]
+            Stream::TcpStream(TcpStream::Secure(stream)) => stream.get_ref().get_ref(),
+            #[cfg(feature = "rustls")]
+            Stream::TcpStream(TcpStream::Secure(stream)) => stream.get_ref().get_ref(),
+            _ => return Ok(None),
+        };
+        Ok(Some(ShutdownHandle(std::sync::Arc::new(
+            socket.try_clone()?,
+        ))))
+    }
+
     #[cfg(unix)]
     pub fn connect_socket(
         socket: &str,

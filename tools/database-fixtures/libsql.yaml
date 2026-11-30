@@ -1,0 +1,12 @@
+name: rustable-libsql-qa
+services:
+  libsql:
+    # Official package commit tag and ARM64 manifest, fixed rather than latest-arm.
+    image: ghcr.io/tursodatabase/libsql-server:3ec6803@sha256:e45e70a707310272d3ce58fae6a7d8e420074da21022f594bbb3529e5e9d8ff4
+    platform: linux/arm64
+    cpus: 2
+    mem_limit: 1g
+    ports: ["127.0.0.1:48081:8080"]
+    environment:
+      SQLD_NODE: primary
+      SQLD_HTTP_LISTEN_ADDR: 0.0.0.0:8080

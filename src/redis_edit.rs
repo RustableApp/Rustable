@@ -59,34 +59,82 @@ impl Draft {
         }
     }
     fn multi_create(&self) -> bool {
-        self.action == Action::Create && matches!(self.kind.as_str(),"hash"|"list"|"set"|"zset")
+        self.action == Action::Create
+            && matches!(self.kind.as_str(), "hash" | "list" | "set" | "zset")
     }
     fn creation_entries(&mut self, ui: &mut egui::Ui) {
-        let paired = matches!(self.kind.as_str(),"hash"|"zset");
+        let paired = matches!(self.kind.as_str(), "hash" | "zset");
         ui.horizontal(|ui| {
-            ui.strong(format!("{} entries",self.extra_entries.len()+1));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui| {
-                if ui.add_enabled(self.extra_entries.len()<99,crate::redis_workspace::action_button("plus","Add entry")).clicked() {
-                    self.extra_entries.push((String::new(),String::new()));
+            ui.strong(format!("{} entries", self.extra_entries.len() + 1));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(
+                        self.extra_entries.len() < 99,
+                        crate::redis_workspace::action_button("plus", "Add entry"),
+                    )
+                    .clicked()
+                {
+                    self.extra_entries.push((String::new(), String::new()));
                 }
             });
         });
-        let mut remove=None;
-        let columns=if paired {2.0}else{1.0};
-        let width=((ui.available_width()-48.0-8.0*columns)/columns).max(40.0);
-        egui::ScrollArea::vertical().id_salt("creation-entries").max_height(240.0).show_rows(ui,34.0,self.extra_entries.len()+1,|ui,range| {
-            for index in range {
-                ui.push_id(index,|ui| {
-                    let (field,value)=if index==0 {(&mut self.field,&mut self.value)} else {let row=&mut self.extra_entries[index-1];(&mut row.0,&mut row.1)};
-                    ui.horizontal(|ui| {
-                        if paired {ui.add(egui::TextEdit::singleline(field).margin(egui::vec2(4.0,4.0)).desired_width(width).char_limit(65536).hint_text(if self.kind=="zset" {"Member"}else{"Field"}));}
-                        ui.add(egui::TextEdit::singleline(value).margin(egui::vec2(4.0,4.0)).desired_width(width).char_limit(65536).hint_text(if self.kind=="zset" {"Score"}else{"Value"}));
-                        if crate::redis_value_editor::icon(ui,"trash-2","Remove entry",index>0).clicked() {remove=Some(index-1);}
+        let mut remove = None;
+        let columns = if paired { 2.0 } else { 1.0 };
+        let width = ((ui.available_width() - 48.0 - 8.0 * columns) / columns).max(40.0);
+        egui::ScrollArea::vertical()
+            .id_salt("creation-entries")
+            .max_height(240.0)
+            .show_rows(ui, 34.0, self.extra_entries.len() + 1, |ui, range| {
+                for index in range {
+                    ui.push_id(index, |ui| {
+                        let (field, value) = if index == 0 {
+                            (&mut self.field, &mut self.value)
+                        } else {
+                            let row = &mut self.extra_entries[index - 1];
+                            (&mut row.0, &mut row.1)
+                        };
+                        ui.horizontal(|ui| {
+                            if paired {
+                                ui.add(
+                                    egui::TextEdit::singleline(field)
+                                        .margin(egui::vec2(4.0, 4.0))
+                                        .desired_width(width)
+                                        .char_limit(65536)
+                                        .hint_text(if self.kind == "zset" {
+                                            "Member"
+                                        } else {
+                                            "Field"
+                                        }),
+                                );
+                            }
+                            ui.add(
+                                egui::TextEdit::singleline(value)
+                                    .margin(egui::vec2(4.0, 4.0))
+                                    .desired_width(width)
+                                    .char_limit(65536)
+                                    .hint_text(if self.kind == "zset" {
+                                        "Score"
+                                    } else {
+                                        "Value"
+                                    }),
+                            );
+                            if crate::redis_value_editor::icon(
+                                ui,
+                                "trash-2",
+                                "Remove entry",
+                                index > 0,
+                            )
+                            .clicked()
+                            {
+                                remove = Some(index - 1);
+                            }
+                        });
                     });
-                });
-            }
-        });
-        if let Some(index)=remove {self.extra_entries.remove(index);}
+                }
+            });
+        if let Some(index) = remove {
+            self.extra_entries.remove(index);
+        }
         ui.add(egui::Label::new(egui::RichText::new("Up to 100 entries / 64 KiB total · plain text or quoted bytes · list order is preserved").weak()).wrap());
     }
     pub fn request(&self) -> Result<Mutation, String> {
@@ -106,13 +154,39 @@ impl Draft {
         } else {
             None
         };
-        let request = Mutation { entries: if self.multi_create() {
-            self.extra_entries.iter().map(|(field,value)| Ok((if matches!(self.kind.as_str(),"hash"|"zset") {bytes(field)?} else {vec![]},bytes(value)?))).collect::<Result<Vec<_>,String>>()?
-        } else { vec![] },
-            action: if self.kind == "ReJSON-RL" && self.action == Action::Update && self.json_remove { Action::Remove } else { self.action },
+        let request = Mutation {
+            entries: if self.multi_create() {
+                self.extra_entries
+                    .iter()
+                    .map(|(field, value)| {
+                        Ok((
+                            if matches!(self.kind.as_str(), "hash" | "zset") {
+                                bytes(field)?
+                            } else {
+                                vec![]
+                            },
+                            bytes(value)?,
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, String>>()?
+            } else {
+                vec![]
+            },
+            action: if self.kind == "ReJSON-RL" && self.action == Action::Update && self.json_remove
+            {
+                Action::Remove
+            } else {
+                self.action
+            },
             keys,
             kind: self.kind.clone(),
-            field: if self.multi_create() && matches!(self.kind.as_str(), "list"|"set") { vec![] } else if self.kind == "ReJSON-RL" { self.field.as_bytes().to_vec() } else { bytes(&self.field)? },
+            field: if self.multi_create() && matches!(self.kind.as_str(), "list" | "set") {
+                vec![]
+            } else if self.kind == "ReJSON-RL" {
+                self.field.as_bytes().to_vec()
+            } else {
+                bytes(&self.field)?
+            },
             value: if self.kind == "ReJSON-RL" {
                 self.value.as_bytes().to_vec()
             } else {
@@ -144,12 +218,32 @@ impl Draft {
         let mut open = true;
         let mut request = None;
         let mut cancel = false;
-        egui::Window::new(title).enabled(!pending).anchor(egui::Align2::CENTER_CENTER,egui::Vec2::ZERO).frame(egui::Frame::window(&ctx.style()).inner_margin(16).corner_radius(10.0)).id(egui::Id::new("redis-edit-dialog")).open(&mut open).collapsible(false).resizable(true).default_width(440.0).show(ctx,|ui| {
-            (request, cancel) = self.pane(ui, enabled, pending, cluster, false);
-        });
+        egui::Window::new(title)
+            .enabled(!pending)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .frame(
+                egui::Frame::window(&ctx.style())
+                    .inner_margin(16)
+                    .corner_radius(10.0),
+            )
+            .id(egui::Id::new("redis-edit-dialog"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .default_width(440.0)
+            .show(ctx, |ui| {
+                (request, cancel) = self.pane(ui, enabled, pending, cluster, false);
+            });
         (request, (!open || cancel) && !pending)
     }
-    pub fn pane(&mut self, ui: &mut egui::Ui, enabled: bool, pending: bool, cluster: bool, inline: bool) -> (Option<Mutation>, bool) {
+    pub fn pane(
+        &mut self,
+        ui: &mut egui::Ui,
+        enabled: bool,
+        pending: bool,
+        cluster: bool,
+        inline: bool,
+    ) -> (Option<Mutation>, bool) {
         let title = match self.action {
             Action::Create => "Create key",
             Action::Add => "Add item",
@@ -218,7 +312,6 @@ impl Draft {
         });
         (request, cancel && !pending)
     }
-
 }
 
 #[cfg(test)]
@@ -226,35 +319,48 @@ mod tests {
     use super::*;
     #[test]
     fn creation_entries_validate_counts_duplicates_scores_and_bytes() {
-        let mut draft=Draft::new(Action::Create,vec![],"hash".into());
-        draft.key_text="created".into(); draft.field="first".into(); draft.value="value".into();
-        draft.extra_entries.push(("second".into(),r#""\x00\xff""#.into()));
-        assert_eq!(draft.request().unwrap().entries[0].1,[0,255]);
-        draft.extra_entries[0].0="first".into(); assert!(draft.request().is_err());
-        draft.kind="list".into(); assert!(draft.request().is_ok());
-        draft.extra_entries=vec![(String::new(),"x".into());99]; assert!(draft.request().is_ok());
-        draft.extra_entries.push((String::new(),"x".into())); assert!(draft.request().is_err());
-        draft.extra_entries=vec![(String::new(),"x".repeat(65536))]; assert!(draft.request().is_err());
-        draft.kind="zset".into(); draft.value="1".into(); draft.extra_entries=vec![("second".into(),"NaN".into())];assert!(draft.request().is_err());
-        draft.extra_entries[0].1="2.5".into();assert!(draft.request().is_ok());
+        let mut draft = Draft::new(Action::Create, vec![], "hash".into());
+        draft.key_text = "created".into();
+        draft.field = "first".into();
+        draft.value = "value".into();
+        draft
+            .extra_entries
+            .push(("second".into(), r#""\x00\xff""#.into()));
+        assert_eq!(draft.request().unwrap().entries[0].1, [0, 255]);
+        draft.extra_entries[0].0 = "first".into();
+        assert!(draft.request().is_err());
+        draft.kind = "list".into();
+        assert!(draft.request().is_ok());
+        draft.extra_entries = vec![(String::new(), "x".into()); 99];
+        assert!(draft.request().is_ok());
+        draft.extra_entries.push((String::new(), "x".into()));
+        assert!(draft.request().is_err());
+        draft.extra_entries = vec![(String::new(), "x".repeat(65536))];
+        assert!(draft.request().is_err());
+        draft.kind = "zset".into();
+        draft.value = "1".into();
+        draft.extra_entries = vec![("second".into(), "NaN".into())];
+        assert!(draft.request().is_err());
+        draft.extra_entries[0].1 = "2.5".into();
+        assert!(draft.request().is_ok());
     }
     #[test]
     fn json_path_drafts_preserve_input_and_require_explicit_nonroot_removal() {
-        let mut draft=Draft::new(Action::Update,vec![b"json".to_vec()],"ReJSON-RL".into());
-        draft.value="1234567890123456789".into();
-        draft.field="$[\"name.with.dots\"]".into();
-        draft.expected=br#"{"original":true}"#.to_vec();
-        let request=draft.request().unwrap();
-        assert_eq!(request.field,draft.field.as_bytes());
-        assert_eq!(request.value,b"1234567890123456789");
-        draft.json_remove=true;
-        draft.value="unfinished invalid JSON".into();
-        assert_eq!(draft.request().unwrap().action,Action::Remove);
-        draft.field="$".into();
+        let mut draft = Draft::new(Action::Update, vec![b"json".to_vec()], "ReJSON-RL".into());
+        draft.value = "1234567890123456789".into();
+        draft.field = "$[\"name.with.dots\"]".into();
+        draft.expected = br#"{"original":true}"#.to_vec();
+        let request = draft.request().unwrap();
+        assert_eq!(request.field, draft.field.as_bytes());
+        assert_eq!(request.value, b"1234567890123456789");
+        draft.json_remove = true;
+        draft.value = "unfinished invalid JSON".into();
+        assert_eq!(draft.request().unwrap().action, Action::Remove);
+        draft.field = "$".into();
         assert!(draft.request().is_err());
-        assert_eq!(draft.value,"unfinished invalid JSON");
-        assert_eq!(draft.expected,br#"{"original":true}"#);
-        draft.json_remove=false;
+        assert_eq!(draft.value, "unfinished invalid JSON");
+        assert_eq!(draft.expected, br#"{"original":true}"#);
+        draft.json_remove = false;
         assert!(draft.request().is_err());
     }
     #[test]
@@ -352,40 +458,101 @@ mod tests {
 #[cfg(test)]
 mod entry_interaction_tests {
     use super::*;
-    fn frame(ctx:&egui::Context,draft:&mut Draft,pending:bool,events:Vec<egui::Event>)->(egui::FullOutput,(Option<Mutation>,bool)) {
-        let mut action=(None,false);
-        let output=ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(640.0,760.0))),events,..Default::default()},|ctx| {
-            egui::CentralPanel::default().show(ctx,|ui| {let right=ui.max_rect().right(); action=draft.pane(ui,!pending,pending,false,false); assert!(ui.min_rect().right()<=right+1.0,"form overflowed its pane");});
-        });(output,action)
+    fn frame(
+        ctx: &egui::Context,
+        draft: &mut Draft,
+        pending: bool,
+        events: Vec<egui::Event>,
+    ) -> (egui::FullOutput, (Option<Mutation>, bool)) {
+        let mut action = (None, false);
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(640.0, 760.0),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let right = ui.max_rect().right();
+                    action = draft.pane(ui, !pending, pending, false, false);
+                    assert!(
+                        ui.min_rect().right() <= right + 1.0,
+                        "form overflowed its pane"
+                    );
+                });
+            },
+        );
+        (output, action)
     }
-    fn click(ctx:&egui::Context,draft:&mut Draft,pending:bool,label:&str)->(Option<Mutation>,bool) {
-        fn find(shape:&egui::Shape,label:&str)->Option<egui::Pos2> {
-            match shape {egui::Shape::Text(text) if text.galley.text()==label=>Some(text.pos+text.galley.size()*0.5),egui::Shape::Vec(shapes)=>shapes.iter().find_map(|shape|find(shape,label)),_=>None}
+    fn click(
+        ctx: &egui::Context,
+        draft: &mut Draft,
+        pending: bool,
+        label: &str,
+    ) -> (Option<Mutation>, bool) {
+        fn find(shape: &egui::Shape, label: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| find(shape, label)),
+                _ => None,
+            }
         }
-        let (output,_)=frame(ctx,draft,pending,vec![]);
-        let pos=output.shapes.iter().find_map(|shape|find(&shape.shape,label)).expect("visible control");
-        let mut result=(None,false);
-        for pressed in [true,false] {let (_,action)=frame(ctx,draft,pending,vec![egui::Event::PointerMoved(pos),egui::Event::PointerButton {pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE}]);if action.0.is_some()||action.1 {result=action;}}
+        let (output, _) = frame(ctx, draft, pending, vec![]);
+        let pos = output
+            .shapes
+            .iter()
+            .find_map(|shape| find(&shape.shape, label))
+            .expect("visible control");
+        let mut result = (None, false);
+        for pressed in [true, false] {
+            let (_, action) = frame(
+                ctx,
+                draft,
+                pending,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            if action.0.is_some() || action.1 {
+                result = action;
+            }
+        }
         result
     }
     #[test]
     fn creation_form_adds_rows_validates_before_submit_and_retains_failed_drafts() {
-        let ctx=egui::Context::default();
-        let mut draft=Draft::new(Action::Create,vec![],"hash".into());
-        draft.key_text="new:key".into();draft.field="name".into();draft.value="Avery".into();
-        assert!(click(&ctx,&mut draft,false,"Add entry").0.is_none());
-        assert_eq!(draft.extra_entries.len(),1);
-        draft.extra_entries[0]=("name".into(),"Sam".into());
-        assert!(click(&ctx,&mut draft,false,"Create key").0.is_none());
+        let ctx = egui::Context::default();
+        let mut draft = Draft::new(Action::Create, vec![], "hash".into());
+        draft.key_text = "new:key".into();
+        draft.field = "name".into();
+        draft.value = "Avery".into();
+        assert!(click(&ctx, &mut draft, false, "Add entry").0.is_none());
+        assert_eq!(draft.extra_entries.len(), 1);
+        draft.extra_entries[0] = ("name".into(), "Sam".into());
+        assert!(click(&ctx, &mut draft, false, "Create key").0.is_none());
         assert!(draft.error.as_ref().unwrap().contains("repeat"));
-        draft.extra_entries[0].0="colleague".into();
-        assert!(click(&ctx,&mut draft,true,"Create key").0.is_none());
-        let request=click(&ctx,&mut draft,false,"Create key").0.unwrap();
-        assert_eq!(request.entries,vec![(b"colleague".to_vec(),b"Sam".to_vec())]);
-        draft.error=Some("Key already exists".into());
-        assert!(frame(&ctx,&mut draft,false,vec![]).1.0.is_none());
-        assert_eq!(draft.extra_entries[0],("colleague".into(),"Sam".into()));
-        assert!(click(&ctx,&mut draft,false,"Cancel").1);
+        draft.extra_entries[0].0 = "colleague".into();
+        assert!(click(&ctx, &mut draft, true, "Create key").0.is_none());
+        let request = click(&ctx, &mut draft, false, "Create key").0.unwrap();
+        assert_eq!(
+            request.entries,
+            vec![(b"colleague".to_vec(), b"Sam".to_vec())]
+        );
+        draft.error = Some("Key already exists".into());
+        assert!(frame(&ctx, &mut draft, false, vec![]).1.0.is_none());
+        assert_eq!(draft.extra_entries[0], ("colleague".into(), "Sam".into()));
+        assert!(click(&ctx, &mut draft, false, "Cancel").1);
     }
 }
 
@@ -395,23 +562,57 @@ mod creation_many_benchmark {
     #[test]
     #[ignore = "new 100-entry scrolling workload; absolute release timings"]
     fn redis_creation_many_frame_benchmark() {
-        let ctx=egui::Context::default();
-        let mut draft=Draft::new(Action::Create,vec![],"hash".into());
-        draft.key_text="app:settings".into();draft.field="field:000".into();draft.value="enabled".into();
-        draft.extra_entries=(1..100).map(|i|(format!("field:{i:03}"),"enabled".into())).collect();
-        let mut samples=Vec::new();let mut last_visible=false;
-        fn contains(shape:&egui::Shape)->bool {match shape {egui::Shape::Text(t)=>t.galley.text()=="field:099",egui::Shape::Vec(v)=>v.iter().any(contains),_=>false}}
-        for frame in 0..240 {
-            let start=std::time::Instant::now();
-            let output=ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(600.0,760.0))),time:Some(frame as f64/120.0+if frame>=200 {30.0}else{0.0}),events:vec![egui::Event::PointerMoved(egui::pos2(300.0,280.0)),egui::Event::MouseWheel {unit:egui::MouseWheelUnit::Point,delta:egui::vec2(0.0,if frame<190 {-48.0}else{0.0}),modifiers:egui::Modifiers::NONE}],..Default::default()},|ctx| {
-                egui::CentralPanel::default().show(ctx,|ui| {assert!(draft.pane(ui,true,false,false,true).0.is_none());});
-            });
-            let visible=output.shapes.iter().any(|s|contains(&s.shape));
-            let _=ctx.tessellate(output.shapes,output.pixels_per_point);
-            if frame>=20 {samples.push(start.elapsed().as_secs_f64()*1000.0);}
-            last_visible|=visible;
+        let ctx = egui::Context::default();
+        let mut draft = Draft::new(Action::Create, vec![], "hash".into());
+        draft.key_text = "app:settings".into();
+        draft.field = "field:000".into();
+        draft.value = "enabled".into();
+        draft.extra_entries = (1..100)
+            .map(|i| (format!("field:{i:03}"), "enabled".into()))
+            .collect();
+        let mut samples = Vec::new();
+        let mut last_visible = false;
+        fn contains(shape: &egui::Shape) -> bool {
+            match shape {
+                egui::Shape::Text(t) => t.galley.text() == "field:099",
+                egui::Shape::Vec(v) => v.iter().any(contains),
+                _ => false,
+            }
         }
-        assert!(last_visible,"scroll workload must reach final entry");
-        samples.sort_by(f64::total_cmp);crate::ui_benchmark::report("redis/editing/create-100-scroll",&samples);
+        for frame in 0..240 {
+            let start = std::time::Instant::now();
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(600.0, 760.0),
+                    )),
+                    time: Some(frame as f64 / 120.0 + if frame >= 200 { 30.0 } else { 0.0 }),
+                    events: vec![
+                        egui::Event::PointerMoved(egui::pos2(300.0, 280.0)),
+                        egui::Event::MouseWheel {
+                            unit: egui::MouseWheelUnit::Point,
+                            delta: egui::vec2(0.0, if frame < 190 { -48.0 } else { 0.0 }),
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        assert!(draft.pane(ui, true, false, false, true).0.is_none());
+                    });
+                },
+            );
+            let visible = output.shapes.iter().any(|s| contains(&s.shape));
+            let _ = ctx.tessellate(output.shapes, output.pixels_per_point);
+            if frame >= 20 {
+                samples.push(start.elapsed().as_secs_f64() * 1000.0);
+            }
+            last_visible |= visible;
+        }
+        assert!(last_visible, "scroll workload must reach final entry");
+        samples.sort_by(f64::total_cmp);
+        crate::ui_benchmark::report("redis/editing/create-100-scroll", &samples);
     }
 }

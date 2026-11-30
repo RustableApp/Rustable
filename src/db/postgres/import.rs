@@ -520,24 +520,42 @@ mod tests {
         let column_only = request(&mut driver, "value,id\ncolumn copy,1\n");
         let mut column_insert = request(&mut driver, "value,id\ncolumn insert,2\n");
         column_insert.postgres_inserts = true;
-        driver.client.batch_execute("SET ROLE pg_read_all_data").unwrap();
+        driver
+            .client
+            .batch_execute("SET ROLE pg_read_all_data")
+            .unwrap();
         {
             let mut tx = driver.client.transaction().unwrap();
             let statement = lock_destination(&mut tx, "pg_temp.import_qa").unwrap();
             assert!(tx.query_one("SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks WHERE pid=pg_backend_pid() AND relation='pg_temp.import_qa'::regclass AND mode='RowExclusiveLock' AND granted)", &[]).unwrap().get::<_, bool>(0));
             drop(statement);
-            assert_eq!(tx.query_one("SELECT count(*) FROM import_qa", &[]).unwrap().get::<_, i64>(0), 0);
+            assert_eq!(
+                tx.query_one("SELECT count(*) FROM import_qa", &[])
+                    .unwrap()
+                    .get::<_, i64>(0),
+                0
+            );
             tx.rollback().unwrap();
         }
         assert_eq!(driver.import_csv(&column_only, &cancel).unwrap(), 1);
         assert_eq!(driver.import_csv(&column_insert, &cancel).unwrap(), 1);
         driver.client.batch_execute("RESET ROLE").unwrap();
-        let rows = driver.client.query("SELECT id,value,extra FROM import_qa ORDER BY id", &[]).unwrap();
+        let rows = driver
+            .client
+            .query("SELECT id,value,extra FROM import_qa ORDER BY id", &[])
+            .unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].get::<_, String>(1), "column copy");
         assert_eq!(rows[1].get::<_, String>(1), "column insert");
         assert!(rows.iter().all(|row| row.get::<_, String>(2) == "default"));
-        assert!(!driver.client.query_one("SELECT is_called FROM import_default_seq", &[]).unwrap().get::<_, bool>(0), "preparing the lock must not evaluate defaults");
+        assert!(
+            !driver
+                .client
+                .query_one("SELECT is_called FROM import_default_seq", &[])
+                .unwrap()
+                .get::<_, bool>(0),
+            "preparing the lock must not evaluate defaults"
+        );
     }
     #[test]
     #[ignore = "manual opted-in PostgreSQL import throughput and process RSS benchmark"]

@@ -1,7 +1,11 @@
 //! Literal search of complete result snapshots, off the render thread.
 use crate::db::{Grid, Value};
 use eframe::egui;
-use std::sync::{Arc, Weak, mpsc, atomic::{AtomicBool, Ordering}};
+use std::sync::{
+    Arc, Weak,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
 
 const MATCH_LIMIT: usize = 100_000;
 type Cell = (usize, usize);
@@ -39,7 +43,8 @@ struct SearchWorker {
 impl SearchWorker {
     fn matches(&self, grid: &Arc<Grid>, needle: &str, case: bool) -> bool {
         self.source.ptr_eq(&Arc::downgrade(grid))
-            && self.needle == needle && self.case_sensitive == case
+            && self.needle == needle
+            && self.case_sensitive == case
     }
 }
 impl Drop for SearchWorker {
@@ -60,7 +65,9 @@ pub(crate) fn scan(grid: &Arc<Grid>, needle: String, case_sensitive: bool) -> Fo
 }
 #[cfg(any(test, target_arch = "wasm32"))]
 fn scan_until_cancelled(
-    grid: &Arc<Grid>, needle: String, case_sensitive: bool,
+    grid: &Arc<Grid>,
+    needle: String,
+    case_sensitive: bool,
     cancelled: impl FnMut() -> bool,
 ) -> Option<Found> {
     scan_checked(grid, needle, case_sensitive, cancelled)
@@ -147,7 +154,8 @@ fn searchable_text<'a>(value: &'a Value, scratch: &'a mut String) -> &'a str {
                 Value::Real(value) => write!(scratch, "{value}"),
                 Value::Blob(bytes) => write!(scratch, "BLOB · {} bytes", bytes.len()),
                 _ => unreachable!(),
-            }.expect("writing into String");
+            }
+            .expect("writing into String");
             scratch
         }
     }
@@ -160,7 +168,9 @@ impl Search {
         self.found = None;
         self.error = None;
         #[cfg(target_arch = "wasm32")]
-        { self.browser_worker = None; }
+        {
+            self.browser_worker = None;
+        }
     }
 
     fn cancel_obsolete(&mut self, grid: &Arc<Grid>) {
@@ -171,10 +181,15 @@ impl Search {
             // Native scans acknowledge cancellation before starting another,
             // keeping at most one in-flight scan per open search.
             #[cfg(target_arch = "wasm32")]
-            { self.worker = None; self.browser_worker = None; }
+            {
+                self.worker = None;
+                self.browser_worker = None;
+            }
         }
-        if self.found.as_ref().is_some_and(|found|
-            !found.matches(grid, &self.needle, self.case_sensitive))
+        if self
+            .found
+            .as_ref()
+            .is_some_and(|found| !found.matches(grid, &self.needle, self.case_sensitive))
         {
             self.found = None;
             self.error = None;
@@ -340,8 +355,11 @@ impl Search {
             if self.needle.is_empty() {
                 // Opening/clearing search needs no background thread or grid lease.
                 self.found = Some(Found {
-                    source: Arc::downgrade(grid), needle: String::new(),
-                    case_sensitive: self.case_sensitive, cells: Vec::new(), limited: false,
+                    source: Arc::downgrade(grid),
+                    needle: String::new(),
+                    case_sensitive: self.case_sensitive,
+                    cells: Vec::new(),
+                    limited: false,
                 });
                 return None;
             }
@@ -441,17 +459,32 @@ mod tests {
             checks == 18
         });
         assert!(found.is_none());
-        assert_eq!(checks, 18, "cancelled scan must not traverse remaining cells");
+        assert_eq!(
+            checks, 18,
+            "cancelled scan must not traverse remaining cells"
+        );
         let complete = scan_until_cancelled(&grid, "MATCH".into(), false, || false).unwrap();
         assert_eq!(complete.cells.len(), 10_000);
     }
 
-    fn pending_worker(grid: &Arc<Grid>, needle: &str) -> (SearchWorker, mpsc::SyncSender<Result<Option<Found>, String>>) {
+    fn pending_worker(
+        grid: &Arc<Grid>,
+        needle: &str,
+    ) -> (
+        SearchWorker,
+        mpsc::SyncSender<Result<Option<Found>, String>>,
+    ) {
         let (tx, receiver) = mpsc::sync_channel(1);
-        (SearchWorker {
-            receiver, cancel: Arc::new(AtomicBool::new(false)),
-            source: Arc::downgrade(grid), needle: needle.into(), case_sensitive: false,
-        }, tx)
+        (
+            SearchWorker {
+                receiver,
+                cancel: Arc::new(AtomicBool::new(false)),
+                source: Arc::downgrade(grid),
+                needle: needle.into(),
+                case_sensitive: false,
+            },
+            tx,
+        )
     }
 
     #[test]
@@ -460,7 +493,9 @@ mod tests {
         let (worker, _sender) = pending_worker(&grid, "old");
         let cancelled = worker.cancel.clone();
         let mut search = Search {
-            open: true, needle: "old".into(), worker: Some(worker),
+            open: true,
+            needle: "old".into(),
+            worker: Some(worker),
             ..Default::default()
         };
         search.cancel_obsolete(&grid);
@@ -469,7 +504,10 @@ mod tests {
         search.cancel_obsolete(&grid);
         assert!(cancelled.load(Ordering::Relaxed));
         #[cfg(not(target_arch = "wasm32"))]
-        assert!(search.worker.is_some(), "wait for cancellation before starting another scan");
+        assert!(
+            search.worker.is_some(),
+            "wait for cancellation before starting another scan"
+        );
         search.cancel();
         assert!(search.worker.is_none());
         for (other_grid, case) in [(Arc::new(Grid::default()), false), (grid.clone(), true)] {
@@ -500,8 +538,8 @@ mod tests {
         let (go, wait) = mpsc::channel();
         let handle = std::thread::spawn(move || {
             wait.recv().unwrap();
-            let result = scan_until_cancelled(&grid, "x".into(), false,
-                || cancel.load(Ordering::Relaxed));
+            let result =
+                scan_until_cancelled(&grid, "x".into(), false, || cancel.load(Ordering::Relaxed));
             assert!(result.is_none());
             drop(grid);
             assert!(sender.send(Ok(result)).is_err());
@@ -515,10 +553,15 @@ mod tests {
     #[test]
     fn empty_search_does_not_start_a_worker() {
         let grid = Arc::new(Grid::default());
-        let mut search = Search { open: true, ..Default::default() };
+        let mut search = Search {
+            open: true,
+            ..Default::default()
+        };
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| { search.show(ui, &grid); });
+            egui::CentralPanel::default().show(ctx, |ui| {
+                search.show(ui, &grid);
+            });
         });
         assert!(search.worker.is_none());
         assert!(search.found.as_ref().unwrap().cells.is_empty());
@@ -528,10 +571,15 @@ mod tests {
     #[test]
     fn closed_search_releases_match_coordinates() {
         let grid = Arc::new(Grid::default());
-        let mut search = Search { found: Some(scan(&grid, "x".into(), false)), ..Default::default() };
+        let mut search = Search {
+            found: Some(scan(&grid, "x".into(), false)),
+            ..Default::default()
+        };
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| { search.show(ui, &grid); });
+            egui::CentralPanel::default().show(ctx, |ui| {
+                search.show(ui, &grid);
+            });
         });
         assert!(search.found.is_none());
     }
@@ -559,29 +607,61 @@ mod tests {
     #[test]
     fn reused_scalar_buffer_matches_display_without_retaining_large_values() {
         let values = [
-            Value::Integer(i64::MIN), Value::Integer(i64::MAX), Value::Integer(0),
-            Value::Real(-0.0), Value::Real(f64::MIN), Value::Real(f64::MAX),
-            Value::Real(f64::from_bits(1)), Value::Real(f64::NAN),
-            Value::Real(f64::INFINITY), Value::Real(f64::NEG_INFINITY),
-            Value::Blob(vec![0; 1024 * 1024]), Value::Blob(Vec::new()),
-            Value::Text("日本語".repeat(100_000)), Value::Null, Value::Integer(7),
+            Value::Integer(i64::MIN),
+            Value::Integer(i64::MAX),
+            Value::Integer(0),
+            Value::Real(-0.0),
+            Value::Real(f64::MIN),
+            Value::Real(f64::MAX),
+            Value::Real(f64::from_bits(1)),
+            Value::Real(f64::NAN),
+            Value::Real(f64::INFINITY),
+            Value::Real(f64::NEG_INFINITY),
+            Value::Blob(vec![0; 1024 * 1024]),
+            Value::Blob(Vec::new()),
+            Value::Text("日本語".repeat(100_000)),
+            Value::Null,
+            Value::Integer(7),
         ];
         let mut scratch = String::new();
         for value in &values {
-            assert_eq!(searchable_text(value, &mut scratch), crate::db::display(value));
-            assert!(scratch.capacity() <= 1024, "only bounded scalar formatting retained");
+            assert_eq!(
+                searchable_text(value, &mut scratch),
+                crate::db::display(value)
+            );
+            assert!(
+                scratch.capacity() <= 1024,
+                "only bounded scalar formatting retained"
+            );
         }
         let capacity = scratch.capacity();
         let buffer = scratch.as_ptr();
         for value in [Value::Integer(123), Value::Null, Value::Real(1.25)] {
-            assert_eq!(searchable_text(&value, &mut scratch), crate::db::display(&value));
+            assert_eq!(
+                searchable_text(&value, &mut scratch),
+                crate::db::display(&value)
+            );
             assert_eq!(scratch.capacity(), capacity);
-            assert_eq!(scratch.as_ptr(), buffer, "reuse the existing formatting allocation");
+            assert_eq!(
+                scratch.as_ptr(),
+                buffer,
+                "reuse the existing formatting allocation"
+            );
         }
-        let grid = Arc::new(Grid { rows: vec![values.to_vec()], ..Default::default() });
+        let grid = Arc::new(Grid {
+            rows: vec![values.to_vec()],
+            ..Default::default()
+        });
         for needle in ["NULL", "BLOB", "bytes", "-0", "NaN", "inf", "日本語", "7"] {
-            let expected: Vec<_> = values.iter().enumerate().filter_map(|(column, value)|
-                crate::db::display(value).contains(needle).then_some((0, column))).collect();
+            let expected: Vec<_> = values
+                .iter()
+                .enumerate()
+                .filter_map(|(column, value)| {
+                    crate::db::display(value)
+                        .contains(needle)
+                        .then_some((0, column))
+                })
+                .collect();
             assert_eq!(scan(&grid, needle.into(), true).cells, expected);
         }
     }

@@ -10,7 +10,7 @@ pub(crate) fn icon(ui: &mut egui::Ui, name: &str, hint: &str, enabled: bool) -> 
 
 pub(crate) fn copy(
     ui: &mut egui::Ui,
-    salt: &str,
+    salt: impl std::hash::Hash,
     label: Option<&'static str>,
     enabled: bool,
     value: impl FnOnce() -> String,
@@ -21,17 +21,23 @@ pub(crate) fn copy(
         .data(|d| d.get_temp::<f64>(id))
         .is_some_and(|until| now < until);
     let response = if let Some(label) = label {
-        let width=ui.painter().layout_no_wrap(label.into(),egui::TextStyle::Button.resolve(ui.style()),ui.visuals().text_color()).size().x+40.0;
+        let width = ui
+            .painter()
+            .layout_no_wrap(
+                label.into(),
+                egui::TextStyle::Button.resolve(ui.style()),
+                ui.visuals().text_color(),
+            )
+            .size()
+            .x
+            + 40.0;
         ui.add_enabled(
             enabled,
             crate::redis_workspace::action_button(
                 if copied { "check" } else { "clipboard" },
                 if copied { "Copied" } else { label },
             )
-            .min_size(egui::vec2(
-                width.max(80.0),
-                crate::controls::BUTTON_HEIGHT,
-            )),
+            .min_size(egui::vec2(width.max(80.0), crate::controls::BUTTON_HEIGHT)),
         )
     } else {
         icon(

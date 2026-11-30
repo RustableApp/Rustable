@@ -1,0 +1,17 @@
+# Genuine Greenplum source build, third-party maintained; not Broadcom certification.
+services:
+  greenplum:
+    image: woblerr/greenplum@sha256:364972e2c15acd816ef17f70695b88c99e35911e8c0ebd5c7bfcbec4a9c48095
+    platform: linux/arm64
+    cpus: 2
+    mem_limit: 4g
+    shm_size: 512m
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    ports:
+      - '127.0.0.1:43323:5432'
+    environment:
+      GREENPLUM_PASSWORD: rustable-disposable-only
+      GREENPLUM_DATABASE_NAME: rustable_qa

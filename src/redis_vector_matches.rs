@@ -26,11 +26,19 @@ impl Matches {
         Self::decode_limit(value, key, source, 20)
     }
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn decode_limit(value: redis::Value, key: &[u8], source: &[u8], limit: usize) -> Result<Self, String> {
+    pub fn decode_limit(
+        value: redis::Value,
+        key: &[u8],
+        source: &[u8],
+        limit: usize,
+    ) -> Result<Self, String> {
         let redis::Value::Array(values) = value else {
             return Err("Invalid similarity response.".into());
         };
-        if !(1..=100).contains(&limit) || values.len() > limit * 2 || !values.len().is_multiple_of(2) {
+        if !(1..=100).contains(&limit)
+            || values.len() > limit * 2
+            || !values.len().is_multiple_of(2)
+        {
             return Err("Similarity response exceeds the requested result limit.".into());
         }
         let mut rows = Vec::with_capacity(values.len() / 2);
@@ -68,9 +76,13 @@ impl Matches {
         use egui_extras::{Column, TableBuilder};
         ui.weak("Similar to");
         ui.add(egui::Label::new(egui::RichText::new(&self.source).monospace()).truncate());
-        ui.weak(format!("Top {} approximate matches · higher scores mean more similar", self.limit));
+        ui.weak(format!(
+            "Top {} approximate matches · higher scores mean more similar",
+            self.limit
+        ));
         let mut action = None;
-        TableBuilder::new(ui).cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+        TableBuilder::new(ui)
+            .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
             .id_salt("vector-matches")
             .striped(true)
             .max_scroll_height(360.0)

@@ -773,6 +773,7 @@ fn fixture(ctx: &egui::Context) -> Rustable {
     app.connections = false;
     app.pending = None;
     app.engine = "PostgreSQL".into();
+    app.capabilities = crate::db::ConnectorCapabilities::POSTGRES;
     app.view = View::Query;
     app.inspector = false;
     let grid = Arc::new(Grid {
@@ -863,7 +864,15 @@ mod tests {
         assert!(!output.text.contains("$1"));
         assert!(output.query_range.is_some());
         for share_format in [Format::Plain, Format::Json] {
-            let output = format(&source, Options { format: share_format, ..Options::default() }, &AtomicBool::new(false)).unwrap();
+            let output = format(
+                &source,
+                Options {
+                    format: share_format,
+                    ..Options::default()
+                },
+                &AtomicBool::new(false),
+            )
+            .unwrap();
             assert!(!output.text.contains("$1"));
             if share_format == Format::Json {
                 let json: serde_json::Value = serde_json::from_str(&output.text).unwrap();

@@ -105,8 +105,16 @@ mod tests {
     #[test]
     fn desktop_matches_browser_smoothing_at_each_refresh_rate() {
         for hz in [60.0, 120.0, 144.0] {
-            for unit in [MouseWheelUnit::Point, MouseWheelUnit::Line, MouseWheelUnit::Page] {
-                for modifiers in [egui::Modifiers::NONE, egui::Modifiers::SHIFT, egui::Modifiers::COMMAND] {
+            for unit in [
+                MouseWheelUnit::Point,
+                MouseWheelUnit::Line,
+                MouseWheelUnit::Page,
+            ] {
+                for modifiers in [
+                    egui::Modifiers::NONE,
+                    egui::Modifiers::SHIFT,
+                    egui::Modifiers::COMMAND,
+                ] {
                     let desktop = egui::Context::default();
                     install(&desktop);
                     let browser = egui::Context::default();
@@ -114,19 +122,35 @@ mod tests {
                     let mut moving_frames = 0;
                     for frame in 0..180 {
                         let input = egui::RawInput {
-                            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))),
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(800.0, 600.0),
+                            )),
                             time: Some(frame as f64 / hz),
-                            events: if frame == 3 { vec![Event::MouseWheel { unit, delta: egui::vec2(0.0, -1.0), modifiers }] } else { vec![] },
+                            events: if frame == 3 {
+                                vec![Event::MouseWheel {
+                                    unit,
+                                    delta: egui::vec2(0.0, -1.0),
+                                    modifiers,
+                                }]
+                            } else {
+                                vec![]
+                            },
                             ..Default::default()
                         };
                         let mut actual = Vec2::ZERO;
                         let mut expected = Vec2::ZERO;
-                        let _ = desktop.run(input.clone(), |ctx| actual = ctx.input(|i| i.smooth_scroll_delta));
-                        let _ = browser.run(input, |ctx| expected = ctx.input(|i| i.smooth_scroll_delta));
+                        let _ = desktop.run(input.clone(), |ctx| {
+                            actual = ctx.input(|i| i.smooth_scroll_delta)
+                        });
+                        let _ = browser
+                            .run(input, |ctx| expected = ctx.input(|i| i.smooth_scroll_delta));
                         assert_eq!(actual, expected);
                         total += actual;
                         moving_frames += usize::from(actual != Vec2::ZERO);
-                        if frame == 179 { assert_eq!(actual, Vec2::ZERO, "must settle at idle"); }
+                        if frame == 179 {
+                            assert_eq!(actual, Vec2::ZERO, "must settle at idle");
+                        }
                     }
                     if unit == MouseWheelUnit::Line && modifiers == egui::Modifiers::NONE {
                         assert!((total.y + 40.0).abs() < 0.01);
@@ -139,24 +163,54 @@ mod tests {
 
     #[test]
     fn content_drag_scrolls_only_with_middle_button() {
-        for button in [egui::PointerButton::Primary, egui::PointerButton::Secondary, egui::PointerButton::Middle] {
+        for button in [
+            egui::PointerButton::Primary,
+            egui::PointerButton::Secondary,
+            egui::PointerButton::Middle,
+        ] {
             let ctx = egui::Context::default();
             let mut offset = Vec2::ZERO;
             let mut render = |events| {
-                let _ = ctx.run(egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0))), events, ..Default::default()
-                }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| {
-                    offset = egui::ScrollArea::both().show(ui, |ui| { ui.allocate_space(egui::vec2(1000.0, 1000.0)); }).state.offset;
-                }); });
+                let _ = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(400.0, 300.0),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            offset = egui::ScrollArea::both()
+                                .show(ui, |ui| {
+                                    ui.allocate_space(egui::vec2(1000.0, 1000.0));
+                                })
+                                .state
+                                .offset;
+                        });
+                    },
+                );
             };
-            render(vec![]); render(vec![]);
+            render(vec![]);
+            render(vec![]);
             let start = egui::pos2(180.0, 160.0);
-            render(vec![Event::PointerMoved(start), Event::PointerButton { pos: start, button, pressed: true, modifiers: egui::Modifiers::NONE }]);
+            render(vec![
+                Event::PointerMoved(start),
+                Event::PointerButton {
+                    pos: start,
+                    button,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
             render(vec![Event::PointerMoved(start - egui::vec2(40.0, 40.0))]);
             render(vec![Event::PointerMoved(start - egui::vec2(80.0, 80.0))]);
-            if button == egui::PointerButton::Middle { assert!(offset.x > 0.0 && offset.y > 0.0, "{offset:?}"); }
-            else { assert_eq!(offset, Vec2::ZERO, "{button:?}"); }
+            if button == egui::PointerButton::Middle {
+                assert!(offset.x > 0.0 && offset.y > 0.0, "{offset:?}");
+            } else {
+                assert_eq!(offset, Vec2::ZERO, "{button:?}");
+            }
         }
     }
-
 }

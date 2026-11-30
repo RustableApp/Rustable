@@ -444,7 +444,8 @@ pub(super) fn export_schema(
         let data = if combined_sql {
             // Keep cleanup ownership without holding the destination open during rename.
             let temporary = tempfile::NamedTempFile::new_in(destination.parent().unwrap())
-                .map_err(|e| e.to_string())?.into_temp_path();
+                .map_err(|e| e.to_string())?
+                .into_temp_path();
             driver.export_table(
                 &temporary,
                 &Browse {

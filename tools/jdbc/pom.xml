@@ -1,0 +1,17 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion><groupId>com.rustable</groupId><artifactId>rustable-jdbc</artifactId><version>0.1.0</version>
+  <properties><maven.compiler.release>21</maven.compiler.release><project.build.sourceEncoding>UTF-8</project.build.sourceEncoding></properties>
+  <dependencies>
+    <dependency><groupId>com.google.code.gson</groupId><artifactId>gson</artifactId><version>2.15.0</version></dependency>
+    <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.13.4</version><scope>test</scope></dependency>
+  </dependencies>
+  <build><finalName>rustable-jdbc</finalName><plugins>
+    <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-compiler-plugin</artifactId><version>3.14.1</version></plugin>
+    <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.5.4</version></plugin>
+    <plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-shade-plugin</artifactId><version>3.6.1</version><executions><execution><phase>package</phase><goals><goal>shade</goal></goals><configuration><createDependencyReducedPom>false</createDependencyReducedPom><transformers><transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer"><mainClass>com.rustable.jdbc.Bridge</mainClass></transformer></transformers></configuration></execution></executions></plugin>
+  </plugins></build>
+  <profiles><profile><id>drivers</id><build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-dependency-plugin</artifactId><version>3.8.1</version><executions><execution><id>drivers</id><phase>package</phase><goals><goal>copy</goal></goals><configuration><artifactItems>
+    <artifactItem><groupId>com.oracle.database.jdbc</groupId><artifactId>ojdbc11</artifactId><version>23.26.4.0.0</version><outputDirectory>${project.build.directory}/drivers</outputDirectory><destFileName>oracle.jar</destFileName></artifactItem>
+    <artifactItem><groupId>com.vertica.jdbc</groupId><artifactId>vertica-jdbc</artifactId><version>25.3.0-0</version><outputDirectory>${project.build.directory}/drivers</outputDirectory><destFileName>vertica.jar</destFileName></artifactItem>
+  </artifactItems></configuration></execution></executions></plugin></plugins></build></profile></profiles>
+</project>

@@ -19,6 +19,12 @@ pub(super) fn render(source: &QuerySource, dialect: Dialect) -> Result<String, S
     let lexer: &dyn sqlparser::dialect::Dialect = match dialect {
         Dialect::Postgres => &PostgreSqlDialect {},
         Dialect::Sqlite => &SQLiteDialect {},
+        Dialect::SqlServer => &sqlparser::dialect::MsSqlDialect {},
+        Dialect::Snowflake => &sqlparser::dialect::SnowflakeDialect {},
+        Dialect::Redshift => &sqlparser::dialect::RedshiftSqlDialect {},
+        Dialect::ClickHouse => &sqlparser::dialect::ClickHouseDialect {},
+        Dialect::Oracle => &sqlparser::dialect::OracleDialect {},
+        Dialect::BigQuery => &sqlparser::dialect::BigQueryDialect {},
         Dialect::Mysql(_) => &mysql,
     };
     let tokens = Tokenizer::new(lexer, &source.sql)

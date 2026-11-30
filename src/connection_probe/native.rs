@@ -2,18 +2,193 @@ use super::*;
 use std::error::Error;
 
 #[cfg(test)]
-fn run(connection: ConnectionKind, password: String, cancel: &AtomicBool, emit: &impl Fn(Event)) {
+fn run(
+    connection: ConnectionKind,
+    password: String,
+    cancel: &Arc<AtomicBool>,
+    emit: &impl Fn(Event),
+) {
     run_with_sentinel(connection, password, String::new(), cancel, emit)
 }
-pub(super) fn run_with_sentinel(connection: ConnectionKind, password: String, sentinel_password: String, cancel: &AtomicBool, emit: &impl Fn(Event)) {
+pub(super) fn run_with_sentinel(
+    connection: ConnectionKind,
+    password: String,
+    sentinel_password: String,
+    cancel: &Arc<AtomicBool>,
+    emit: &impl Fn(Event),
+) {
     use ProbeField::*;
     match connection {
+        ConnectionKind::Cassandra(settings) => {
+            emit(Event::Running(vec![
+                Host, Port, Database, User, Password, Tls,
+            ]));
+            let result = crate::cassandra_backend::Session::connect(
+                settings,
+                crate::cassandra_connection::Credentials { secret: password },
+            )
+            .and_then(|mut session| session.catalog(false, cancel));
+            match result {
+                Ok(_) => emit(Event::Success(vec![
+                    Host, Port, Database, User, Password, Tls,
+                ])),
+                Err(error) => emit(Event::Failed(
+                    vec![Host, Port, Database, User, Password, Tls],
+                    error.message,
+                )),
+            }
+        }
+
+        ConnectionKind::InfluxDb(settings) => {
+            emit(Event::Running(vec![Host, Database, Password]));
+            let result = crate::influx_backend::Session::connect(
+                settings,
+                crate::influx_connection::Credentials { secret: password },
+            )
+            .and_then(|session| session.catalog(cancel));
+            match result {
+                Ok(_) => emit(Event::Success(vec![Host, Database, Password])),
+                Err(error) => emit(Event::Failed(vec![Host, Database, Password], error.message)),
+            }
+        }
+
+        ConnectionKind::Warehouse(settings) => {
+            emit(Event::Running(vec![Host, Database, Password]));
+            let result = crate::db::probe_new_sql(
+                crate::db::Command::OpenWarehouse(settings.with_token(password)),
+                cancel,
+            );
+            match result {
+                Ok(()) => emit(Event::Success(vec![Host, Database, Password])),
+                Err(error) => emit(Event::Failed(vec![Host, Database, Password], error)),
+            }
+        }
+        ConnectionKind::PgCompatible(settings) => {
+            emit(Event::Running(vec![Host, Port, Database, User, Password]));
+            let result = crate::db::probe_new_sql(
+                crate::db::Command::OpenPgCompatible(settings.with_password(password)),
+                cancel,
+            );
+            match result {
+                Ok(()) => emit(Event::Success(vec![Host, Port, Database, User, Password])),
+                Err(error) => emit(Event::Failed(
+                    vec![Host, Port, Database, User, Password],
+                    error,
+                )),
+            }
+        }
+        ConnectionKind::DuckDb(settings) => {
+            emit(Event::Running(vec![File]));
+            let mut settings = settings;
+            settings.read_only = settings.path.to_str() != Some(":memory:");
+            let result = crate::db::probe_new_sql(crate::db::Command::OpenDuckDb(settings), cancel);
+            match result {
+                Ok(()) => emit(Event::Success(vec![File])),
+                Err(error) => emit(Event::Failed(vec![File], error)),
+            }
+        }
+
+        ConnectionKind::DynamoDb(settings) => {
+            emit(Event::Running(vec![Host, Password]));
+            let result = crate::aws_credentials::for_settings(&settings, &password).and_then(
+                |credentials| {
+                    crate::dynamodb_backend::Session::connect(settings, credentials)
+                        .and_then(|session| session.tables(None, cancel))
+                        .map_err(|error| error.message)
+                },
+            );
+            match result {
+                Ok(_) => emit(Event::Success(vec![Host, Password])),
+                Err(error) => emit(Event::Failed(vec![Host, Password], error)),
+            }
+        }
+
+        ConnectionKind::Jdbc(settings) => {
+            emit(Event::Running(vec![
+                Host, Port, Database, User, Password, Tls,
+            ]));
+            let result = crate::db::probe_new_sql(
+                crate::db::Command::OpenJdbc(settings.with_password(password)),
+                cancel,
+            );
+            match result {
+                Ok(()) => emit(Event::Success(vec![
+                    Host, Port, Database, User, Password, Tls,
+                ])),
+                Err(error) => emit(Event::Failed(
+                    vec![Host, Port, Database, User, Password, Tls],
+                    error,
+                )),
+            }
+        }
+        ConnectionKind::SqlServer(settings) => {
+            emit(Event::Running(vec![
+                Host, Port, Database, User, Password, Tls,
+            ]));
+            let result = crate::db::probe_sqlserver(settings.with_password(password), cancel);
+            match result {
+                Ok(()) => emit(Event::Success(vec![
+                    Host, Port, Database, User, Password, Tls,
+                ])),
+                Err(error) => emit(Event::Failed(
+                    vec![Host, Port, Database, User, Password, Tls],
+                    error,
+                )),
+            }
+        }
+
+        ConnectionKind::Athena(settings) => {
+            emit(Event::Running(vec![Host, Database, Password]));
+            let result = crate::aws_credentials::for_settings(&settings.aws, &password).and_then(
+                |credentials| {
+                    crate::db::probe_athena(
+                        crate::aws_connection::AthenaConfig {
+                            settings,
+                            credentials,
+                        },
+                        cancel,
+                    )
+                },
+            );
+            match result {
+                Ok(()) => emit(Event::Success(vec![Host, Database, Password])),
+                Err(error) => emit(Event::Failed(vec![Host, Database, Password], error)),
+            }
+        }
+
+        ConnectionKind::Service(settings) => {
+            emit(Event::Running(vec![Host, Database, Password]));
+            let result = crate::db::probe_service(settings.with_secret(password), cancel);
+            match result {
+                Ok(()) => emit(Event::Success(vec![Host, Database, Password])),
+                Err(error) => emit(Event::Failed(vec![Host, Database, Password], error)),
+            }
+        }
+        ConnectionKind::Document(settings) => {
+            emit(Event::Running(vec![Host, Database, Password]));
+            let result = crate::document_backend::Session::connect(
+                settings,
+                crate::document_connection::Credentials { secret: password },
+            )
+            .and_then(|mut session| session.collections(cancel));
+            match result {
+                Ok(_) => emit(Event::Success(vec![Host, Database, Password])),
+                Err(error) => emit(Event::Failed(vec![Host, Database, Password], error.message)),
+            }
+        }
+
         ConnectionKind::Redis(settings) => {
             let mut fields = vec![Host, Port, Database, User, Password];
-            if settings.tls { fields.push(Tls); }
+            if settings.tls {
+                fields.push(Tls);
+            }
             emit(Event::Running(fields.clone()));
             if settings.sentinel.is_some() {
-                match crate::redis_session::Session::connect_with_sentinel(&settings, &password, &sentinel_password) {
+                match crate::redis_session::Session::connect_with_sentinel(
+                    &settings,
+                    &password,
+                    &sentinel_password,
+                ) {
                     Ok(_) => emit(Event::Success(fields)),
                     Err(error) => emit(Event::Failed(fields, error)),
                 }
@@ -22,7 +197,9 @@ pub(super) fn run_with_sentinel(connection: ConnectionKind, password: String, se
             match crate::redis_session::Session::connect_diagnostic(&settings, &password) {
                 Ok(_) => emit(Event::Success(fields)),
                 Err(error) => {
-                    if !error.passed.is_empty() { emit(Event::Success(error.passed)); }
+                    if !error.passed.is_empty() {
+                        emit(Event::Success(error.passed));
+                    }
                     emit(Event::Failed(error.failed, error.message));
                 }
             }
@@ -41,7 +218,9 @@ pub(super) fn run_with_sentinel(connection: ConnectionKind, password: String, se
                 Err(error) => emit(Event::Failed(vec![File], error.to_string())),
             }
         }
-        ConnectionKind::Mysql(profile) | ConnectionKind::MariaDb(profile) => {
+        ConnectionKind::Mysql(profile)
+        | ConnectionKind::MariaDb(profile)
+        | ConnectionKind::SingleStore(profile) => {
             probe_mysql(profile.with_password(password), cancel, emit);
         }
         ConnectionKind::Postgres(profile) => {
@@ -158,7 +337,11 @@ pub(super) fn run_with_sentinel(connection: ConnectionKind, password: String, se
 }
 // Keep the SSH lease alive through the database check, but report its result
 // independently. A rejected database login must never invalidate SSH success.
-fn probe_mysql(mut config: crate::connection::MysqlConfig, cancel: &AtomicBool, emit: &impl Fn(Event)) {
+fn probe_mysql(
+    mut config: crate::connection::MysqlConfig,
+    cancel: &AtomicBool,
+    emit: &impl Fn(Event),
+) {
     use ProbeField::*;
     use mysql::{Conn, OptsBuilder, prelude::Queryable};
     config.connect_timeout = std::time::Duration::from_secs(5);
@@ -170,15 +353,29 @@ fn probe_mysql(mut config: crate::connection::MysqlConfig, cancel: &AtomicBool, 
         ssh.remote_host = config.host.clone();
         ssh.remote_port = config.port;
         match crate::ssh_tunnel::Tunnel::start(&ssh, cancel) {
-            Ok(tunnel) => { emit(Event::Success(ssh_fields)); Some(tunnel) }
-            Err(error) => { emit(Event::Failed(ssh_fields, format!("SSH: {error}"))); return; }
+            Ok(tunnel) => {
+                emit(Event::Success(ssh_fields));
+                Some(tunnel)
+            }
+            Err(error) => {
+                emit(Event::Failed(ssh_fields, format!("SSH: {error}")));
+                return;
+            }
         }
-    } else { None };
-    if cancel.load(Ordering::Relaxed) { return; }
+    } else {
+        None
+    };
+    if cancel.load(Ordering::Relaxed) {
+        return;
+    }
     let mut fields = vec![Host, Port, User, Password, Database];
-    if config.tls { fields.push(Tls); }
+    if config.tls {
+        fields.push(Tls);
+    }
     emit(Event::Running(fields.clone()));
-    let destination = tunnel.as_ref().map(|t| std::net::SocketAddr::from(([127,0,0,1],t.local_port())));
+    let destination = tunnel
+        .as_ref()
+        .map(|t| std::net::SocketAddr::from(([127, 0, 0, 1], t.local_port())));
     let mut connection = match Conn::new(OptsBuilder::from(&config).tcp_destination(destination)) {
         Ok(connection) => connection,
         Err(error) => {
@@ -188,21 +385,34 @@ fn probe_mysql(mut config: crate::connection::MysqlConfig, cancel: &AtomicBool, 
             if matches!(error, mysql::Error::MySqlError(_)) {
                 emit(Event::Success(vec![Host, Port]));
             }
-            emit(Event::Failed(failed, format!("Database connection: {error}")));
+            emit(Event::Failed(
+                failed,
+                format!("Database connection: {error}"),
+            ));
             return;
         }
     };
-    emit(Event::Success(fields.into_iter().filter(|field| *field != Database).collect()));
-    if cancel.load(Ordering::Relaxed) { return; }
+    emit(Event::Success(
+        fields
+            .into_iter()
+            .filter(|field| *field != Database)
+            .collect(),
+    ));
+    if cancel.load(Ordering::Relaxed) {
+        return;
+    }
     match connection.query_drop("SELECT 1") {
         Ok(()) => emit(Event::Success(vec![Database])),
-        Err(error) => emit(Event::Failed(vec![Database], format!("Database readiness check: {error}"))),
+        Err(error) => emit(Event::Failed(
+            vec![Database],
+            format!("Database readiness check: {error}"),
+        )),
     }
 }
 
 fn mysql_error_fields(error: &mysql::Error) -> Vec<ProbeField> {
     use ProbeField::*;
-    use mysql::{Error, DriverError};
+    use mysql::{DriverError, Error};
     // rustls handshake errors can be wrapped inside the protocol codec's I/O
     // error rather than Error::TlsError. Preserve the certificate diagnosis.
     let detail = error.to_string().to_ascii_lowercase();
@@ -218,8 +428,15 @@ fn mysql_error_fields(error: &mysql::Error) -> Vec<ProbeField> {
             _ => vec![],
         },
         Error::TlsError(_) | Error::DriverError(DriverError::TlsNotSupported) => vec![Tls],
-        Error::IoError(_) | Error::DriverError(DriverError::CouldNotConnect(_) | DriverError::ConnectTimeout) => vec![Host, Port],
-        Error::DriverError(DriverError::UnknownAuthPlugin(_) | DriverError::OldMysqlPasswordDisabled | DriverError::CleartextPluginDisabled) => vec![User, Password],
+        Error::IoError(_)
+        | Error::DriverError(DriverError::CouldNotConnect(_) | DriverError::ConnectTimeout) => {
+            vec![Host, Port]
+        }
+        Error::DriverError(
+            DriverError::UnknownAuthPlugin(_)
+            | DriverError::OldMysqlPasswordDisabled
+            | DriverError::CleartextPluginDisabled,
+        ) => vec![User, Password],
         _ => vec![],
     }
 }
@@ -334,44 +551,94 @@ mod tests {
     #[test]
     #[ignore = "disposable issue-8 PostgreSQL TLS fixture"]
     fn probe_honors_encrypt_only_tls() {
-        assert_eq!(std::env::var("RUSTABLE_POSTGRES_TLS_QA").as_deref(), Ok("1"));
+        assert_eq!(
+            std::env::var("RUSTABLE_POSTGRES_TLS_QA").as_deref(),
+            Ok("1")
+        );
         let profile = crate::connection_profiles::PostgresProfile {
-            host: "127.0.0.1".into(), port: 54329, database: "rustable_qa".into(), user: "postgres".into(),
-            tls: crate::connection::PostgresTlsMode::Require, ssh: None,
+            host: "127.0.0.1".into(),
+            port: 54329,
+            database: "rustable_qa".into(),
+            user: "postgres".into(),
+            tls: crate::connection::PostgresTlsMode::Require,
+            ssh: None,
         };
         let events = std::cell::RefCell::new(Vec::new());
-        run(ConnectionKind::Postgres(profile), "rustable_qa_only".into(), &AtomicBool::new(false), &|event| events.borrow_mut().push(event));
+        run(
+            ConnectionKind::Postgres(profile),
+            "rustable_qa_only".into(),
+            &Arc::new(AtomicBool::new(false)),
+            &|event| events.borrow_mut().push(event),
+        );
         let events = events.into_inner();
-        assert!(events.iter().any(|event| matches!(event, Event::Success(fields) if fields.contains(&ProbeField::Tls))));
-        assert!(!events.iter().any(|event| matches!(event, Event::Failed(..))));
+        assert!(events.iter().any(
+            |event| matches!(event, Event::Success(fields) if fields.contains(&ProbeField::Tls))
+        ));
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, Event::Failed(..)))
+        );
     }
 
     #[test]
     #[ignore = "requires disposable SSH and MySQL/MariaDB TLS fixtures"]
     fn live_mysql_probe_keeps_ssh_success_on_database_failure() {
         use crate::connection::MysqlConfig;
-        let port = std::env::var("RUSTABLE_MYSQL_TLS_TEST_PORT").unwrap().parse().unwrap();
-        assert!([43318,43319].contains(&port));
-        let directory = std::path::PathBuf::from(std::env::var_os("RUSTABLE_SSH_FIXTURE_DIR").unwrap());
-        let mut config = MysqlConfig { host:"localhost".into(),port,database:"rustable_test".into(),
-            user:"rustable".into(),password:"rustable-test-only".into(),
-            root_certificate:Some(std::env::var_os("RUSTABLE_MYSQL_TEST_CA").unwrap().into()),
-            ssh:Some(crate::ssh_tunnel::Config { host:"127.0.0.1".into(),port:43320,user:"root".into(),
-                identity_file:Some(directory.join("client")),known_hosts_file:Some(directory.join("known_hosts")),
-                config_file:Some("/dev/null".into()),remote_host:"stale.invalid".into(),remote_port:1 }),
-            ..Default::default() };
+        let port = std::env::var("RUSTABLE_MYSQL_TLS_TEST_PORT")
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!([43318, 43319].contains(&port));
+        let directory =
+            std::path::PathBuf::from(std::env::var_os("RUSTABLE_SSH_FIXTURE_DIR").unwrap());
+        let mut config = MysqlConfig {
+            host: "localhost".into(),
+            port,
+            database: "rustable_test".into(),
+            user: "rustable".into(),
+            password: "rustable-test-only".into(),
+            root_certificate: Some(std::env::var_os("RUSTABLE_MYSQL_TEST_CA").unwrap().into()),
+            ssh: Some(crate::ssh_tunnel::Config {
+                host: "127.0.0.1".into(),
+                port: 43320,
+                user: "root".into(),
+                identity_file: Some(directory.join("client")),
+                known_hosts_file: Some(directory.join("known_hosts")),
+                config_file: Some("/dev/null".into()),
+                remote_host: "stale.invalid".into(),
+                remote_port: 1,
+            }),
+            ..Default::default()
+        };
         for failure in ["database", "password", "tls"] {
             let original = config.clone();
             let expected = match failure {
-                "database" => { config.database = "rustable_missing_probe".into(); vec![ProbeField::Database] }
-                "password" => { config.password = "wrong-test-password".into(); vec![ProbeField::User, ProbeField::Password] }
-                _ => { config.root_certificate = None; vec![ProbeField::Tls] }
+                "database" => {
+                    config.database = "rustable_missing_probe".into();
+                    vec![ProbeField::Database]
+                }
+                "password" => {
+                    config.password = "wrong-test-password".into();
+                    vec![ProbeField::User, ProbeField::Password]
+                }
+                _ => {
+                    config.root_certificate = None;
+                    vec![ProbeField::Tls]
+                }
             };
             let events = std::cell::RefCell::new(Vec::new());
-            probe_mysql(config.clone(), &AtomicBool::new(false), &|event| events.borrow_mut().push(event));
+            probe_mysql(
+                config.clone(),
+                &Arc::new(AtomicBool::new(false)),
+                &|event| events.borrow_mut().push(event),
+            );
             let events = events.into_inner();
             assert!(events.iter().any(|event| matches!(event, Event::Success(fields) if fields.contains(&ProbeField::SshHost))), "{events:?}");
-            assert!(matches!(events.last(), Some(Event::Failed(fields, message)) if fields == &expected && !message.is_empty()), "{events:?}");
+            assert!(
+                matches!(events.last(), Some(Event::Failed(fields, message)) if fields == &expected && !message.is_empty()),
+                "{events:?}"
+            );
             assert!(!events.iter().any(|event| matches!(event, Event::Failed(fields, _) if fields.contains(&ProbeField::SshHost))), "{events:?}");
             config = original;
         }
@@ -379,9 +646,22 @@ mod tests {
 
     #[test]
     fn mysql_probe_network_and_server_errors_do_not_blame_all_fields() {
-        assert_eq!(mysql_error_fields(&mysql::Error::DriverError(mysql::DriverError::ConnectTimeout)), vec![ProbeField::Host, ProbeField::Port]);
-        for (code, expected) in [(1049, vec![ProbeField::Database]), (1045, vec![ProbeField::User, ProbeField::Password]), (1040, vec![])] {
-            let error = mysql::Error::MySqlError(mysql::MySqlError { state:"HY000".into(), code, message:"diagnostic".into() });
+        assert_eq!(
+            mysql_error_fields(&mysql::Error::DriverError(
+                mysql::DriverError::ConnectTimeout
+            )),
+            vec![ProbeField::Host, ProbeField::Port]
+        );
+        for (code, expected) in [
+            (1049, vec![ProbeField::Database]),
+            (1045, vec![ProbeField::User, ProbeField::Password]),
+            (1040, vec![]),
+        ] {
+            let error = mysql::Error::MySqlError(mysql::MySqlError {
+                state: "HY000".into(),
+                code,
+                message: "diagnostic".into(),
+            });
             assert_eq!(mysql_error_fields(&error), expected);
         }
     }
@@ -389,18 +669,38 @@ mod tests {
     #[test]
     #[ignore = "requires disposable MySQL/MariaDB plaintext fixture"]
     fn live_mysql_plaintext_probe_does_not_mark_tls_successful() {
-        let port = std::env::var("RUSTABLE_MYSQL_TEST_PORT").unwrap().parse().unwrap();
+        let port = std::env::var("RUSTABLE_MYSQL_TEST_PORT")
+            .unwrap()
+            .parse()
+            .unwrap();
         assert!([43316, 43317].contains(&port));
         let profile = crate::connection_profiles::MysqlProfile {
-            host: "127.0.0.1".into(), port, user: "rustable".into(), database: "rustable_test".into(), tls: false,
+            host: "127.0.0.1".into(),
+            port,
+            user: "rustable".into(),
+            database: "rustable_test".into(),
+            tls: false,
             ..Default::default()
         };
         let events = std::cell::RefCell::new(Vec::new());
-        let connection = if port == 43317 { ConnectionKind::MariaDb(profile) } else { ConnectionKind::Mysql(profile) };
-        run(connection, "rustable-test-only".into(), &AtomicBool::new(false), &|event| events.borrow_mut().push(event));
+        let connection = if port == 43317 {
+            ConnectionKind::MariaDb(profile)
+        } else {
+            ConnectionKind::Mysql(profile)
+        };
+        run(
+            connection,
+            "rustable-test-only".into(),
+            &Arc::new(AtomicBool::new(false)),
+            &|event| events.borrow_mut().push(event),
+        );
         let events = events.into_inner();
         assert!(events.iter().any(|event| matches!(event, Event::Success(fields) if fields.contains(&ProbeField::Database))));
-        assert!(!events.iter().any(|event| matches!(event, Event::Failed(_, _))));
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, Event::Failed(_, _)))
+        );
         assert!(!events.iter().any(|event| matches!(event, Event::Success(fields) | Event::Running(fields) if fields.contains(&ProbeField::Tls))));
     }
     use super::*;
@@ -421,7 +721,7 @@ mod tests {
             run(
                 ConnectionKind::Postgres(profile),
                 password.into(),
-                &AtomicBool::new(false),
+                &Arc::new(AtomicBool::new(false)),
                 &|event| events.borrow_mut().push(event),
             );
             events.into_inner()
@@ -549,7 +849,7 @@ mod tests {
         let result = runtime.block_on(connect_and_check(
             &config,
             postgres::NoTls,
-            &AtomicBool::new(false),
+            &Arc::new(AtomicBool::new(false)),
             &[
                 ProbeField::Host,
                 ProbeField::Port,
@@ -580,7 +880,7 @@ mod tests {
         run(
             ConnectionKind::SQLite { path: path.clone() },
             String::new(),
-            &AtomicBool::new(false),
+            &Arc::new(AtomicBool::new(false)),
             &|event| events.borrow_mut().push(event),
         );
         assert!(!path.exists());
@@ -594,7 +894,7 @@ mod tests {
         run(
             ConnectionKind::SQLite { path },
             String::new(),
-            &AtomicBool::new(false),
+            &Arc::new(AtomicBool::new(false)),
             &|event| events.borrow_mut().push(event),
         );
         assert!(matches!(events.borrow().last(), Some(Event::Success(_))));
@@ -628,7 +928,7 @@ mod tests {
         run(
             ConnectionKind::Postgres(profile),
             String::new(),
-            &AtomicBool::new(false),
+            &Arc::new(AtomicBool::new(false)),
             &|event| events.borrow_mut().push(event),
         );
         assert!(

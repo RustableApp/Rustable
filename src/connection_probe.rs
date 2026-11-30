@@ -34,7 +34,12 @@ pub struct Probe {
 }
 impl Probe {
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn start_with_sentinel(connection: ConnectionKind, password: String, sentinel_password: String, ctx: eframe::egui::Context) -> Self {
+    pub fn start_with_sentinel(
+        connection: ConnectionKind,
+        password: String,
+        sentinel_password: String,
+        ctx: eframe::egui::Context,
+    ) -> Self {
         let (sender, receiver) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let stop = cancel.clone();
@@ -51,12 +56,23 @@ impl Probe {
         Self { receiver, cancel }
     }
     #[cfg(target_arch = "wasm32")]
-    pub fn start_with_sentinel(_connection: ConnectionKind, _password: String, _sentinel_password: String, ctx: eframe::egui::Context) -> Self {
+    pub fn start_with_sentinel(
+        _connection: ConnectionKind,
+        _password: String,
+        _sentinel_password: String,
+        ctx: eframe::egui::Context,
+    ) -> Self {
         let (sender, receiver) = mpsc::channel();
-        let _ = sender.send(Event::Failed(vec![], "Connection testing requires the desktop app.".into()));
+        let _ = sender.send(Event::Failed(
+            vec![],
+            "Connection testing requires the desktop app.".into(),
+        ));
         let _ = sender.send(Event::Finished);
         ctx.request_repaint();
-        Self { receiver, cancel: Arc::new(AtomicBool::new(false)) }
+        Self {
+            receiver,
+            cancel: Arc::new(AtomicBool::new(false)),
+        }
     }
     pub fn poll(&self) -> Option<Event> {
         self.receiver.try_recv().ok()

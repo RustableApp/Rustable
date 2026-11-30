@@ -13,7 +13,11 @@ enum Job {
     #[cfg(not(target_arch = "wasm32"))]
     Capabilities,
     #[cfg(not(target_arch = "wasm32"))]
-    Bulk(crate::redis_mutation::Mutation, bool, std::sync::Arc<std::sync::atomic::AtomicBool>),
+    Bulk(
+        crate::redis_mutation::Mutation,
+        bool,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ),
     #[cfg(not(target_arch = "wasm32"))]
     Archive(crate::redis_archive_view::Action),
     #[cfg(not(target_arch = "wasm32"))]
@@ -117,6 +121,7 @@ pub(crate) struct Workspace {
     key_limit: bool,
     selected_key: Option<Vec<u8>>,
     snapshot: Option<Snapshot>,
+    value_copy_generation: u64,
     value_editor: String,
     json_string_edit: Option<String>,
     value_page: Option<Page>,
@@ -179,21 +184,40 @@ impl Drop for Workspace {
 }
 impl Workspace {
     #[cfg(all(test, not(target_arch = "wasm32")))]
-    fn prepare_analysis_benchmark(&mut self) { self.analysis.prepare_benchmark(); }
+    fn prepare_analysis_benchmark(&mut self) {
+        self.analysis.prepare_benchmark();
+    }
 
     #[cfg(any(test, feature = "qa", target_arch = "wasm32"))]
     pub fn new(settings: Settings, password: String, ctx: egui::Context) -> Self {
         Self::new_with_sentinel(settings, password, String::new(), ctx)
     }
-    pub fn new_with_sentinel(mut settings: Settings, password: String, sentinel_password: String, ctx: egui::Context) -> Self {
+    pub fn new_with_sentinel(
+        mut settings: Settings,
+        password: String,
+        sentinel_password: String,
+        ctx: egui::Context,
+    ) -> Self {
         let database = settings.database;
         #[cfg(not(target_arch = "wasm32"))]
-        let analysis = crate::redis_analysis_view::View::new(settings.clone(), password.clone(), sentinel_password.clone());
+        let analysis = crate::redis_analysis_view::View::new(
+            settings.clone(),
+            password.clone(),
+            sentinel_password.clone(),
+        );
         let cluster = settings.cluster;
         #[cfg(not(target_arch = "wasm32"))]
-        let monitor = crate::redis_monitor::View::new(settings.clone(), password.clone(), sentinel_password.clone());
+        let monitor = crate::redis_monitor::View::new(
+            settings.clone(),
+            password.clone(),
+            sentinel_password.clone(),
+        );
         #[cfg(not(target_arch = "wasm32"))]
-        let pubsub = crate::redis_pubsub_view::View::new(settings.clone(), password.clone(), sentinel_password.clone());
+        let pubsub = crate::redis_pubsub_view::View::new(
+            settings.clone(),
+            password.clone(),
+            sentinel_password.clone(),
+        );
         #[cfg(not(target_arch = "wasm32"))]
         let (sender, jobs) = mpsc::sync_channel(1);
         let (responses, receiver) = mpsc::channel();
@@ -205,22 +229,32 @@ impl Workspace {
         };
         #[cfg(not(target_arch = "wasm32"))]
         std::thread::spawn(move || {
-            let mut session = match Session::connect_with_sentinel(&settings, &password, &sentinel_password) {
-                Ok(session) => {
-                    let _ = responses.send(Ok(Reply::Connected(settings.database)));
-                    ctx.request_repaint();
-                    session
-                }
-                Err(error) => {
-                    let _ = responses.send(Err((error, false)));
-                    ctx.request_repaint();
-                    Session::disconnected()
-                }
-            };
+            let mut session =
+                match Session::connect_with_sentinel(&settings, &password, &sentinel_password) {
+                    Ok(session) => {
+                        let _ = responses.send(Ok(Reply::Connected(settings.database)));
+                        ctx.request_repaint();
+                        session
+                    }
+                    Err(error) => {
+                        let _ = responses.send(Err((error, false)));
+                        ctx.request_repaint();
+                        Session::disconnected()
+                    }
+                };
             while let Ok(job) = jobs.recv() {
-                let recover = (settings.sentinel.is_some() || settings.cluster) && session.is_connected() && !matches!(&job, Job::Database(_) | Job::Reconnect);
+                let recover = (settings.sentinel.is_some() || settings.cluster)
+                    && session.is_connected()
+                    && !matches!(&job, Job::Database(_) | Job::Reconnect);
                 let result = match job {
-                    Job::Bulk(mutation, safe, cancel) => session.bulk_mutate(&mutation, safe, &cancel).map(|report| Reply::Bulk(crate::redis_bulk_view::View::new(report), session.is_connected())),
+                    Job::Bulk(mutation, safe, cancel) => {
+                        session.bulk_mutate(&mutation, safe, &cancel).map(|report| {
+                            Reply::Bulk(
+                                crate::redis_bulk_view::View::new(report),
+                                session.is_connected(),
+                            )
+                        })
+                    }
                     Job::Archive(action) => {
                         crate::redis_archive_view::execute(action, &mut session, settings.database)
                             .map(Reply::Archive)
@@ -238,7 +272,9 @@ impl Workspace {
                         session.value_page(&request).map(Box::new).map(Reply::Value)
                     }
                     Job::Search(request) => session.search(request).map(Reply::Search),
-                    Job::SearchMutation(mutation, safe) => session.search_mutate(mutation, safe).map(Reply::Search),
+                    Job::SearchMutation(mutation, safe) => {
+                        session.search_mutate(mutation, safe).map(Reply::Search)
+                    }
                     Job::Diagnostics(request) => session
                         .diagnostics(&request)
                         .map(Box::new)
@@ -246,9 +282,9 @@ impl Workspace {
                     Job::Mutate(mutation, safe) => session
                         .mutate(&mutation, safe)
                         .map(|count| Reply::Mutation(mutation, count)),
-                    Job::Execute(text, safe) => session
-                        .execute_report(&text, safe)
-                        .map(Reply::Output),
+                    Job::Execute(text, safe) => {
+                        session.execute_report(&text, safe).map(Reply::Output)
+                    }
                     Job::Save(key, original, value, safe) => session
                         .replace_string(&key, &original, &value, safe)
                         .map(|_| Reply::Changed("Value saved.")),
@@ -266,20 +302,23 @@ impl Workspace {
                             "Key no longer exists or expiry was unchanged."
                         })
                     }),
-                    Job::Reconnect => Ok(match session.reconnect(&settings, &password, &sentinel_password) {
-                        Ok(()) => Reply::Recovered,
-                        Err(error) => Reply::RecoveryFailed(error),
-                    }),
+                    Job::Reconnect => Ok(
+                        match session.reconnect(&settings, &password, &sentinel_password) {
+                            Ok(()) => Reply::Recovered,
+                            Err(error) => Reply::RecoveryFailed(error),
+                        },
+                    ),
                     Job::Database(database) => {
                         let candidate = Settings {
                             database,
                             ..settings.clone()
                         };
-                        Session::connect_with_sentinel(&candidate, &password, &sentinel_password).map(|connection| {
-                            session = connection;
-                            settings = candidate;
-                            Reply::Connected(database)
-                        })
+                        Session::connect_with_sentinel(&candidate, &password, &sentinel_password)
+                            .map(|connection| {
+                                session = connection;
+                                settings = candidate;
+                                Reply::Connected(database)
+                            })
                     }
                 };
                 // Reconnect the transport once; never retain or replay the completed job.
@@ -289,18 +328,44 @@ impl Workspace {
                         Err(error) => error,
                         Ok(reply) => {
                             let warning = if let Reply::Output(report) = &reply {
-                                report.entries.iter().find(|entry| matches!(entry.status, crate::redis_command_results::Status::Failed)).map(|entry| entry.output.clone())
-                            } else { None };
-                            if responses.send(Ok(reply)).is_err() { break; }
+                                report
+                                    .entries
+                                    .iter()
+                                    .find(|entry| {
+                                        matches!(
+                                            entry.status,
+                                            crate::redis_command_results::Status::Failed
+                                        )
+                                    })
+                                    .map(|entry| entry.output.clone())
+                            } else {
+                                None
+                            };
+                            if responses.send(Ok(reply)).is_err() {
+                                break;
+                            }
                             warning.unwrap_or_else(|| "Redis connection lost. Review the operation results before retrying any write.".into())
                         }
                     };
-                    if responses.send(Ok(Reply::Recovering(original.clone()))).is_err() { break; }
+                    if responses
+                        .send(Ok(Reply::Recovering(original.clone())))
+                        .is_err()
+                    {
+                        break;
+                    }
                     ctx.request_repaint();
-                    let restored = session.reconnect(&settings, &password, &sentinel_password)
+                    let restored = session
+                        .reconnect(&settings, &password, &sentinel_password)
                         .map(|()| Reply::Recovered)
-                        .map_err(|error| (format!("{original}\nAutomatic reconnect failed: {error}"), false));
-                    if responses.send(restored).is_err() { break; }
+                        .map_err(|error| {
+                            (
+                                format!("{original}\nAutomatic reconnect failed: {error}"),
+                                false,
+                            )
+                        });
+                    if responses.send(restored).is_err() {
+                        break;
+                    }
                     ctx.request_repaint();
                     continue;
                 }
@@ -356,6 +421,7 @@ impl Workspace {
             key_limit: false,
             selected_key: None,
             snapshot: None,
+            value_copy_generation: 0,
             value_editor: String::new(),
             json_string_edit: None,
             value_page: None,
@@ -422,7 +488,9 @@ impl Workspace {
     pub fn set_history_profile(&mut self, profile: Option<u64>) {
         if self.history_profile != profile {
             self.history_profile = profile;
-            self.command_history.clear(); self.history_recording = true; self.history_dirty = false;
+            self.command_history.clear();
+            self.history_recording = true;
+            self.history_dirty = false;
             self.preferences_loaded = false;
         }
     }
@@ -453,15 +521,19 @@ impl Workspace {
     ) -> bool {
         let changed = preferences.tree != self.tree_view
             || preferences.separator != self.separator
-            || self.snippets_dirty || self.history_dirty;
+            || self.snippets_dirty
+            || self.history_dirty;
         if changed {
             if self.history_dirty {
                 preferences.record_history = self.history_recording;
                 if let Some(profile) = self.history_profile {
-                    preferences.histories.insert(profile, crate::redis_history::History {
-                        commands: self.command_history.clone(),
-                        updated_ms: chrono::Utc::now().timestamp_millis().max(0) as u64,
-                    });
+                    preferences.histories.insert(
+                        profile,
+                        crate::redis_history::History {
+                            commands: self.command_history.clone(),
+                            updated_ms: chrono::Utc::now().timestamp_millis().max(0) as u64,
+                        },
+                    );
                     preferences.limit_profiles();
                 }
                 self.history_dirty = false;
@@ -477,8 +549,12 @@ impl Workspace {
     }
     #[cfg(all(feature = "qa", not(target_arch = "wasm32")))]
     pub(crate) fn preview_commands(&mut self) -> bool {
-        if self.busy || !self.connected { return false; }
-        if std::env::var_os("RUSTABLE_REDIS_CAPABILITY_CAPTURE").is_some() && self.capabilities.is_none() {
+        if self.busy || !self.connected {
+            return false;
+        }
+        if std::env::var_os("RUSTABLE_REDIS_CAPABILITY_CAPTURE").is_some()
+            && self.capabilities.is_none()
+        {
             self.send(Job::Capabilities);
             return false;
         }
@@ -488,36 +564,58 @@ impl Workspace {
         self.section = Section::Workbench;
         self.inspector_visible = false;
         self.command = "GET app:config:theme\nHGETALL app:users:1001\nZRANGE leaderboard:weekly 0 5 WITHSCORES\nSCAN 0 MATCH \"app:*\" COUNT 100".into();
-        if let Ok(text)=std::env::var("RUSTABLE_REDIS_COMPLETION_CAPTURE") {
-            self.command=text; self.command_editor.focus();
+        if let Ok(text) = std::env::var("RUSTABLE_REDIS_COMPLETION_CAPTURE") {
+            self.command = text;
+            self.command_editor.focus();
         }
         self.send(Job::Execute("PING\nGET app:config:theme".into(), true));
         true
     }
     #[cfg(all(feature = "qa", not(target_arch = "wasm32")))]
     pub(crate) fn preview_editing(&mut self, step: usize) -> bool {
-        if self.busy || !self.connected || !self.scan_started || self.cursor != 0 { return false; }
+        if self.busy || !self.connected || !self.scan_started || self.cursor != 0 {
+            return false;
+        }
         self.auto_scan = false;
         self.preview_queue.clear();
         self.read_only = false;
         self.section = Section::Browse;
         self.inspector_visible = true;
         if step == 0 {
-            let mut draft = crate::redis_edit::Draft::new(crate::redis_mutation::Action::Create, vec![], "hash".into());
-            draft.key_text = "app:users:1004".into(); draft.field = "name".into(); draft.value = "Jordan Lee".into();
-            draft.extra_entries = vec![("plan".into(), "Pro".into()), ("country".into(), "Canada".into())];
+            let mut draft = crate::redis_edit::Draft::new(
+                crate::redis_mutation::Action::Create,
+                vec![],
+                "hash".into(),
+            );
+            draft.key_text = "app:users:1004".into();
+            draft.field = "name".into();
+            draft.value = "Jordan Lee".into();
+            draft.extra_entries = vec![
+                ("plan".into(), "Pro".into()),
+                ("country".into(), "Canada".into()),
+            ];
             self.edit = Some(draft);
         } else {
-            if self.snapshot.as_ref().is_none_or(|snapshot| snapshot.key != b"app:catalog:camera") {
+            if self
+                .snapshot
+                .as_ref()
+                .is_none_or(|snapshot| snapshot.key != b"app:catalog:camera")
+            {
                 self.edit = None;
                 self.send(Job::Inspect(b"app:catalog:camera".to_vec()));
                 return false;
             }
             let snapshot = self.snapshot.as_ref().unwrap();
-            let redis::Value::BulkString(original) = &snapshot.value else { return false; };
-            let mut draft = crate::redis_edit::Draft::new(crate::redis_mutation::Action::Update, vec![snapshot.key.clone()], "ReJSON-RL".into());
+            let redis::Value::BulkString(original) = &snapshot.value else {
+                return false;
+            };
+            let mut draft = crate::redis_edit::Draft::new(
+                crate::redis_mutation::Action::Update,
+                vec![snapshot.key.clone()],
+                "ReJSON-RL".into(),
+            );
             draft.expected = original.clone();
-            draft.field = if step == 1 {"$.price"} else {"$.tags[1]"}.into();
+            draft.field = if step == 1 { "$.price" } else { "$.tags[1]" }.into();
             draft.value = "199.95".into();
             draft.json_remove = step == 2;
             self.edit = Some(draft);
@@ -526,24 +624,39 @@ impl Workspace {
     }
     #[cfg(all(feature = "qa", not(target_arch = "wasm32")))]
     pub(crate) fn preview_vectors(&mut self, step: usize) -> bool {
-        if self.busy || !self.connected { return false; }
+        if self.busy || !self.connected {
+            return false;
+        }
         if self.selected_key.as_deref() != Some(b"search:product:embeddings") {
-            if !self.keys.iter().any(|key| key == b"search:product:embeddings") { return false; }
+            if !self
+                .keys
+                .iter()
+                .any(|key| key == b"search:product:embeddings")
+            {
+                return false;
+            }
             self.auto_scan = false;
             self.send(Job::Inspect(b"search:product:embeddings".to_vec()));
             return false;
         }
         self.preview_queue.clear();
-        if self.snapshot.is_none() { return false; }
+        if self.snapshot.is_none() {
+            return false;
+        }
         if step > 0 {
             let key = b"search:product:embeddings".to_vec();
             let element = b"product:00000:description".to_vec();
-            let request = if step == 1 { crate::redis_diagnostics::Request::VectorElement { key, element } } else if std::env::var_os("RUSTABLE_REDIS_VECTOR_SUPPLIED_CAPTURE").is_some() {
+            let request = if step == 1 {
+                crate::redis_diagnostics::Request::VectorElement { key, element }
+            } else if std::env::var_os("RUSTABLE_REDIS_VECTOR_SUPPLIED_CAPTURE").is_some() {
                 let mut draft = crate::redis_vector_search::Draft::new(key, element);
-                let request = crate::redis_diagnostics::Request::VectorSearch(draft.preview_supplied());
+                let request =
+                    crate::redis_diagnostics::Request::VectorSearch(draft.preview_supplied());
                 self.vector_search = Some(draft);
                 request
-            } else { crate::redis_diagnostics::Request::VectorSimilar { key, element } };
+            } else {
+                crate::redis_diagnostics::Request::VectorSimilar { key, element }
+            };
             self.diagnostics_request = Some(request.clone());
             self.diagnostics_report = None;
             self.diagnostics_open = true;
@@ -553,14 +666,20 @@ impl Workspace {
     }
     #[cfg(all(feature = "qa", not(target_arch = "wasm32")))]
     pub(crate) fn preview_timeseries(&mut self, step: usize) -> bool {
-        if self.busy || !self.connected { return false; }
+        if self.busy || !self.connected {
+            return false;
+        }
         if self.selected_key.as_deref() != Some(b"telemetry:temperature") {
-            if !self.keys.iter().any(|key| key == b"telemetry:temperature") { return false; }
+            if !self.keys.iter().any(|key| key == b"telemetry:temperature") {
+                return false;
+            }
             self.auto_scan = false;
             self.send(Job::Inspect(b"telemetry:temperature".to_vec()));
             return false;
         }
-        if self.snapshot.is_none() { return false; }
+        if self.snapshot.is_none() {
+            return false;
+        }
         self.auto_scan = false;
         self.preview_queue.clear();
         if step == 3 {
@@ -568,33 +687,54 @@ impl Workspace {
             self.time_chart = true;
             self.time_chart_focus = true;
         } else if step == 2 {
-            let request = crate::redis_diagnostics::Request::TimeSeries(b"telemetry:temperature".to_vec());
+            let request =
+                crate::redis_diagnostics::Request::TimeSeries(b"telemetry:temperature".to_vec());
             self.diagnostics_open = true;
             self.diagnostics_report = None;
             self.diagnostics_request = Some(request.clone());
             self.send(Job::Diagnostics(request));
         } else if step == 1 {
             self.time_range = ["1700000150000".into(), "1700000350000".into()];
-            self.send(Job::ValuePage(PageRequest { key: b"telemetry:temperature".to_vec(), kind: "TSDB-TYPE".into(), cursor: crate::redis_value::timestamp_range(&self.time_range[0], &self.time_range[1]).unwrap(), pattern: b"*".to_vec() }, Navigation::Search));
+            self.send(Job::ValuePage(
+                PageRequest {
+                    key: b"telemetry:temperature".to_vec(),
+                    kind: "TSDB-TYPE".into(),
+                    cursor: crate::redis_value::timestamp_range(
+                        &self.time_range[0],
+                        &self.time_range[1],
+                    )
+                    .unwrap(),
+                    pattern: b"*".to_vec(),
+                },
+                Navigation::Search,
+            ));
         }
         true
     }
     #[cfg(all(feature = "qa", not(target_arch = "wasm32")))]
     pub(crate) fn preview_recovery(&mut self, step: usize) -> bool {
-        if self.busy || !self.connected { return false; }
+        if self.busy || !self.connected {
+            return false;
+        }
         if self.selected_key.as_deref() != Some(b"cache:profile") {
-            if !self.keys.iter().any(|key| key == b"cache:profile") { return false; }
+            if !self.keys.iter().any(|key| key == b"cache:profile") {
+                return false;
+            }
             self.auto_scan = false;
             self.send(Job::Inspect(b"cache:profile".to_vec()));
             return false;
         }
-        if self.snapshot.is_none() { return false; }
+        if self.snapshot.is_none() {
+            return false;
+        }
         self.read_only = false;
         self.auto_scan = false;
         self.preview_queue.clear();
         if step == 0 {
             self.string_mode = StringMode::Edit;
-            self.value_editor = crate::redis_commands::quote(br#"{"user":"Avery Chen","plan":"Team","note":"Unsaved draft"}"#);
+            self.value_editor = crate::redis_commands::quote(
+                br#"{"user":"Avery Chen","plan":"Team","note":"Unsaved draft"}"#,
+            );
         } else {
             self.connection_failed("Connection lost after submitting a write. It may have completed; verify the stored value before retrying.".into(), false);
             self.connection_recovered();
@@ -605,20 +745,24 @@ impl Workspace {
         self.busy || self.value_dirty()
     }
     fn value_dirty(&self) -> bool {
-        self.json_string_edit.is_some() || self.edit.as_ref().is_some_and(|e| e.action == crate::redis_mutation::Action::Update && e.kind == "ReJSON-RL") || self.snapshot.as_ref().is_some_and(|snapshot| {
-            snapshot.kind == "string"
-                && !snapshot.truncated
-                && match &snapshot.value {
-                    redis::Value::BulkString(bytes) => {
-                        if let Some(page) = &self.value_page {
-                            self.value_editor != page.display.strings.quoted
-                        } else {
-                            self.value_editor != crate::redis_commands::quote(bytes)
+        self.json_string_edit.is_some()
+            || self.edit.as_ref().is_some_and(|e| {
+                e.action == crate::redis_mutation::Action::Update && e.kind == "ReJSON-RL"
+            })
+            || self.snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot.kind == "string"
+                    && !snapshot.truncated
+                    && match &snapshot.value {
+                        redis::Value::BulkString(bytes) => {
+                            if let Some(page) = &self.value_page {
+                                self.value_editor != page.display.strings.quoted
+                            } else {
+                                self.value_editor != crate::redis_commands::quote(bytes)
+                            }
                         }
+                        _ => false,
                     }
-                    _ => false,
-                }
-        })
+            })
     }
     fn send(&mut self, job: Job) {
         if self.busy {
@@ -634,7 +778,8 @@ impl Workspace {
         let keep_error = matches!(&job, Job::Reconnect);
         #[cfg(target_arch = "wasm32")]
         let keep_error = false;
-        let preserves_draft = matches!(&job, Job::Save(..)) || matches!(&job, Job::Mutate(request, _) if self.edit.as_ref().is_some_and(|e| e.action == crate::redis_mutation::Action::Update && e.kind == "ReJSON-RL" && e.request().is_ok_and(|expected| expected == *request)));
+        let preserves_draft = matches!(&job, Job::Save(..))
+            || matches!(&job, Job::Mutate(request, _) if self.edit.as_ref().is_some_and(|e| e.action == crate::redis_mutation::Action::Update && e.kind == "ReJSON-RL" && e.request().is_ok_and(|expected| expected == *request)));
         #[cfg(not(target_arch = "wasm32"))]
         let preserves_draft = preserves_draft || matches!(&job, Job::Reconnect);
         if self.value_dirty() && !preserves_draft {
@@ -642,7 +787,8 @@ impl Workspace {
             return;
         }
         if let Job::Execute(text, _) = &job
-            && self.history_recording && crate::redis_history::eligible(text)
+            && self.history_recording
+            && crate::redis_history::eligible(text)
             && self.command_history.back() != Some(text)
         {
             self.command_history.push_back(text.clone());
@@ -683,7 +829,9 @@ impl Workspace {
                     .map(Box::new)
                     .map(Reply::Value),
                 Job::Search(request) => self.demo.search(request).map(Reply::Search),
-                Job::SearchMutation(mutation, safe) => mutation.validate(safe).and_then(|_| Err("Index management requires a desktop Redis Search connection.".into())),
+                Job::SearchMutation(mutation, safe) => mutation.validate(safe).and_then(|_| {
+                    Err("Index management requires a desktop Redis Search connection.".into())
+                }),
                 Job::Diagnostics(request) => self
                     .demo
                     .diagnostics(&request)
@@ -693,10 +841,9 @@ impl Workspace {
                     .demo
                     .mutate(&mutation, safe)
                     .map(|count| Reply::Mutation(mutation, count)),
-                Job::Execute(text, safe) => self
-                    .demo
-                    .execute_report(&text, safe)
-                    .map(Reply::Output),
+                Job::Execute(text, safe) => {
+                    self.demo.execute_report(&text, safe).map(Reply::Output)
+                }
                 Job::Save(key, original, value, safe) => self
                     .demo
                     .replace_string(&key, &original, &value, safe)
@@ -725,7 +872,9 @@ impl Workspace {
                     self.selected_key = Some(key);
                 }
                 self.busy = true;
-                if !keep_error { self.error = None; }
+                if !keep_error {
+                    self.error = None;
+                }
                 self.notice = None;
             }
             Err(_) => {
@@ -771,7 +920,9 @@ impl Workspace {
         ));
     }
     fn connection_failed(&mut self, error: String, connected: bool) {
-        if !connected { self.capabilities = None; }
+        if !connected {
+            self.capabilities = None;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if self.archive.busy {
             self.archive.failed(error.clone());
@@ -831,11 +982,21 @@ impl Workspace {
                 Ok(Reply::Recovering(error)) => {
                     self.connection_failed(error, false);
                     self.busy = true;
-                    self.notice = Some(if self.cluster { "Reconnecting through known Cluster nodes…" } else { "Reconnecting to the Sentinel primary…" }.into());
+                    self.notice = Some(
+                        if self.cluster {
+                            "Reconnecting through known Cluster nodes…"
+                        } else {
+                            "Reconnecting to the Sentinel primary…"
+                        }
+                        .into(),
+                    );
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 Ok(Reply::RecoveryFailed(error)) => {
-                    let original = self.error.clone().unwrap_or_else(|| "Redis connection closed.".into());
+                    let original = self
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| "Redis connection closed.".into());
                     self.connection_failed(original, false);
                     self.notice = Some(format!("Reconnect failed: {error}"));
                 }
@@ -844,7 +1005,10 @@ impl Workspace {
                     self.connection_recovered();
                 }
                 #[cfg(not(target_arch = "wasm32"))]
-                Ok(Reply::Capabilities(capabilities)) => { self.capabilities = Some(capabilities); self.notice = Some("Server hints refreshed for the checked node. Missing permissions leave support unknown.".into()); }
+                Ok(Reply::Capabilities(capabilities)) => {
+                    self.capabilities = Some(capabilities);
+                    self.notice = Some("Server hints refreshed for the checked node. Missing permissions leave support unknown.".into());
+                }
                 Ok(Reply::Connected(database)) => {
                     self.capabilities = None;
                     self.connected = true;
@@ -896,6 +1060,7 @@ impl Workspace {
                     }
                 }
                 Ok(Reply::Value(inspection)) => {
+                    self.value_copy_generation = self.value_copy_generation.wrapping_add(1);
                     let snapshot = inspection.snapshot;
                     match self.pending_navigation.take() {
                         Some(Navigation::Next) => {
@@ -954,7 +1119,9 @@ impl Workspace {
                     self.snapshot = None;
                     self.value_page = None;
                     self.value_editor.clear();
-                    if connected { self.refresh(); }
+                    if connected {
+                        self.refresh();
+                    }
                 }
                 Ok(Reply::Mutation(mutation, count)) => {
                     use crate::redis_mutation::Action;
@@ -986,7 +1153,11 @@ impl Workspace {
                         self.send(Job::Inspect(key));
                     }
                 }
-                Ok(Reply::Output(report)) => { self.output = report.text(); self.command_results = report; self.command_result_heights.clear(); },
+                Ok(Reply::Output(report)) => {
+                    self.output = report.text();
+                    self.command_results = report;
+                    self.command_result_heights.clear();
+                }
                 Ok(Reply::Changed(notice)) => {
                     let saved_json_string = self.json_string_edit.take().is_some();
                     if let Some(snapshot) = &self.snapshot {
@@ -994,7 +1165,9 @@ impl Workspace {
                         self.snapshot = None;
                         self.send(Job::Inspect(key));
                     }
-                    if saved_json_string { self.string_mode = StringMode::Json; }
+                    if saved_json_string {
+                        self.string_mode = StringMode::Json;
+                    }
                     self.notice = Some(notice.into());
                 }
             }
@@ -1010,12 +1183,29 @@ impl Workspace {
         preferences_dirty: &mut bool,
     ) -> bool {
         self.poll();
-        if self.search.open { self.section = Section::Search; self.search.open = false; }
+        if self.search.open {
+            self.section = Section::Search;
+            self.search.open = false;
+        }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.pubsub.open { self.section = Section::PubSub; self.pubsub.open = false; }
-        if self.diagnostics_open && matches!(self.diagnostics_request, Some(crate::redis_diagnostics::Request::Server | crate::redis_diagnostics::Request::Keys(_))) {
+        if self.pubsub.open {
+            self.section = Section::PubSub;
+            self.pubsub.open = false;
+        }
+        if self.diagnostics_open
+            && matches!(
+                self.diagnostics_request,
+                Some(
+                    crate::redis_diagnostics::Request::Server
+                        | crate::redis_diagnostics::Request::Keys(_)
+                )
+            )
+        {
             self.section = Section::Analyze;
-            self.analysis_server = matches!(self.diagnostics_request, Some(crate::redis_diagnostics::Request::Server));
+            self.analysis_server = matches!(
+                self.diagnostics_request,
+                Some(crate::redis_diagnostics::Request::Server)
+            );
             self.diagnostics_open = false;
         }
         let mut manager = false;
@@ -1072,13 +1262,23 @@ impl Workspace {
                         ui.visuals().text_color(),
                     );
                     crate::icons::toolbar_group(ui, 4, |ui| {
-                        if ui.add_enabled_ui(!self.busy && self.connected, |ui| {
-                            crate::icons::button(ui, if self.read_only { "lock" } else { "lock-open" }, crate::icons::TOOLBAR_BUTTON, self.read_only)
-                        }).inner.on_hover_text(if self.read_only {
-                            "Read-only commands on. Click to allow writes."
-                        } else {
-                            "Writes allowed. Click to enable read-only commands."
-                        }).clicked() {
+                        if ui
+                            .add_enabled_ui(!self.busy && self.connected, |ui| {
+                                crate::icons::button(
+                                    ui,
+                                    if self.read_only { "lock" } else { "lock-open" },
+                                    crate::icons::TOOLBAR_BUTTON,
+                                    self.read_only,
+                                )
+                            })
+                            .inner
+                            .on_hover_text(if self.read_only {
+                                "Read-only commands on. Click to allow writes."
+                            } else {
+                                "Writes allowed. Click to enable read-only commands."
+                            })
+                            .clicked()
+                        {
                             self.read_only = !self.read_only;
                         }
                         if crate::icons::button(
@@ -1120,17 +1320,34 @@ impl Workspace {
             });
         self.section_bar(ctx);
         egui::TopBottomPanel::bottom("redis-utilities")
-            .frame(egui::Frame::new().fill(ctx.style().visuals.panel_fill).inner_margin(8))
+            .frame(
+                egui::Frame::new()
+                    .fill(ctx.style().visuals.panel_fill)
+                    .inner_margin(8),
+            )
             .show(ctx, |ui| {
                 browser_style(ui);
                 ui.horizontal(|ui| {
-                    if ui.selectable_label(self.commands_visible && self.section == Section::Browse, "CLI").clicked() {
+                    if ui
+                        .selectable_label(
+                            self.commands_visible && self.section == Section::Browse,
+                            "CLI",
+                        )
+                        .clicked()
+                    {
                         self.section = Section::Browse;
                         self.commands_visible = !self.commands_visible;
                     }
-                    if ui.selectable_label(self.section == Section::Workbench, "Workbench").clicked() { self.section = Section::Workbench; }
+                    if ui
+                        .selectable_label(self.section == Section::Workbench, "Workbench")
+                        .clicked()
+                    {
+                        self.section = Section::Workbench;
+                    }
                     #[cfg(not(target_arch = "wasm32"))]
-                    if ui.button("Profiler").clicked() { self.monitor.open = true; }
+                    if ui.button("Profiler").clicked() {
+                        self.monitor.open = true;
+                    }
                 });
             });
         let mut inline_edit_result = None;
@@ -1157,7 +1374,10 @@ impl Workspace {
                 .resizable(false)
                 .show(ctx, |ui| {
                     browser_style(ui);
-                    if self.cluster {ui.label("Redis Cluster uses database zero.");return;}
+                    if self.cluster {
+                        ui.label("Redis Cluster uses database zero.");
+                        return;
+                    }
                     ui.horizontal(|ui| {
                         ui.label("Database index");
                         ui.add(egui::DragValue::new(&mut self.database_draft).range(0..=u32::MAX));
@@ -1174,114 +1394,133 @@ impl Workspace {
         if self.section == Section::Browse {
             egui::TopBottomPanel::top("redis-browse-controls")
                 .frame(egui::Frame::NONE.fill(ctx.style().visuals.panel_fill))
-                .show(ctx, |ui| { browser_style(ui); self.browser_controls(ui); });
-        if self.inspector_visible && (self.snapshot.is_some() || self.selected_key.is_some() || self.edit.as_ref().is_some_and(|e| e.action == crate::redis_mutation::Action::Create)) {
-            let id = egui::Id::new((ctx.viewport_id(), "redis-row-details"));
-            let width = (ctx.content_rect().width() * 0.5).max(320.0);
-            crate::pane_sizes::restore(ctx, id, pane_sizes.inspector, width, 0);
-            egui::SidePanel::right(id)
-                .default_width(width)
-                .width_range(300.0..=(ctx.content_rect().width() - 300.0).max(300.0))
-                .frame(
-                    egui::Frame::new()
-                        .fill(ctx.style().visuals.panel_fill)
-                        .inner_margin(16),
-                )
                 .show(ctx, |ui| {
                     browser_style(ui);
-                    ui.set_min_width(ui.available_width());
-                    egui::ScrollArea::vertical()
-                        .id_salt("redis-inspector-scroll")
-                        .show(ui, |ui| {
-                            if let Some(edit) = &mut self.edit
-                                && edit.action == crate::redis_mutation::Action::Create {
-                                ui.heading("New key");
-                                ui.add_space(16.0);
-                                inline_edit_result = Some(edit.pane(ui, !self.busy && self.connected && !self.read_only, self.busy, self.cluster, true));
-                            } else { self.inspector(ui); }
-                        });
+                    self.browser_controls(ui);
                 });
-            *preferences_dirty |=
-                crate::pane_sizes::record_drag(ctx, id, &mut pane_sizes.inspector, 0);
-        }
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(ctx.style().visuals.panel_fill))
-            .show(ctx, |ui| {
-                browser_style(ui);
-                if self.commands_visible {
-                    let commands_id = egui::Id::new((ctx.viewport_id(), "redis-command-pane"));
-                    crate::pane_sizes::restore(
-                        ctx,
-                        commands_id,
-                        pane_sizes.redis_commands,
-                        220.0,
-                        1,
-                    );
-                    egui::TopBottomPanel::bottom(commands_id)
-                        .frame(egui::Frame::NONE.fill(ui.visuals().panel_fill))
-                        .height_range(140.0..=600.0)
-                        .resizable(true)
-                        .show_inside(ui, |ui| {
-                            ui.set_min_height(ui.available_height());
-                            self.command_pane(ui);
-                        });
-                    *preferences_dirty |= crate::pane_sizes::record_drag(
-                        ctx,
-                        commands_id,
-                        &mut pane_sizes.redis_commands,
-                        1,
-                    );
-                }
-                egui::TopBottomPanel::bottom("redis-grid-footer")
+            if self.inspector_visible
+                && (self.snapshot.is_some()
+                    || self.selected_key.is_some()
+                    || self
+                        .edit
+                        .as_ref()
+                        .is_some_and(|e| e.action == crate::redis_mutation::Action::Create))
+            {
+                let id = egui::Id::new((ctx.viewport_id(), "redis-row-details"));
+                let width = (ctx.content_rect().width() * 0.5).max(320.0);
+                crate::pane_sizes::restore(ctx, id, pane_sizes.inspector, width, 0);
+                egui::SidePanel::right(id)
+                    .default_width(width)
+                    .width_range(300.0..=(ctx.content_rect().width() - 300.0).max(300.0))
                     .frame(
                         egui::Frame::new()
-                            .fill(ui.visuals().panel_fill)
-                            .inner_margin(6),
+                            .fill(ctx.style().visuals.panel_fill)
+                            .inner_margin(16),
                     )
-                    .show_inside(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            if self.busy {
-                                ui.spinner();
-                            }
-                            ui.label(format!("{} keys loaded", self.keys.len()));
-                            let more = !self.busy
-                                && self.connected
-                                && (!self.scan_started || self.cursor != 0)
-                                && !self.key_limit;
-                            if ui
-                                .add_enabled(more, egui::Button::new("Continue scan"))
-                                .on_hover_text("Load more keys")
-                                .clicked()
-                            {
-                                self.auto_scan = true;
-                            }
-                            if self.auto_scan && ui.button("Pause scan").clicked() {
-                                self.auto_scan = false;
-                            }
-                            ui.weak(if self.key_limit {
-                                "Partial"
-                            } else if self.scan_started && self.cursor == 0 {
-                                "Scan complete"
-                            } else if self.auto_scan {
-                                "Scanning…"
-                            } else {
-                                "Scan paused"
+                    .show(ctx, |ui| {
+                        browser_style(ui);
+                        ui.set_min_width(ui.available_width());
+                        egui::ScrollArea::vertical()
+                            .id_salt("redis-inspector-scroll")
+                            .show(ui, |ui| {
+                                if let Some(edit) = &mut self.edit
+                                    && edit.action == crate::redis_mutation::Action::Create
+                                {
+                                    ui.heading("New key");
+                                    ui.add_space(16.0);
+                                    inline_edit_result = Some(edit.pane(
+                                        ui,
+                                        !self.busy && self.connected && !self.read_only,
+                                        self.busy,
+                                        self.cluster,
+                                        true,
+                                    ));
+                                } else {
+                                    self.inspector(ui);
+                                }
                             });
-                            if self.key_limit {
-                                ui.weak("Limit reached; narrow the filter.");
-                            }
-                        });
                     });
-                self.browser_list_toolbar(ui);
-                ui.scope(|ui| {
-                    ui.set_clip_rect(ui.clip_rect().intersect(ui.available_rect_before_wrap()));
-                    if self.tree_view {
-                        self.key_tree(ui);
-                    } else {
-                        self.key_grid(ui);
+                *preferences_dirty |=
+                    crate::pane_sizes::record_drag(ctx, id, &mut pane_sizes.inspector, 0);
+            }
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(ctx.style().visuals.panel_fill))
+                .show(ctx, |ui| {
+                    browser_style(ui);
+                    if self.commands_visible {
+                        let commands_id = egui::Id::new((ctx.viewport_id(), "redis-command-pane"));
+                        crate::pane_sizes::restore(
+                            ctx,
+                            commands_id,
+                            pane_sizes.redis_commands,
+                            220.0,
+                            1,
+                        );
+                        egui::TopBottomPanel::bottom(commands_id)
+                            .frame(egui::Frame::NONE.fill(ui.visuals().panel_fill))
+                            .height_range(140.0..=600.0)
+                            .resizable(true)
+                            .show_inside(ui, |ui| {
+                                ui.set_min_height(ui.available_height());
+                                self.command_pane(ui);
+                            });
+                        *preferences_dirty |= crate::pane_sizes::record_drag(
+                            ctx,
+                            commands_id,
+                            &mut pane_sizes.redis_commands,
+                            1,
+                        );
                     }
+                    egui::TopBottomPanel::bottom("redis-grid-footer")
+                        .frame(
+                            egui::Frame::new()
+                                .fill(ui.visuals().panel_fill)
+                                .inner_margin(6),
+                        )
+                        .show_inside(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                if self.busy {
+                                    ui.spinner();
+                                }
+                                ui.label(format!("{} keys loaded", self.keys.len()));
+                                let more = !self.busy
+                                    && self.connected
+                                    && (!self.scan_started || self.cursor != 0)
+                                    && !self.key_limit;
+                                if ui
+                                    .add_enabled(more, egui::Button::new("Continue scan"))
+                                    .on_hover_text("Load more keys")
+                                    .clicked()
+                                {
+                                    self.auto_scan = true;
+                                }
+                                if self.auto_scan && ui.button("Pause scan").clicked() {
+                                    self.auto_scan = false;
+                                }
+                                ui.weak(if self.key_limit {
+                                    "Partial"
+                                } else if self.scan_started && self.cursor == 0 {
+                                    "Scan complete"
+                                } else if self.auto_scan {
+                                    "Scanning…"
+                                } else {
+                                    "Scan paused"
+                                });
+                                if self.key_limit {
+                                    ui.weak("Limit reached; narrow the filter.");
+                                }
+                            });
+                        });
+                    self.browser_list_toolbar(ui);
+                    ui.scope(|ui| {
+                        ui.set_clip_rect(ui.clip_rect().intersect(ui.available_rect_before_wrap()));
+                        if self.tree_view {
+                            self.key_tree(ui);
+                        } else {
+                            self.key_grid(ui);
+                        }
+                    });
                 });
-            });
         } else {
             if self.section == Section::Workbench {
                 egui::SidePanel::left("redis-workbench-history").default_width(230.0).width_range(180.0..=400.0)
@@ -1313,16 +1552,34 @@ impl Workspace {
                         Section::Workbench => self.command_pane(ui),
                         Section::Search => {
                             egui::Frame::new().inner_margin(16).show(ui, |ui| {
-                                egui::ScrollArea::vertical().id_salt("redis-search-page").show(ui, |ui| {
-                                    self.search.writable = !self.read_only; if let Some(action) = self.search.pane(ui, self.connected && !self.busy && self.edit.is_none() && !self.value_dirty()) { self.search_action(action); }
-                                });
+                                egui::ScrollArea::vertical()
+                                    .id_salt("redis-search-page")
+                                    .show(ui, |ui| {
+                                        self.search.writable = !self.read_only;
+                                        if let Some(action) = self.search.pane(
+                                            ui,
+                                            self.connected
+                                                && !self.busy
+                                                && self.edit.is_none()
+                                                && !self.value_dirty(),
+                                        ) {
+                                            self.search_action(action);
+                                        }
+                                    });
                             });
                         }
                         Section::Analyze => self.analysis_pane(ui),
                         Section::PubSub => {
                             #[cfg(not(target_arch = "wasm32"))]
                             egui::Frame::new().inner_margin(16).show(ui, |ui| {
-                                if let Some(request) = self.pubsub.pane(ui, self.connected, self.connected && !self.busy && !self.value_dirty(), self.read_only) { self.send(Job::Publish(request, self.read_only)); }
+                                if let Some(request) = self.pubsub.pane(
+                                    ui,
+                                    self.connected,
+                                    self.connected && !self.busy && !self.value_dirty(),
+                                    self.read_only,
+                                ) {
+                                    self.send(Job::Publish(request, self.read_only));
+                                }
                             });
                             #[cfg(target_arch = "wasm32")]
                             ui.label("Pub/Sub is available in the native app.");
@@ -1344,54 +1601,118 @@ impl Workspace {
             self.send(Job::Archive(action));
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.section != Section::PubSub && let Some(request) = self.pubsub.show(
-            ctx,
-            self.connected,
-            self.connected && !self.busy,
-            self.read_only,
-        ) {
+        if self.section != Section::PubSub
+            && let Some(request) = self.pubsub.show(
+                ctx,
+                self.connected,
+                self.connected && !self.busy,
+                self.read_only,
+            )
+        {
             self.send(Job::Publish(request, self.read_only));
         }
-        if self.section != Section::Search && let Some(action) = self.search.show(ctx, self.connected && !self.busy && self.edit.is_none()) { self.search_action(action); }
+        if self.section != Section::Search
+            && let Some(action) = self
+                .search
+                .show(ctx, self.connected && !self.busy && self.edit.is_none())
+        {
+            self.search_action(action);
+        }
         if self.diagnostics_open {
-            if let Some(crate::redis_diagnostics::Request::VectorSimilar { key, element }) = &self.diagnostics_request
-                && !self.vector_search.as_ref().is_some_and(|draft| draft.matches(key, element)) {
-                self.vector_search = Some(crate::redis_vector_search::Draft::new(key.clone(), element.clone()));
+            if let Some(crate::redis_diagnostics::Request::VectorSimilar { key, element }) =
+                &self.diagnostics_request
+                && !self
+                    .vector_search
+                    .as_ref()
+                    .is_some_and(|draft| draft.matches(key, element))
+            {
+                self.vector_search = Some(crate::redis_vector_search::Draft::new(
+                    key.clone(),
+                    element.clone(),
+                ));
             }
             let mut open = true;
             let mut refresh = false;
             let mut followup = None;
-            egui::Window::new(if matches!(self.diagnostics_request, Some(crate::redis_diagnostics::Request::Cluster)) { "Redis cluster topology" } else if matches!(self.diagnostics_request, Some(crate::redis_diagnostics::Request::TimeSeries(_))) { "Time-series metadata" } else if matches!(self.diagnostics_request, Some(crate::redis_diagnostics::Request::VectorElement { .. })) { "Vector element" } else if matches!(self.diagnostics_request, Some(crate::redis_diagnostics::Request::VectorSimilar { .. } | crate::redis_diagnostics::Request::VectorSearch(_))) { "Similar elements" } else { "Redis diagnostics" })
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .frame(
-                    egui::Frame::window(&ctx.style())
-                        .inner_margin(16)
-                        .corner_radius(10.0),
-                )
-                .collapsible(false)
-                .open(&mut open)
-                .default_width(if matches!(self.diagnostics_request, Some(crate::redis_diagnostics::Request::Cluster)) { 800.0 } else { 640.0 })
-                .resizable(true)
-                .show(ctx, |ui| {
-                    browser_style(ui);
-                    let vector = matches!(self.diagnostics_request, Some(crate::redis_diagnostics::Request::VectorSimilar { .. } | crate::redis_diagnostics::Request::VectorSearch(_)));
-                    if vector {
-                        if let Some(draft) = &mut self.vector_search {
-                            followup = draft.show(ui, self.connected && !self.busy).map(crate::redis_diagnostics::Request::VectorSearch);
-                        }
-                    } else {
-                        refresh = ui.add_enabled(!self.busy, action_button("refresh-cw", "Refresh")).clicked();
+            egui::Window::new(
+                if matches!(
+                    self.diagnostics_request,
+                    Some(crate::redis_diagnostics::Request::Cluster)
+                ) {
+                    "Redis cluster topology"
+                } else if matches!(
+                    self.diagnostics_request,
+                    Some(crate::redis_diagnostics::Request::TimeSeries(_))
+                ) {
+                    "Time-series metadata"
+                } else if matches!(
+                    self.diagnostics_request,
+                    Some(crate::redis_diagnostics::Request::VectorElement { .. })
+                ) {
+                    "Vector element"
+                } else if matches!(
+                    self.diagnostics_request,
+                    Some(
+                        crate::redis_diagnostics::Request::VectorSimilar { .. }
+                            | crate::redis_diagnostics::Request::VectorSearch(_)
+                    )
+                ) {
+                    "Similar elements"
+                } else {
+                    "Redis diagnostics"
+                },
+            )
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .frame(
+                egui::Frame::window(&ctx.style())
+                    .inner_margin(16)
+                    .corner_radius(10.0),
+            )
+            .collapsible(false)
+            .open(&mut open)
+            .default_width(
+                if matches!(
+                    self.diagnostics_request,
+                    Some(crate::redis_diagnostics::Request::Cluster)
+                ) {
+                    800.0
+                } else {
+                    640.0
+                },
+            )
+            .resizable(true)
+            .show(ctx, |ui| {
+                browser_style(ui);
+                let vector = matches!(
+                    self.diagnostics_request,
+                    Some(
+                        crate::redis_diagnostics::Request::VectorSimilar { .. }
+                            | crate::redis_diagnostics::Request::VectorSearch(_)
+                    )
+                );
+                if vector {
+                    if let Some(draft) = &mut self.vector_search {
+                        followup = draft
+                            .show(ui, self.connected && !self.busy)
+                            .map(crate::redis_diagnostics::Request::VectorSearch);
                     }
-                    if let Some(report) = &self.diagnostics_report {
-                        let action = ui.add_enabled_ui(!self.busy, |ui| report.show(ui)).inner;
-                        if followup.is_none() { followup = action; }
-                    } else if self.busy {
-                        ui.spinner();
+                } else {
+                    refresh = ui
+                        .add_enabled(!self.busy, action_button("refresh-cw", "Refresh"))
+                        .clicked();
+                }
+                if let Some(report) = &self.diagnostics_report {
+                    let action = ui.add_enabled_ui(!self.busy, |ui| report.show(ui)).inner;
+                    if followup.is_none() {
+                        followup = action;
                     }
-                    if let Some(error) = &self.error {
-                        ui.colored_label(ui.visuals().error_fg_color, error);
-                    }
-                });
+                } else if self.busy {
+                    ui.spinner();
+                }
+                if let Some(error) = &self.error {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                }
+            });
             self.diagnostics_open = open;
             if let Some(request) = followup {
                 self.diagnostics_request = Some(request.clone());
@@ -1404,21 +1725,39 @@ impl Workspace {
         if let Some(edit) = &mut self.edit {
             let (request, cancel) = if let Some(result) = inline_edit_result {
                 result
-            } else if edit.action == crate::redis_mutation::Action::Create || (edit.action == crate::redis_mutation::Action::Update && edit.kind == "ReJSON-RL") {
+            } else if edit.action == crate::redis_mutation::Action::Create
+                || (edit.action == crate::redis_mutation::Action::Update
+                    && edit.kind == "ReJSON-RL")
+            {
                 (None, false)
-            } else { edit.show(ctx, !self.busy && self.connected && !self.read_only, self.busy, self.cluster) };
+            } else {
+                edit.show(
+                    ctx,
+                    !self.busy && self.connected && !self.read_only,
+                    self.busy,
+                    self.cluster,
+                )
+            };
             if cancel {
                 self.edit = None;
             }
             if let Some(request) = request {
                 #[cfg(not(target_arch = "wasm32"))]
-                if self.cluster && matches!(request.action, crate::redis_mutation::Action::DeleteKeys | crate::redis_mutation::Action::ExpireKeys)
-                    && crate::redis_cluster::crosses_slots(&request.keys) {
+                if self.cluster
+                    && matches!(
+                        request.action,
+                        crate::redis_mutation::Action::DeleteKeys
+                            | crate::redis_mutation::Action::ExpireKeys
+                    )
+                    && crate::redis_cluster::crosses_slots(&request.keys)
+                {
                     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                     self.bulk_cancel = Some(cancel.clone());
                     self.bulk_results = None;
                     self.send(Job::Bulk(request, self.read_only, cancel));
-                } else { self.send(Job::Mutate(request, self.read_only)); }
+                } else {
+                    self.send(Job::Mutate(request, self.read_only));
+                }
                 #[cfg(target_arch = "wasm32")]
                 self.send(Job::Mutate(request, self.read_only));
             }
@@ -1427,17 +1766,35 @@ impl Workspace {
         {
             if let Some(cancel) = &self.bulk_cancel {
                 if self.busy {
-                    egui::Window::new("Applying bulk changes").collapsible(false).show(ctx, |ui| {
-                        crate::redis_workspace::browser_style(ui);
-                        ui.label("Finishing submitted keys; results will show each outcome.");
-                        let stopping = cancel.load(std::sync::atomic::Ordering::Acquire);
-                        if ui.add_enabled(!stopping, egui::Button::new(if stopping { "Stopping after current batch…" } else { "Stop after current batch" })).clicked() {
-                            cancel.store(true, std::sync::atomic::Ordering::Release);
-                        }
-                    });
-                } else { self.bulk_cancel = None; }
+                    egui::Window::new("Applying bulk changes")
+                        .collapsible(false)
+                        .show(ctx, |ui| {
+                            crate::redis_workspace::browser_style(ui);
+                            ui.label("Finishing submitted keys; results will show each outcome.");
+                            let stopping = cancel.load(std::sync::atomic::Ordering::Acquire);
+                            if ui
+                                .add_enabled(
+                                    !stopping,
+                                    egui::Button::new(if stopping {
+                                        "Stopping after current batch…"
+                                    } else {
+                                        "Stop after current batch"
+                                    }),
+                                )
+                                .clicked()
+                            {
+                                cancel.store(true, std::sync::atomic::Ordering::Release);
+                            }
+                        });
+                } else {
+                    self.bulk_cancel = None;
+                }
             }
-            if let Some(view) = &mut self.bulk_results && !view.show(ctx) { self.bulk_results = None; }
+            if let Some(view) = &mut self.bulk_results
+                && !view.show(ctx)
+            {
+                self.bulk_results = None;
+            }
         }
         if self.delete_confirmation {
             let mut delete = false;
@@ -1508,99 +1865,97 @@ impl Workspace {
     }
     fn browser_controls(&mut self, ui: &mut egui::Ui) {
         egui::Frame::new().inner_margin(10).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        egui::ComboBox::from_id_salt("redis-search-mode")
-                            .width(100.0)
-                            .selected_text(if self.exact_mode {
-                                "Exact key"
-                            } else {
-                                "Key pattern"
-                            })
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut self.exact_mode, false, "Key pattern");
-                                ui.selectable_value(&mut self.exact_mode, true, "Exact key");
-                            });
-                        let width = (ui.available_width()
-                            - if self.exact_mode { 86.0 } else { 210.0 })
-                        .max(80.0);
-                        let input = ui.add_sized(
-                            [width, crate::controls::BUTTON_HEIGHT],
-                            egui::TextEdit::singleline(if self.exact_mode {
-                                &mut self.exact_key
-                            } else {
-                                &mut self.pattern
-                            })
-                            .hint_text(if self.exact_mode {
-                                "Key name or quoted bytes"
-                            } else {
-                                "Search keys, e.g. app:users:*"
-                            })
-                            .margin(egui::vec2(6.0, 4.0)),
-                        );
-                        if !self.exact_mode {
-                            egui::ComboBox::from_id_salt("redis-type")
-                                .width(110.0)
-                                .selected_text(if self.kind.is_empty() {
-                                    "All types"
-                                } else {
-                                    type_label(&self.kind)
-                                })
-                                .show_ui(ui, |ui| {
-                                    for kind in [
-                                        "",
-                                        "string",
-                                        "hash",
-                                        "list",
-                                        "set",
-                                        "zset",
-                                        "stream",
-                                        "ReJSON-RL",
-                                        "TSDB-TYPE",
-                                        "vectorset",
-                                    ] {
-                                        ui.selectable_value(
-                                            &mut self.kind,
-                                            kind.to_owned(),
-                                            if kind.is_empty() {
-                                                "All types"
-                                            } else {
-                                                type_label(kind)
-                                            },
-                                        );
-                                    }
-                                });
-                        }
-                        let run = ui
-                            .add_enabled(
-                                self.connected && (!self.busy || self.browse_busy),
-                                action_button(
-                                    "search",
-                                    if self.exact_mode {
-                                        "Open key"
-                                    } else {
-                                        "Search"
-                                    },
-                                )
-                                .min_size(egui::vec2(70.0, crate::controls::BUTTON_HEIGHT)),
-                            )
-                            .clicked()
-                            || (input.lost_focus()
-                                && ui.input(|i| i.key_pressed(egui::Key::Enter)));
-                        if run {
-                            input.request_focus();
-                            if self.exact_mode {
-                                match exact_key_bytes(&self.exact_key) {
-                                    Ok(key) => {
-                                        self.inspector_visible = true;
-                                        self.send(Job::Inspect(key));
-                                    }
-                                    Err(error) => self.error = Some(error),
-                                }
-                            } else {
-                                self.refresh();
-                            }
-                        }
+            ui.horizontal(|ui| {
+                egui::ComboBox::from_id_salt("redis-search-mode")
+                    .width(100.0)
+                    .selected_text(if self.exact_mode {
+                        "Exact key"
+                    } else {
+                        "Key pattern"
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.exact_mode, false, "Key pattern");
+                        ui.selectable_value(&mut self.exact_mode, true, "Exact key");
                     });
+                let width =
+                    (ui.available_width() - if self.exact_mode { 86.0 } else { 210.0 }).max(80.0);
+                let input = ui.add_sized(
+                    [width, crate::controls::BUTTON_HEIGHT],
+                    egui::TextEdit::singleline(if self.exact_mode {
+                        &mut self.exact_key
+                    } else {
+                        &mut self.pattern
+                    })
+                    .hint_text(if self.exact_mode {
+                        "Key name or quoted bytes"
+                    } else {
+                        "Search keys, e.g. app:users:*"
+                    })
+                    .margin(egui::vec2(6.0, 4.0)),
+                );
+                if !self.exact_mode {
+                    egui::ComboBox::from_id_salt("redis-type")
+                        .width(110.0)
+                        .selected_text(if self.kind.is_empty() {
+                            "All types"
+                        } else {
+                            type_label(&self.kind)
+                        })
+                        .show_ui(ui, |ui| {
+                            for kind in [
+                                "",
+                                "string",
+                                "hash",
+                                "list",
+                                "set",
+                                "zset",
+                                "stream",
+                                "ReJSON-RL",
+                                "TSDB-TYPE",
+                                "vectorset",
+                            ] {
+                                ui.selectable_value(
+                                    &mut self.kind,
+                                    kind.to_owned(),
+                                    if kind.is_empty() {
+                                        "All types"
+                                    } else {
+                                        type_label(kind)
+                                    },
+                                );
+                            }
+                        });
+                }
+                let run = ui
+                    .add_enabled(
+                        self.connected && (!self.busy || self.browse_busy),
+                        action_button(
+                            "search",
+                            if self.exact_mode {
+                                "Open key"
+                            } else {
+                                "Search"
+                            },
+                        )
+                        .min_size(egui::vec2(70.0, crate::controls::BUTTON_HEIGHT)),
+                    )
+                    .clicked()
+                    || (input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                if run {
+                    input.request_focus();
+                    if self.exact_mode {
+                        match exact_key_bytes(&self.exact_key) {
+                            Ok(key) => {
+                                self.inspector_visible = true;
+                                self.send(Job::Inspect(key));
+                            }
+                            Err(error) => self.error = Some(error),
+                        }
+                    } else {
+                        self.refresh();
+                    }
+                }
+            });
         });
     }
     fn browser_list_toolbar(&mut self, ui: &mut egui::Ui) {
@@ -1772,24 +2127,74 @@ impl Workspace {
             ui.spacing_mut().item_spacing = egui::vec2(8.0, 10.0);
             ui.horizontal_wrapped(|ui| {
                 type_badge(ui, &snapshot.kind);
-                ui.add(egui::Label::new(egui::RichText::new(display_key(&snapshot.key)).monospace().size(15.0)).wrap());
-                if crate::redis_value_editor::icon(ui, "pencil", "Rename key", can_change && !self.read_only).clicked() {
-                    self.edit = Some(crate::redis_edit::Draft::new(crate::redis_mutation::Action::Rename, vec![snapshot.key.clone()], snapshot.kind.clone()));
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(display_key(&snapshot.key))
+                            .monospace()
+                            .size(15.0),
+                    )
+                    .wrap(),
+                );
+                if crate::redis_value_editor::icon(
+                    ui,
+                    "pencil",
+                    "Rename key",
+                    can_change && !self.read_only,
+                )
+                .clicked()
+                {
+                    self.edit = Some(crate::redis_edit::Draft::new(
+                        crate::redis_mutation::Action::Rename,
+                        vec![snapshot.key.clone()],
+                        snapshot.kind.clone(),
+                    ));
                 }
-                crate::redis_value_editor::copy(ui, "key", None, true, || display_key(&snapshot.key));
+                crate::redis_value_editor::copy(
+                    ui,
+                    ("key", self.value_copy_generation),
+                    None,
+                    true,
+                    || display_key(&snapshot.key),
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    close = crate::redis_value_editor::icon(ui, "x", "Close key (save or discard edits first)", can_change).clicked();
+                    close = crate::redis_value_editor::icon(
+                        ui,
+                        "x",
+                        "Close key (save or discard edits first)",
+                        can_change,
+                    )
+                    .clicked();
                 });
             });
             ui.horizontal_wrapped(|ui| {
-                ui.weak(if matches!(snapshot.kind.as_str(), "string" | "ReJSON-RL") { "Bytes" } else { "Length" });
+                ui.weak(
+                    if matches!(snapshot.kind.as_str(), "string" | "ReJSON-RL") {
+                        "Bytes"
+                    } else {
+                        "Length"
+                    },
+                );
                 ui.label(snapshot.length.map_or("—".into(), |n| n.to_string()));
                 ui.separator();
                 ui.weak("TTL");
-                ui.label(ttl_label(snapshot.ttl_ms)).on_hover_text("Expiry at the last refresh");
+                ui.label(ttl_label(snapshot.ttl_ms))
+                    .on_hover_text("Expiry at the last refresh");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if crate::redis_value_editor::icon(ui, "trash-2", "Delete key", can_change && !self.read_only).clicked() { self.delete_confirmation = true; }
-                    if crate::redis_value_editor::icon(ui, "refresh-cw", "Refresh key", can_change).clicked() { job = Some(Job::Inspect(snapshot.key.clone())); }
+                    if crate::redis_value_editor::icon(
+                        ui,
+                        "trash-2",
+                        "Delete key",
+                        can_change && !self.read_only,
+                    )
+                    .clicked()
+                    {
+                        self.delete_confirmation = true;
+                    }
+                    if crate::redis_value_editor::icon(ui, "refresh-cw", "Refresh key", can_change)
+                        .clicked()
+                    {
+                        job = Some(Job::Inspect(snapshot.key.clone()));
+                    }
                 });
             });
             ui.separator();
@@ -1880,40 +2285,49 @@ impl Workspace {
                 ui.weak("Read-only");
             }
             if matches!(snapshot.kind.as_str(), "string" | "ReJSON-RL") {
-            let previous_mode = self.string_mode;
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_enabled_ui(!dirty, |ui| {
-                let formats = [
-                    (StringMode::Text, "Text", 48.0),
-                    (StringMode::Json, "JSON", 52.0),
-                    (StringMode::Hex, "Hex", 44.0),
-                    (StringMode::Edit, "Edit", 44.0),
-                ];
-                crate::controls::segments(
-                    ui,
-                    "redis-value-format",
-                    &mut self.string_mode,
-                    if !snapshot.truncated && snapshot.kind == "string" {
-                        &formats[..]
-                    } else {
-                        &formats[..3]
-                    },
-                );
-            });
-            });
-            if previous_mode == StringMode::Json && self.string_mode == StringMode::Edit
-                && snapshot.kind == "string" && !snapshot.truncated && !self.read_only
-                && let Some(source) = &page.display.strings.json_source {
-                self.json_string_edit = Some(source.clone());
-                self.string_mode = StringMode::Json;
-                self.notice = None;
-                self.error = None;
-            }
+                let previous_mode = self.string_mode;
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_enabled_ui(!dirty, |ui| {
+                        let formats = [
+                            (StringMode::Text, "Text", 48.0),
+                            (StringMode::Json, "JSON", 52.0),
+                            (StringMode::Hex, "Hex", 44.0),
+                            (StringMode::Edit, "Edit", 44.0),
+                        ];
+                        crate::controls::segments(
+                            ui,
+                            "redis-value-format",
+                            &mut self.string_mode,
+                            if !snapshot.truncated && snapshot.kind == "string" {
+                                &formats[..]
+                            } else {
+                                &formats[..3]
+                            },
+                        );
+                    });
+                });
+                if previous_mode == StringMode::Json
+                    && self.string_mode == StringMode::Edit
+                    && snapshot.kind == "string"
+                    && !snapshot.truncated
+                    && !self.read_only
+                    && let Some(source) = &page.display.strings.json_source
+                {
+                    self.json_string_edit = Some(source.clone());
+                    self.string_mode = StringMode::Json;
+                    self.notice = None;
+                    self.error = None;
+                }
             }
         });
-        if snapshot.kind == "vectorset" { ui.weak("Elements in name order").on_hover_text("Binary names are ordered by their bytes. Requires Redis 8.4+ and permission to run EVAL_RO and VRANGE."); }
+        if snapshot.kind == "vectorset" {
+            ui.weak("Elements in name order").on_hover_text("Binary names are ordered by their bytes. Requires Redis 8.4+ and permission to run EVAL_RO and VRANGE.");
+        }
         if snapshot.kind == "TSDB-TYPE" {
-            if ui.add_enabled(can_page, action_button("database", "Series info…")).clicked() {
+            if ui
+                .add_enabled(can_page, action_button("database", "Series info…"))
+                .clicked()
+            {
                 let request = crate::redis_diagnostics::Request::TimeSeries(snapshot.key.clone());
                 self.diagnostics_request = Some(request.clone());
                 self.diagnostics_report = None;
@@ -1926,22 +2340,49 @@ impl Workspace {
                     ui.vertical(|ui| {
                         ui.set_width(138.0);
                         ui.weak(label);
-                        ui.add(egui::TextEdit::singleline(value).hint_text("Unbounded").desired_width(138.0));
+                        ui.add(
+                            egui::TextEdit::singleline(value)
+                                .hint_text("Unbounded")
+                                .desired_width(138.0),
+                        );
                     });
                 }
-                if ui.add_enabled(can_page, action_button("search", "Apply range")).clicked() {
-                    match crate::redis_value::timestamp_range(&self.time_range[0], &self.time_range[1]) {
-                        Ok(cursor) => *job = Some(Job::ValuePage(PageRequest { key: snapshot.key.clone(), kind: snapshot.kind.clone(), cursor, pattern: b"*".to_vec() }, Navigation::Search)),
+                if ui
+                    .add_enabled(can_page, action_button("search", "Apply range"))
+                    .clicked()
+                {
+                    match crate::redis_value::timestamp_range(
+                        &self.time_range[0],
+                        &self.time_range[1],
+                    ) {
+                        Ok(cursor) => {
+                            *job = Some(Job::ValuePage(
+                                PageRequest {
+                                    key: snapshot.key.clone(),
+                                    kind: snapshot.kind.clone(),
+                                    cursor,
+                                    pattern: b"*".to_vec(),
+                                },
+                                Navigation::Search,
+                            ))
+                        }
                         Err(error) => self.error = Some(error),
                     }
                 }
             });
             let applied = self.value_history.first().unwrap_or(&page.cursor);
-            if crate::redis_value::timestamp_range(&self.time_range[0], &self.time_range[1]).as_ref().ok() != Some(applied) {
+            if crate::redis_value::timestamp_range(&self.time_range[0], &self.time_range[1])
+                .as_ref()
+                .ok()
+                != Some(applied)
+            {
                 ui.weak("Range edits are not applied yet");
             }
         }
-        if collection && !self.read_only && !matches!(snapshot.kind.as_str(), "TSDB-TYPE" | "vectorset") {
+        if collection
+            && !self.read_only
+            && !matches!(snapshot.kind.as_str(), "TSDB-TYPE" | "vectorset")
+        {
             ui.horizontal(|ui| {
                 for (label, action) in [
                     ("Add…", crate::redis_mutation::Action::Add),
@@ -2014,11 +2455,18 @@ impl Workspace {
                 self.edit = Some(draft);
             }
             if let Some(draft) = &mut self.edit
-                && draft.action == crate::redis_mutation::Action::Update && draft.kind == "ReJSON-RL" {
+                && draft.action == crate::redis_mutation::Action::Update
+                && draft.kind == "ReJSON-RL"
+            {
                 ui.add_enabled_ui(!self.busy && !self.read_only, |ui| {
                     ui.horizontal(|ui| {
                         ui.label("Path");
-                        ui.add(egui::TextEdit::singleline(&mut draft.field).hint_text("$ · whole document").desired_width(f32::INFINITY).char_limit(4096));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut draft.field)
+                                .hint_text("$ · whole document")
+                                .desired_width(f32::INFINITY)
+                                .char_limit(4096),
+                        );
                     });
                     ui.horizontal(|ui| {
                         ui.selectable_value(&mut draft.json_remove, false, "Set value");
@@ -2030,45 +2478,108 @@ impl Workspace {
                     ui.colored_label(ui.visuals().warn_fg_color, "Removes this path and its children when you confirm. Use Delete key for the whole document.");
                 }
                 if !draft.json_remove {
-                let mut layouter = crate::redis_value_editor::layout;
-                ui.add_enabled(!self.busy && !self.read_only, egui::TextEdit::multiline(&mut draft.value)
-                    .code_editor().layouter(&mut layouter).desired_rows(14).desired_width(f32::INFINITY));
+                    let mut layouter = crate::redis_value_editor::layout;
+                    ui.add_enabled(
+                        !self.busy && !self.read_only,
+                        egui::TextEdit::multiline(&mut draft.value)
+                            .code_editor()
+                            .layouter(&mut layouter)
+                            .desired_rows(14)
+                            .desired_width(f32::INFINITY),
+                    );
                 }
-                if let Some(error) = &draft.error { ui.colored_label(ui.visuals().error_fg_color, error); }
+                if let Some(error) = &draft.error {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                }
                 let mut cancel = false;
                 ui.horizontal(|ui| {
-                    ui.weak(if draft.json_remove { "Confirm path removal" } else { "JSON value · missing parent paths are not created" });
+                    ui.weak(if draft.json_remove {
+                        "Confirm path removal"
+                    } else {
+                        "JSON value · missing parent paths are not created"
+                    });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if crate::redis_value_editor::icon(ui, "check", if draft.json_remove { "Confirm JSON path removal" } else { "Save JSON value" }, self.connected && !self.busy && !self.read_only).clicked() {
-                            match draft.request() { Ok(request) => *job = Some(Job::Mutate(request, self.read_only)), Err(error) => draft.error = Some(error) }
+                        if crate::redis_value_editor::icon(
+                            ui,
+                            "check",
+                            if draft.json_remove {
+                                "Confirm JSON path removal"
+                            } else {
+                                "Save JSON value"
+                            },
+                            self.connected && !self.busy && !self.read_only,
+                        )
+                        .clicked()
+                        {
+                            match draft.request() {
+                                Ok(request) => *job = Some(Job::Mutate(request, self.read_only)),
+                                Err(error) => draft.error = Some(error),
+                            }
                         }
-                        cancel = crate::redis_value_editor::icon(ui, "x", "Discard JSON edits", !self.busy).clicked();
+                        cancel = crate::redis_value_editor::icon(
+                            ui,
+                            "x",
+                            "Discard JSON edits",
+                            !self.busy,
+                        )
+                        .clicked();
                     });
                 });
-                if cancel { self.edit = None; }
+                if cancel {
+                    self.edit = None;
+                }
                 return;
             }
             if let Some(draft) = &mut self.json_string_edit {
                 let mut layouter = crate::redis_value_editor::layout;
-                ui.add_enabled(!self.busy && !self.read_only, egui::TextEdit::multiline(draft)
-                    .code_editor().layouter(&mut layouter).desired_rows(12)
-                    .desired_width(f32::INFINITY).char_limit(65536));
+                ui.add_enabled(
+                    !self.busy && !self.read_only,
+                    egui::TextEdit::multiline(draft)
+                        .code_editor()
+                        .layouter(&mut layouter)
+                        .desired_rows(12)
+                        .desired_width(f32::INFINITY)
+                        .char_limit(65536),
+                );
                 let mut cancel = false;
                 ui.horizontal(|ui| {
                     ui.weak("JSON string · Save preserves expiry");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if crate::redis_value_editor::icon(ui, "check", "Save JSON string", self.connected && !self.busy && !self.read_only).clicked() {
+                        if crate::redis_value_editor::icon(
+                            ui,
+                            "check",
+                            "Save JSON string",
+                            self.connected && !self.busy && !self.read_only,
+                        )
+                        .clicked()
+                        {
                             match json_string_bytes(draft) {
-                                Ok(value) => if let redis::Value::BulkString(original) = &snapshot.value {
-                                    *job = Some(Job::Save(snapshot.key.clone(), original.clone(), value, self.read_only));
-                                },
+                                Ok(value) => {
+                                    if let redis::Value::BulkString(original) = &snapshot.value {
+                                        *job = Some(Job::Save(
+                                            snapshot.key.clone(),
+                                            original.clone(),
+                                            value,
+                                            self.read_only,
+                                        ));
+                                    }
+                                }
                                 Err(error) => self.error = Some(error),
                             }
                         }
-                        cancel = crate::redis_value_editor::icon(ui, "x", "Discard JSON edits", !self.busy).clicked();
+                        cancel = crate::redis_value_editor::icon(
+                            ui,
+                            "x",
+                            "Discard JSON edits",
+                            !self.busy,
+                        )
+                        .clicked();
                     });
                 });
-                if cancel { self.json_string_edit = None; self.error = None; }
+                if cancel {
+                    self.json_string_edit = None;
+                    self.error = None;
+                }
                 return;
             }
             if self.string_mode == StringMode::Edit && !snapshot.truncated {
@@ -2135,24 +2646,30 @@ impl Workspace {
                     (self.string_mode == StringMode::Json).then_some(&views.json_tokens),
                 );
                 ui.horizontal(|ui| {
-                if let redis::Value::BulkString(bytes) = &snapshot.value {
-                    if bytes.is_empty() {
-                        ui.weak("Empty string");
-                    } else {
-                        ui.weak(format!(
-                            "Bytes {}–{} of {}",
-                            page.cursor.offset(),
-                            page.cursor.offset() + bytes.len().saturating_sub(1) as u64,
-                            snapshot.length.unwrap_or(0)
-                        ));
+                    if let redis::Value::BulkString(bytes) = &snapshot.value {
+                        if bytes.is_empty() {
+                            ui.weak("Empty string");
+                        } else {
+                            ui.weak(format!(
+                                "Bytes {}–{} of {}",
+                                page.cursor.offset(),
+                                page.cursor.offset() + bytes.len().saturating_sub(1) as u64,
+                                snapshot.length.unwrap_or(0)
+                            ));
+                        }
                     }
-                }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                crate::redis_value_editor::copy(ui, "value", Some("Copy value"), self.string_mode != StringMode::Json || views.json_source.is_some(), || match self.string_mode {
-                    StringMode::Json => views.json_source.clone().unwrap_or_default(),
-                    StringMode::Hex => views.hex.join("\n"),
-                    _ => views.text_source.clone(),
-                });
+                        crate::redis_value_editor::copy(
+                            ui,
+                            ("value", self.value_copy_generation, self.string_mode as u8),
+                            Some("Copy value"),
+                            self.string_mode != StringMode::Json || views.json_source.is_some(),
+                            || match self.string_mode {
+                                StringMode::Json => views.json_source.clone().unwrap_or_default(),
+                                StringMode::Hex => views.hex.join("\n"),
+                                _ => views.text_source.clone(),
+                            },
+                        );
                     });
                 });
             }
@@ -2225,9 +2742,18 @@ impl Workspace {
             }
             if snapshot.kind == "TSDB-TYPE" {
                 let was_chart = self.time_chart;
-                crate::controls::segments(ui, "timeseries-view", &mut self.time_chart, &[(false, "Table", 64.0), (true, "Chart", 64.0)]);
+                crate::controls::segments(
+                    ui,
+                    "timeseries-view",
+                    &mut self.time_chart,
+                    &[(false, "Table", 64.0), (true, "Chart", 64.0)],
+                );
                 if self.time_chart {
-                    page.display.timeseries_chart.show(ui, &self.value_matches, !was_chart || std::mem::take(&mut self.time_chart_focus));
+                    page.display.timeseries_chart.show(
+                        ui,
+                        &self.value_matches,
+                        !was_chart || std::mem::take(&mut self.time_chart_focus),
+                    );
                 }
             }
             let headers = &page.display.headers;
@@ -2237,55 +2763,57 @@ impl Workspace {
                     .corner_radius(6.0)
                     .inner_margin(6)
                     .show(ui, |ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(8.0, 2.0);
-                use egui_extras::{Column, TableBuilder};
-                let height = (ui.available_height() - 120.0).clamp(120.0, 600.0);
-                let mut table = TableBuilder::new(ui)
-                    .id_salt(("redis-values", &snapshot.key, &page.pattern))
-                    .max_scroll_height(height)
-                    .min_scrolled_height(0.0)
-                    .striped(true)
-                    .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
-                    .sense(egui::Sense::click());
-                for index in 0..headers.len() {
-                    table = table.column(if snapshot.kind == "zset" && index == 0 {
-                        Column::remainder().clip(true)
-                    } else if snapshot.kind == "zset" {
-                        Column::initial(100.0).at_least(70.0).clip(true)
-                    } else if index + 1 == headers.len() {
-                        Column::remainder().clip(true)
-                    } else {
-                        Column::initial(if snapshot.kind == "list" { 60.0 } else { 120.0 })
-                            .at_least(50.0)
-                            .clip(true)
-                    });
-                }
-                table
-                    .header(28.0, |mut header| {
-                        for name in headers {
-                            header.col(|ui| {
-                                ui.weak(*name);
+                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 2.0);
+                        use egui_extras::{Column, TableBuilder};
+                        let height = (ui.available_height() - 120.0).clamp(120.0, 600.0);
+                        let mut table = TableBuilder::new(ui)
+                            .id_salt(("redis-values", &snapshot.key, &page.pattern))
+                            .max_scroll_height(height)
+                            .min_scrolled_height(0.0)
+                            .striped(true)
+                            .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                            .sense(egui::Sense::click());
+                        for index in 0..headers.len() {
+                            table = table.column(if snapshot.kind == "zset" && index == 0 {
+                                Column::remainder().clip(true)
+                            } else if snapshot.kind == "zset" {
+                                Column::initial(100.0).at_least(70.0).clip(true)
+                            } else if index + 1 == headers.len() {
+                                Column::remainder().clip(true)
+                            } else {
+                                Column::initial(if snapshot.kind == "list" { 60.0 } else { 120.0 })
+                                    .at_least(50.0)
+                                    .clip(true)
                             });
                         }
-                    })
-                    .body(|body| {
-                        body.rows(22.0, self.value_matches.len(), |mut row| {
-                            let index = self.value_matches[row.index()];
-                            row.set_selected(self.selected_value == Some(index));
-                            for cell in &page.display.rows[index].cells {
-                                row.col(|ui| {
-                                    ui.add(
-                                        egui::Label::new(egui::RichText::new(cell).monospace())
-                                            .truncate(),
-                                    );
+                        table
+                            .header(28.0, |mut header| {
+                                for name in headers {
+                                    header.col(|ui| {
+                                        ui.weak(*name);
+                                    });
+                                }
+                            })
+                            .body(|body| {
+                                body.rows(22.0, self.value_matches.len(), |mut row| {
+                                    let index = self.value_matches[row.index()];
+                                    row.set_selected(self.selected_value == Some(index));
+                                    for cell in &page.display.rows[index].cells {
+                                        row.col(|ui| {
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(cell).monospace(),
+                                                )
+                                                .truncate(),
+                                            );
+                                        });
+                                    }
+                                    if row.response().clicked() {
+                                        self.selected_value = Some(index);
+                                    }
                                 });
-                            }
-                            if row.response().clicked() {
-                                self.selected_value = Some(index);
-                            }
-                        });
+                            });
                     });
-                });
             }
             ui.weak(format!(
                 "{} shown on this page · {} total in key",
@@ -2306,15 +2834,25 @@ impl Workspace {
                 ui.strong("Selected item");
                 if snapshot.kind == "vectorset" {
                     ui.horizontal_wrapped(|ui| {
-                        for (similar, label) in [(false, "Inspect element…"), (true, "Find similar…")] {
-                            if ui.add_enabled(can_page, action_button("search", label)).clicked()
+                        for (similar, label) in
+                            [(false, "Inspect element…"), (true, "Find similar…")]
+                        {
+                            if ui
+                                .add_enabled(can_page, action_button("search", label))
+                                .clicked()
                                 && let redis::Value::Array(values) = &snapshot.value
                                 && let Some(redis::Value::BulkString(element)) = values.get(index)
                             {
                                 let request = if similar {
-                                    crate::redis_diagnostics::Request::VectorSimilar { key: snapshot.key.clone(), element: element.clone() }
+                                    crate::redis_diagnostics::Request::VectorSimilar {
+                                        key: snapshot.key.clone(),
+                                        element: element.clone(),
+                                    }
                                 } else {
-                                    crate::redis_diagnostics::Request::VectorElement { key: snapshot.key.clone(), element: element.clone() }
+                                    crate::redis_diagnostics::Request::VectorElement {
+                                        key: snapshot.key.clone(),
+                                        element: element.clone(),
+                                    }
                                 };
                                 self.diagnostics_request = Some(request.clone());
                                 self.diagnostics_report = None;
@@ -2325,7 +2863,13 @@ impl Workspace {
                     });
                 }
                 value_lines(ui, "redis-selected-value", &row.detail, 180.0);
-                crate::redis_value_editor::copy(ui, "item", Some("Copy item"), true, || row.detail.join("\n"));
+                crate::redis_value_editor::copy(
+                    ui,
+                    ("item", self.value_copy_generation, self.selected_value),
+                    Some("Copy item"),
+                    true,
+                    || row.detail.join("\n"),
+                );
             }
         } else {
             ui.monospace(&self.preview);
@@ -2384,9 +2928,21 @@ impl Workspace {
         }
     }
     fn command_pane(&mut self, ui: &mut egui::Ui) {
-        if self.cluster {ui.weak("Key commands route to their primary. Server-level commands and command-line scans use the seed node; the key browser scans all primaries.");}
+        if self.cluster {
+            ui.weak("Key commands route to their primary. Server-level commands and command-line scans use the seed node; the key browser scans all primaries.");
+        }
         let enabled = !self.busy && self.connected && self.edit.is_none();
-        let mut command_to_run = self.command_editor.show_with_context(ui, &mut self.command, enabled, &crate::redis_completion::Context {capabilities:self.capabilities.as_ref(),keys:&self.keys,indexes:self.search.loaded_indexes(),snapshot:self.snapshot.as_ref()});
+        let mut command_to_run = self.command_editor.show_with_context(
+            ui,
+            &mut self.command,
+            enabled,
+            &crate::redis_completion::Context {
+                capabilities: self.capabilities.as_ref(),
+                keys: &self.keys,
+                indexes: self.search.loaded_indexes(),
+                snapshot: self.snapshot.as_ref(),
+            },
+        );
         ui.add_space(6.0);
         egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 0)).show(ui, |ui| {
         ui.horizontal(|ui| {
@@ -2496,13 +3052,18 @@ impl Workspace {
                 ui.horizontal(|ui| {
                     ui.strong("Output");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        crate::redis_value_editor::copy(ui, "output", Some("Copy"), !self.output.is_empty(), || self.output.clone());
+                        crate::redis_value_editor::copy(
+                            ui,
+                            "output",
+                            Some("Copy"),
+                            !self.output.is_empty(),
+                            || self.output.clone(),
+                        );
                     });
                 });
             });
-            let (divider, _) = ui.allocate_exact_size(
-                egui::vec2(ui.available_width(), 1.0), egui::Sense::hover(),
-            );
+            let (divider, _) =
+                ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
             ui.painter().line_segment(
                 [divider.left_center(), divider.right_center()],
                 ui.visuals().widgets.noninteractive.bg_stroke,
@@ -2556,18 +3117,33 @@ impl Workspace {
     }
     #[cfg(all(feature = "qa", not(target_arch = "wasm32")))]
     pub(crate) fn preview_bulk(&mut self, step: usize) -> bool {
-        if self.busy || !self.scan_started || self.cursor != 0 { return false; }
+        if self.busy || !self.scan_started || self.cursor != 0 {
+            return false;
+        }
         self.read_only = false;
         self.diagnostics_open = false;
-        let mut keys: Vec<_> = (0..30).map(|i| format!("bulk:{i:02}").into_bytes()).collect();
+        let mut keys: Vec<_> = (0..30)
+            .map(|i| format!("bulk:{i:02}").into_bytes())
+            .collect();
         keys.push(b"bulk:missing".to_vec());
         if step == 0 {
-            self.edit = Some(crate::redis_edit::Draft::new(crate::redis_mutation::Action::ExpireKeys, keys, String::new()));
+            self.edit = Some(crate::redis_edit::Draft::new(
+                crate::redis_mutation::Action::ExpireKeys,
+                keys,
+                String::new(),
+            ));
         } else {
             self.edit = None;
-            let mutation = crate::redis_mutation::Mutation { entries: Vec::new(),
-                action: crate::redis_mutation::Action::ExpireKeys, keys, kind: String::new(),
-                field: vec![], value: vec![], expected: vec![], length: 0, ttl_ms: None,
+            let mutation = crate::redis_mutation::Mutation {
+                entries: Vec::new(),
+                action: crate::redis_mutation::Action::ExpireKeys,
+                keys,
+                kind: String::new(),
+                field: vec![],
+                value: vec![],
+                expected: vec![],
+                length: 0,
+                ttl_ms: None,
             };
             let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             self.bulk_cancel = Some(cancel.clone());
@@ -2577,13 +3153,24 @@ impl Workspace {
     }
     #[cfg(all(feature = "qa", not(target_arch = "wasm32")))]
     pub(crate) fn preview_topology(&mut self, step: usize) -> bool {
-        if self.busy || !self.connected { return false; }
-        if !self.scan_started || self.cursor!=0 {self.auto_scan=true;return false;}
-        if step==1 {self.diagnostics_open=false;self.expanded.insert(b"routing:".to_vec());self.rebuild_tree();self.send(Job::Inspect(b"routing:1".to_vec()));return true;}
-        let request=crate::redis_diagnostics::Request::Cluster;
-        self.diagnostics_request=Some(request.clone());
-        self.diagnostics_report=None;
-        self.diagnostics_open=true;
+        if self.busy || !self.connected {
+            return false;
+        }
+        if !self.scan_started || self.cursor != 0 {
+            self.auto_scan = true;
+            return false;
+        }
+        if step == 1 {
+            self.diagnostics_open = false;
+            self.expanded.insert(b"routing:".to_vec());
+            self.rebuild_tree();
+            self.send(Job::Inspect(b"routing:1".to_vec()));
+            return true;
+        }
+        let request = crate::redis_diagnostics::Request::Cluster;
+        self.diagnostics_request = Some(request.clone());
+        self.diagnostics_report = None;
+        self.diagnostics_open = true;
         self.send(Job::Diagnostics(request));
         true
     }
@@ -2676,7 +3263,9 @@ impl Workspace {
         if self.busy || !self.scan_started || self.cursor != 0 {
             return false;
         }
-        if std::env::var_os("RUSTABLE_REDIS_INDEX_MANAGEMENT_CAPTURE").is_some() { self.read_only = false; }
+        if std::env::var_os("RUSTABLE_REDIS_INDEX_MANAGEMENT_CAPTURE").is_some() {
+            self.read_only = false;
+        }
         let request = self.search.preview_request(step);
         self.search.begin();
         self.send(Job::Search(request));
@@ -3038,7 +3627,15 @@ impl Workspace {
                             }
                         }
                         response.context_menu(|ui| {
-                            if !folder { crate::redis_value_editor::copy(ui, "tree-key", Some("Copy key"), true, || display_key(key)); }
+                            if !folder {
+                                crate::redis_value_editor::copy(
+                                    ui,
+                                    "tree-key",
+                                    Some("Copy key"),
+                                    true,
+                                    || display_key(key),
+                                );
+                            }
                             if !folder && ui.button("Inspect key").clicked() {
                                 inspect = Some(key.clone());
                                 ui.close();
@@ -3179,7 +3776,13 @@ impl Workspace {
                                 inspect = Some(key.clone());
                                 ui.close();
                             }
-                            crate::redis_value_editor::copy(ui, "list-key", Some("Copy key"), true, || display_key(key));
+                            crate::redis_value_editor::copy(
+                                ui,
+                                "list-key",
+                                Some("Copy key"),
+                                true,
+                                || display_key(key),
+                            );
                             if ui
                                 .add_enabled(
                                     !self.read_only && !self.busy,
@@ -3217,8 +3820,11 @@ impl Workspace {
     }
 }
 fn json_string_bytes(draft: &str) -> Result<Vec<u8>, String> {
-    if draft.len() > 65536 { return Err("JSON editing is limited to 64 KiB.".into()); }
-    serde_json::from_str::<serde::de::IgnoredAny>(draft).map_err(|error| format!("Invalid JSON: {error}"))?;
+    if draft.len() > 65536 {
+        return Err("JSON editing is limited to 64 KiB.".into());
+    }
+    serde_json::from_str::<serde::de::IgnoredAny>(draft)
+        .map_err(|error| format!("Invalid JSON: {error}"))?;
     Ok(draft.as_bytes().to_vec())
 }
 
@@ -3390,7 +3996,15 @@ pub(crate) fn browser_style(ui: &mut egui::Ui) {
     crate::controls::rounded_action_buttons(ui);
 }
 pub(crate) fn type_label(kind: &str) -> &str {
-    if kind == "vectorset" { "Vector set" } else if kind == "ReJSON-RL" { "JSON" } else if kind == "TSDB-TYPE" { "Time series" } else { kind }
+    if kind == "vectorset" {
+        "Vector set"
+    } else if kind == "ReJSON-RL" {
+        "JSON"
+    } else if kind == "TSDB-TYPE" {
+        "Time series"
+    } else {
+        kind
+    }
 }
 fn type_color(kind: &str) -> egui::Color32 {
     match kind {
@@ -3422,9 +4036,23 @@ fn type_badge(ui: &mut egui::Ui, kind: &str) {
         });
 }
 fn grid_preview(value: &redis::Value, kind: &str) -> String {
-    if kind == "vectorset" && let redis::Value::Int(count) = value { return format!("{count} elements"); }
-    if kind == "TSDB-TYPE" && let redis::Value::Array(sample) = value {
-        let text = if sample.len() == 2 { format!("Latest: {} at {} ms", crate::redis_value::text(&sample[1]), crate::redis_value::text(&sample[0])) } else { "No samples".into() };
+    if kind == "vectorset"
+        && let redis::Value::Int(count) = value
+    {
+        return format!("{count} elements");
+    }
+    if kind == "TSDB-TYPE"
+        && let redis::Value::Array(sample) = value
+    {
+        let text = if sample.len() == 2 {
+            format!(
+                "Latest: {} at {} ms",
+                crate::redis_value::text(&sample[1]),
+                crate::redis_value::text(&sample[0])
+            )
+        } else {
+            "No samples".into()
+        };
         return text.chars().take(256).collect();
     }
     if kind == "ReJSON-RL" && !matches!(value, redis::Value::BulkString(_)) {
@@ -3598,80 +4226,166 @@ mod tests {
             fn append(shape: &egui::Shape, text: &mut String) {
                 match shape {
                     egui::Shape::Text(shape) => text.push_str(&shape.galley.job.text),
-                    egui::Shape::Vec(shapes) => for shape in shapes { append(shape, text); },
+                    egui::Shape::Vec(shapes) => {
+                        for shape in shapes {
+                            append(shape, text);
+                        }
+                    }
                     _ => {}
                 }
             }
             let mut text = String::new();
-            for shape in shapes { append(&shape.shape, &mut text); }
+            for shape in shapes {
+                append(&shape.shape, &mut text);
+            }
             text
         }
         let (mut workspace, responses, _jobs) = mock_workspace();
         workspace.section = Section::Workbench;
-        workspace.prepare_results_benchmark((0..100).map(|i| redis::Value::BulkString(format!("result-{i:04}").into_bytes())).collect());
+        workspace.prepare_results_benchmark(
+            (0..100)
+                .map(|i| redis::Value::BulkString(format!("result-{i:04}").into_bytes()))
+                .collect(),
+        );
         let ctx = egui::Context::default();
         let mut saw_last = false;
         let mut saw_first = false;
         for frame in 0..100 {
             let width = if frame < 50 { 1000.0 } else { 760.0 };
             let events = if (3..20).contains(&frame) {
-                vec![egui::Event::PointerMoved(egui::pos2(500.0, 550.0)), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -1000.0), modifiers: egui::Modifiers::NONE }]
-            } else { vec![] };
-            let output = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 650.0))), time: Some(frame as f64 / 60.0), events, ..Default::default() }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| { browser_style(ui); workspace.command_pane(ui); });
-            });
+                vec![
+                    egui::Event::PointerMoved(egui::pos2(500.0, 550.0)),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0.0, -1000.0),
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]
+            } else {
+                vec![]
+            };
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 650.0),
+                    )),
+                    time: Some(frame as f64 / 60.0),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        browser_style(ui);
+                        workspace.command_pane(ui);
+                    });
+                },
+            );
             let text = painted_text(&output.shapes);
             saw_first |= frame < 3 && text.contains("result-0000");
             saw_last |= frame > 50 && text.contains("result-0099");
         }
         assert!(saw_first, "initial result should be painted");
-        assert!(saw_last, "scrolling and resizing must expose the last result");
-        let report = crate::redis_command_results::execute(&[vec![b"PING".to_vec()]], |_| Ok(redis::Value::SimpleString("replacement".into())));
-        responses.send(Ok(Reply::Output(report))).unwrap(); workspace.poll();
+        assert!(
+            saw_last,
+            "scrolling and resizing must expose the last result"
+        );
+        let report = crate::redis_command_results::execute(&[vec![b"PING".to_vec()]], |_| {
+            Ok(redis::Value::SimpleString("replacement".into()))
+        });
+        responses.send(Ok(Reply::Output(report))).unwrap();
+        workspace.poll();
         assert!(workspace.command_result_heights.is_empty());
         let mut saw_replacement = false;
         for frame in 100..110 {
-            let output = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(760.0,650.0))), time: Some(frame as f64/60.0), ..Default::default() }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| { browser_style(ui); workspace.command_pane(ui); });
-            });
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(760.0, 650.0),
+                    )),
+                    time: Some(frame as f64 / 60.0),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        browser_style(ui);
+                        workspace.command_pane(ui);
+                    });
+                },
+            );
             saw_replacement |= painted_text(&output.shapes).contains("replacement");
         }
-        assert!(saw_replacement, "replacing a scrolled report must reveal its new result");
+        assert!(
+            saw_replacement,
+            "replacing a scrolled report must reveal its new result"
+        );
     }
     #[test]
     fn history_is_persisted_per_profile_and_clear_and_recording_survive_reload() {
-        let (mut workspace, _, jobs)=mock_workspace();
-        let mut preferences=crate::redis_preferences::Preferences::default();
-        workspace.set_history_profile(Some(11));workspace.load_preferences(&preferences);
-        workspace.send(Job::Execute("GET account".into(),true));assert!(matches!(jobs.try_recv().unwrap(),Job::Execute(..)));workspace.busy=false;
+        let (mut workspace, _, jobs) = mock_workspace();
+        let mut preferences = crate::redis_preferences::Preferences::default();
+        workspace.set_history_profile(Some(11));
+        workspace.load_preferences(&preferences);
+        workspace.send(Job::Execute("GET account".into(), true));
+        assert!(matches!(jobs.try_recv().unwrap(), Job::Execute(..)));
+        workspace.busy = false;
         assert!(workspace.store_preferences(&mut preferences));
-        let bytes=serde_json::to_vec(&preferences).unwrap();
-        let mut restored:crate::redis_preferences::Preferences=serde_json::from_slice(&bytes).unwrap();
-        workspace.set_history_profile(Some(22));workspace.load_preferences(&restored);assert!(workspace.command_history.is_empty());
-        workspace.send(Job::Execute("GET other".into(),true));jobs.try_recv().unwrap();workspace.busy=false;workspace.store_preferences(&mut restored);
-        workspace.set_history_profile(Some(11));workspace.load_preferences(&restored);assert_eq!(workspace.command_history.back().unwrap(),"GET account");
-        workspace.history_recording=false;workspace.history_dirty=true;
-        workspace.send(Job::Execute("GET private".into(),true));jobs.try_recv().unwrap();workspace.busy=false;
-        assert_eq!(workspace.command_history.len(),1);
-        workspace.command_history.clear();workspace.history_dirty=true;workspace.store_preferences(&mut restored);
-        workspace.reset_preferences();workspace.load_preferences(&restored);
-        assert!(!workspace.history_recording);assert!(workspace.command_history.is_empty());
-        assert_eq!(restored.histories[&22].commands.back().unwrap(),"GET other");
-        workspace.set_history_profile(None);workspace.load_preferences(&restored);
-        workspace.send(Job::Execute("GET temporary".into(),true));jobs.try_recv().unwrap();workspace.busy=false;workspace.store_preferences(&mut restored);
-        assert_eq!(restored.histories.len(),2); // Unsaved sessions do not acquire another profile's history.
+        let bytes = serde_json::to_vec(&preferences).unwrap();
+        let mut restored: crate::redis_preferences::Preferences =
+            serde_json::from_slice(&bytes).unwrap();
+        workspace.set_history_profile(Some(22));
+        workspace.load_preferences(&restored);
+        assert!(workspace.command_history.is_empty());
+        workspace.send(Job::Execute("GET other".into(), true));
+        jobs.try_recv().unwrap();
+        workspace.busy = false;
+        workspace.store_preferences(&mut restored);
+        workspace.set_history_profile(Some(11));
+        workspace.load_preferences(&restored);
+        assert_eq!(workspace.command_history.back().unwrap(), "GET account");
+        workspace.history_recording = false;
+        workspace.history_dirty = true;
+        workspace.send(Job::Execute("GET private".into(), true));
+        jobs.try_recv().unwrap();
+        workspace.busy = false;
+        assert_eq!(workspace.command_history.len(), 1);
+        workspace.command_history.clear();
+        workspace.history_dirty = true;
+        workspace.store_preferences(&mut restored);
+        workspace.reset_preferences();
+        workspace.load_preferences(&restored);
+        assert!(!workspace.history_recording);
+        assert!(workspace.command_history.is_empty());
+        assert_eq!(
+            restored.histories[&22].commands.back().unwrap(),
+            "GET other"
+        );
+        workspace.set_history_profile(None);
+        workspace.load_preferences(&restored);
+        workspace.send(Job::Execute("GET temporary".into(), true));
+        jobs.try_recv().unwrap();
+        workspace.busy = false;
+        workspace.store_preferences(&mut restored);
+        assert_eq!(restored.histories.len(), 2); // Unsaved sessions do not acquire another profile's history.
     }
     #[test]
     fn recovered_transport_preserves_drafts_and_warning_without_background_work() {
         let (mut workspace, responses, jobs) = mock_workspace();
         workspace.command = "INCR counter".into();
         workspace.value_editor = "unsaved value".into();
-        workspace.edit = Some(crate::redis_edit::Draft::new(crate::redis_mutation::Action::Create, vec![], "string".into()));
+        workspace.edit = Some(crate::redis_edit::Draft::new(
+            crate::redis_mutation::Action::Create,
+            vec![],
+            "string".into(),
+        ));
         workspace.keys = vec![b"existing".to_vec()];
         workspace.cursor = 99;
         workspace.pending = Some(Job::Inspect(b"queued".to_vec()));
         workspace.preview_queue.push_back(b"existing".to_vec());
-        responses.send(Ok(Reply::Recovering("Write may have completed".into()))).unwrap();
+        responses
+            .send(Ok(Reply::Recovering("Write may have completed".into())))
+            .unwrap();
         workspace.poll();
         assert!(workspace.busy);
         assert!(!workspace.connected);
@@ -3693,92 +4407,194 @@ mod tests {
     #[test]
     fn manual_recovery_keeps_original_warning_and_draft_on_failure() {
         let (mut workspace, responses, jobs) = mock_workspace();
-        workspace.snapshot = Some(Snapshot { key: b"key".to_vec(), kind: "string".into(), ttl_ms: -1, length: Some(3), value: redis::Value::BulkString(b"old".to_vec()), truncated: false });
+        workspace.snapshot = Some(Snapshot {
+            key: b"key".to_vec(),
+            kind: "string".into(),
+            ttl_ms: -1,
+            length: Some(3),
+            value: redis::Value::BulkString(b"old".to_vec()),
+            truncated: false,
+        });
         workspace.value_editor = "new draft".into();
         workspace.error = Some("A write may have completed".into());
         workspace.connected = false;
         assert!(workspace.value_dirty());
         workspace.send(Job::Reconnect);
         assert!(matches!(jobs.try_recv().unwrap(), Job::Reconnect));
-        assert_eq!(workspace.error.as_deref(), Some("A write may have completed"));
-        responses.send(Ok(Reply::RecoveryFailed("unavailable".into()))).unwrap();
+        assert_eq!(
+            workspace.error.as_deref(),
+            Some("A write may have completed")
+        );
+        responses
+            .send(Ok(Reply::RecoveryFailed("unavailable".into())))
+            .unwrap();
         workspace.poll();
         assert!(!workspace.connected);
         assert!(!workspace.busy);
         assert_eq!(workspace.value_editor, "new draft");
-        assert_eq!(workspace.error.as_deref(), Some("A write may have completed"));
-        assert_eq!(workspace.notice.as_deref(), Some("Reconnect failed: unavailable"));
+        assert_eq!(
+            workspace.error.as_deref(),
+            Some("A write may have completed")
+        );
+        assert_eq!(
+            workspace.notice.as_deref(),
+            Some("Reconnect failed: unavailable")
+        );
     }
     #[test]
     fn cluster_worker_recovers_through_known_node_without_replaying_write() {
-        use std::{io::{Read, Write}, net::TcpListener, time::Duration};
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            time::Duration,
+        };
         fn command(socket: &mut std::net::TcpStream, parser: &mut redis::Parser) -> Vec<Vec<u8>> {
             loop {
-                let command: Vec<Vec<u8>> = redis::from_redis_value(parser.parse_value(&mut *socket).unwrap()).unwrap();
-                if command[0] == b"CLIENT" { socket.write_all(b"+OK\r\n").unwrap(); } else { return command; }
+                let command: Vec<Vec<u8>> =
+                    redis::from_redis_value(parser.parse_value(&mut *socket).unwrap()).unwrap();
+                if command[0] == b"CLIENT" {
+                    socket.write_all(b"+OK\r\n").unwrap();
+                } else {
+                    return command;
+                }
             }
         }
         fn node(role: &str, port: u16) -> String {
-            format!("*10\r\n+id\r\n+{port:040x}\r\n+role\r\n+{role}\r\n+health\r\n+online\r\n+endpoint\r\n+127.0.0.1\r\n+port\r\n:{port}\r\n")
+            format!(
+                "*10\r\n+id\r\n+{port:040x}\r\n+role\r\n+{role}\r\n+health\r\n+online\r\n+endpoint\r\n+127.0.0.1\r\n+port\r\n:{port}\r\n"
+            )
         }
         fn shard(start: u16, end: u16, port: u16) -> String {
-            format!("*4\r\n+slots\r\n*2\r\n:{start}\r\n:{end}\r\n+nodes\r\n*1\r\n{}", node("master", port))
+            format!(
+                "*4\r\n+slots\r\n*2\r\n:{start}\r\n:{end}\r\n+nodes\r\n*1\r\n{}",
+                node("master", port)
+            )
         }
         for replica in [false, true] {
-        let seed = TcpListener::bind("127.0.0.1:0").unwrap();
-        let other = TcpListener::bind("127.0.0.1:0").unwrap();
-        let seed_port = seed.local_addr().unwrap().port();
-        let other_port = other.local_addr().unwrap().port();
-        assert!(crate::redis_cluster::command_slot(redis::cmd("INCR").arg("b")).unwrap().unwrap() < 8192);
-        let seed_peer = std::thread::spawn(move || {
-            let (mut socket, _) = seed.accept().unwrap();
-            drop(seed);
-            socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-            let mut parser = redis::Parser::new();
-            assert_eq!(command(&mut socket, &mut parser)[0], b"PING");
-            socket.write_all(b"+PONG\r\n").unwrap();
-            assert_eq!(command(&mut socket, &mut parser), [b"CLUSTER".to_vec(), b"SHARDS".to_vec()]);
-            if replica {
-                write!(socket, "*1\r\n*4\r\n+slots\r\n*2\r\n:0\r\n:16383\r\n+nodes\r\n*2\r\n{}{}", node("master", seed_port), node("replica", other_port)).unwrap();
-            } else {
-                write!(socket, "*2\r\n{}{}", shard(0, 8191, seed_port), shard(8192, 16383, other_port)).unwrap();
+            let seed = TcpListener::bind("127.0.0.1:0").unwrap();
+            let other = TcpListener::bind("127.0.0.1:0").unwrap();
+            let seed_port = seed.local_addr().unwrap().port();
+            let other_port = other.local_addr().unwrap().port();
+            assert!(
+                crate::redis_cluster::command_slot(redis::cmd("INCR").arg("b"))
+                    .unwrap()
+                    .unwrap()
+                    < 8192
+            );
+            let seed_peer = std::thread::spawn(move || {
+                let (mut socket, _) = seed.accept().unwrap();
+                drop(seed);
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut parser = redis::Parser::new();
+                assert_eq!(command(&mut socket, &mut parser)[0], b"PING");
+                socket.write_all(b"+PONG\r\n").unwrap();
+                assert_eq!(
+                    command(&mut socket, &mut parser),
+                    [b"CLUSTER".to_vec(), b"SHARDS".to_vec()]
+                );
+                if replica {
+                    write!(
+                        socket,
+                        "*1\r\n*4\r\n+slots\r\n*2\r\n:0\r\n:16383\r\n+nodes\r\n*2\r\n{}{}",
+                        node("master", seed_port),
+                        node("replica", other_port)
+                    )
+                    .unwrap();
+                } else {
+                    write!(
+                        socket,
+                        "*2\r\n{}{}",
+                        shard(0, 8191, seed_port),
+                        shard(8192, 16383, other_port)
+                    )
+                    .unwrap();
+                }
+                assert_eq!(
+                    command(&mut socket, &mut parser),
+                    [b"INCR".to_vec(), b"b".to_vec()]
+                );
+                // Commit may have happened; lose both reply and original seed listener.
+            });
+            let alternate = std::thread::spawn(move || {
+                let (mut socket, _) = other.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                assert_eq!(
+                    command(&mut socket, &mut redis::Parser::new()),
+                    [b"CLUSTER".to_vec(), b"SHARDS".to_vec()]
+                );
+                write!(socket, "*1\r\n{}", shard(0, 16383, other_port)).unwrap();
+                assert_eq!(
+                    socket.read(&mut [0]).unwrap(),
+                    0,
+                    "recovery must not replay or refresh"
+                );
+            });
+            let workspace = Workspace::new(
+                Settings {
+                    host: "127.0.0.1".into(),
+                    port: seed_port,
+                    tls: false,
+                    cluster: true,
+                    ..Default::default()
+                },
+                String::new(),
+                egui::Context::default(),
+            );
+            let timeout = Duration::from_secs(4);
+            assert!(matches!(
+                workspace.receiver.recv_timeout(timeout).unwrap(),
+                Ok(Reply::Connected(0))
+            ));
+            workspace
+                .sender
+                .send(Job::Execute("INCR b\nINCR later".into(), false))
+                .unwrap();
+            match workspace.receiver.recv_timeout(timeout).unwrap() {
+                Ok(Reply::Output(report)) => {
+                    assert!(report.entries[0].output.contains("may have completed"));
+                    assert!(matches!(
+                        report.entries[0].status,
+                        crate::redis_command_results::Status::Failed
+                    ));
+                    assert!(matches!(
+                        report.entries[1].status,
+                        crate::redis_command_results::Status::NotRun
+                    ));
+                }
+                _ => panic!("Expected the failed command report before recovery"),
             }
-            assert_eq!(command(&mut socket, &mut parser), [b"INCR".to_vec(), b"b".to_vec()]);
-            // Commit may have happened; lose both reply and original seed listener.
-        });
-        let alternate = std::thread::spawn(move || {
-            let (mut socket, _) = other.accept().unwrap();
-            socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-            assert_eq!(command(&mut socket, &mut redis::Parser::new()), [b"CLUSTER".to_vec(), b"SHARDS".to_vec()]);
-            write!(socket, "*1\r\n{}", shard(0, 16383, other_port)).unwrap();
-            assert_eq!(socket.read(&mut [0]).unwrap(), 0, "recovery must not replay or refresh");
-        });
-        let workspace = Workspace::new(Settings { host: "127.0.0.1".into(), port: seed_port, tls: false, cluster: true, ..Default::default() }, String::new(), egui::Context::default());
-        let timeout = Duration::from_secs(4);
-        assert!(matches!(workspace.receiver.recv_timeout(timeout).unwrap(), Ok(Reply::Connected(0))));
-        workspace.sender.send(Job::Execute("INCR b\nINCR later".into(), false)).unwrap();
-        match workspace.receiver.recv_timeout(timeout).unwrap() {
-            Ok(Reply::Output(report)) => {
-                assert!(report.entries[0].output.contains("may have completed"));
-                assert!(matches!(report.entries[0].status, crate::redis_command_results::Status::Failed));
-                assert!(matches!(report.entries[1].status, crate::redis_command_results::Status::NotRun));
-            }
-            _ => panic!("Expected the failed command report before recovery"),
-        }
-        assert!(matches!(workspace.receiver.recv_timeout(timeout).unwrap(), Ok(Reply::Recovering(error)) if error.contains("may have completed")));
-        assert!(matches!(workspace.receiver.recv_timeout(timeout).unwrap(), Ok(Reply::Recovered)));
-        drop(workspace);
-        seed_peer.join().unwrap();
-        alternate.join().unwrap();
+            assert!(
+                matches!(workspace.receiver.recv_timeout(timeout).unwrap(), Ok(Reply::Recovering(error)) if error.contains("may have completed"))
+            );
+            assert!(matches!(
+                workspace.receiver.recv_timeout(timeout).unwrap(),
+                Ok(Reply::Recovered)
+            ));
+            drop(workspace);
+            seed_peer.join().unwrap();
+            alternate.join().unwrap();
         }
     }
     #[test]
     fn sentinel_worker_reconnects_once_without_resending_a_lost_write() {
-        use std::{io::{Read, Write}, net::TcpListener, time::Duration};
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            time::Duration,
+        };
         fn command(socket: &mut std::net::TcpStream, parser: &mut redis::Parser) -> Vec<Vec<u8>> {
             loop {
-                let command: Vec<Vec<u8>> = redis::from_redis_value(parser.parse_value(&mut *socket).unwrap()).unwrap();
-                if command[0] == b"CLIENT" { socket.write_all(b"+OK\r\n").unwrap(); } else { return command; }
+                let command: Vec<Vec<u8>> =
+                    redis::from_redis_value(parser.parse_value(&mut *socket).unwrap()).unwrap();
+                if command[0] == b"CLIENT" {
+                    socket.write_all(b"+OK\r\n").unwrap();
+                } else {
+                    return command;
+                }
             }
         }
         let seed = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -3788,41 +4604,95 @@ mod tests {
         let sentinel = std::thread::spawn(move || {
             for _ in 0..2 {
                 let (mut socket, _) = seed.accept().unwrap();
-                socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-                assert_eq!(command(&mut socket, &mut redis::Parser::new())[0], b"SENTINEL");
-                write!(socket, "*2\r\n$9\r\n127.0.0.1\r\n${}\r\n{data_port}\r\n", data_port.to_string().len()).unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                assert_eq!(
+                    command(&mut socket, &mut redis::Parser::new())[0],
+                    b"SENTINEL"
+                );
+                write!(
+                    socket,
+                    "*2\r\n$9\r\n127.0.0.1\r\n${}\r\n{data_port}\r\n",
+                    data_port.to_string().len()
+                )
+                .unwrap();
             }
         });
         let primary = std::thread::spawn(move || {
             for attempt in 0..2 {
                 let (mut socket, _) = data.accept().unwrap();
-                socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
                 let mut parser = redis::Parser::new();
                 assert_eq!(command(&mut socket, &mut parser)[0], b"ROLE");
                 assert_eq!(command(&mut socket, &mut parser)[0], b"SELECT");
-                socket.write_all(b"*3\r\n$6\r\nmaster\r\n:0\r\n*0\r\n+OK\r\n").unwrap();
+                socket
+                    .write_all(b"*3\r\n$6\r\nmaster\r\n:0\r\n*0\r\n+OK\r\n")
+                    .unwrap();
                 if attempt == 0 {
-                    assert_eq!(command(&mut socket, &mut parser), vec![b"INCR".to_vec(), b"counter".to_vec()]);
+                    assert_eq!(
+                        command(&mut socket, &mut parser),
+                        vec![b"INCR".to_vec(), b"counter".to_vec()]
+                    );
                     // Simulate a committed write with a lost response.
                 } else {
-                    assert_eq!(socket.read(&mut [0]).unwrap(), 0, "recovery must not replay the job or issue a refresh");
+                    assert_eq!(
+                        socket.read(&mut [0]).unwrap(),
+                        0,
+                        "recovery must not replay the job or issue a refresh"
+                    );
                 }
             }
         });
-        let workspace = Workspace::new_with_sentinel(Settings { tls: false, sentinel: Some(crate::redis_settings::Sentinel { tls: false, seeds: vec![crate::redis_settings::SentinelSeed { host: "127.0.0.1".into(), port: seed_port }], ..Default::default() }), ..Default::default() }, String::new(), String::new(), egui::Context::default());
+        let workspace = Workspace::new_with_sentinel(
+            Settings {
+                tls: false,
+                sentinel: Some(crate::redis_settings::Sentinel {
+                    tls: false,
+                    seeds: vec![crate::redis_settings::SentinelSeed {
+                        host: "127.0.0.1".into(),
+                        port: seed_port,
+                    }],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            String::new(),
+            String::new(),
+            egui::Context::default(),
+        );
         let timeout = Duration::from_secs(3);
-        assert!(matches!(workspace.receiver.recv_timeout(timeout).unwrap(), Ok(Reply::Connected(0))));
-        workspace.sender.send(Job::Execute("INCR counter\nINCR later".into(), false)).unwrap();
+        assert!(matches!(
+            workspace.receiver.recv_timeout(timeout).unwrap(),
+            Ok(Reply::Connected(0))
+        ));
+        workspace
+            .sender
+            .send(Job::Execute("INCR counter\nINCR later".into(), false))
+            .unwrap();
         match workspace.receiver.recv_timeout(timeout).unwrap() {
             Ok(Reply::Output(report)) => {
                 assert!(report.entries[0].output.contains("may have completed"));
-                assert!(matches!(report.entries[0].status, crate::redis_command_results::Status::Failed));
-                assert!(matches!(report.entries[1].status, crate::redis_command_results::Status::NotRun));
+                assert!(matches!(
+                    report.entries[0].status,
+                    crate::redis_command_results::Status::Failed
+                ));
+                assert!(matches!(
+                    report.entries[1].status,
+                    crate::redis_command_results::Status::NotRun
+                ));
             }
             _ => panic!("Expected the failed command report before recovery"),
         }
-        assert!(matches!(workspace.receiver.recv_timeout(timeout).unwrap(), Ok(Reply::Recovering(error)) if error.contains("may have completed")));
-        assert!(matches!(workspace.receiver.recv_timeout(timeout).unwrap(), Ok(Reply::Recovered)));
+        assert!(
+            matches!(workspace.receiver.recv_timeout(timeout).unwrap(), Ok(Reply::Recovering(error)) if error.contains("may have completed"))
+        );
+        assert!(matches!(
+            workspace.receiver.recv_timeout(timeout).unwrap(),
+            Ok(Reply::Recovered)
+        ));
         drop(workspace);
         sentinel.join().unwrap();
         primary.join().unwrap();
@@ -3831,72 +4701,204 @@ mod tests {
     #[ignore = "disposable Sentinel fixture via scripts/test-redis-sentinel.sh"]
     fn live_sentinel_workspace_recovers_after_primary_demotion_without_replay() {
         use std::time::{Duration, Instant};
-        assert_eq!(std::env::var("RUSTABLE_REDIS_SENTINEL_QA").as_deref(), Ok("1"));
-        let mut discovery = Session::raw_node(&Settings { host: "127.0.0.1".into(), port: 26410, tls: false, ..Default::default() }, "rustable-sentinel-test-only").unwrap();
+        assert_eq!(
+            std::env::var("RUSTABLE_REDIS_SENTINEL_QA").as_deref(),
+            Ok("1")
+        );
+        let mut discovery = Session::raw_node(
+            &Settings {
+                host: "127.0.0.1".into(),
+                port: 26410,
+                tls: false,
+                ..Default::default()
+            },
+            "rustable-sentinel-test-only",
+        )
+        .unwrap();
         let target = |connection: &mut redis::Connection| -> (String, u16) {
-            redis::cmd("SENTINEL").arg("get-master-addr-by-name").arg("rustable-qa").query(connection).unwrap()
+            redis::cmd("SENTINEL")
+                .arg("get-master-addr-by-name")
+                .arg("rustable-qa")
+                .query(connection)
+                .unwrap()
         };
         let (host, port) = target(&mut discovery);
         assert_eq!(host, "127.0.0.1");
         assert!([16410, 16411, 16412].contains(&port));
-        let mut old = Session::raw_node(&Settings { host, port, tls: false, ..Default::default() }, "rustable-data-test-only").unwrap();
+        let mut old = Session::raw_node(
+            &Settings {
+                host,
+                port,
+                tls: false,
+                ..Default::default()
+            },
+            "rustable-data-test-only",
+        )
+        .unwrap();
         let key = format!("rustable:workspace-recovery:{}", std::process::id());
-        redis::cmd("SET").arg(&key).arg(0).query::<()>(&mut old).unwrap();
-        assert!(redis::cmd("WAIT").arg(1).arg(10000).query::<i64>(&mut old).unwrap() >= 1);
-        let mut workspace = Workspace::new_with_sentinel(Settings {
-            tls: false,
-            sentinel: Some(crate::redis_settings::Sentinel { tls: false, service: "rustable-qa".into(), seeds: vec![crate::redis_settings::SentinelSeed { host: "127.0.0.1".into(), port: 26410 }], ..Default::default() }),
-            ..Default::default()
-        }, "rustable-data-test-only".into(), "rustable-sentinel-test-only".into(), egui::Context::default());
-        assert!(matches!(workspace.receiver.recv_timeout(Duration::from_secs(6)).unwrap(), Ok(Reply::Connected(0))));
+        redis::cmd("SET")
+            .arg(&key)
+            .arg(0)
+            .query::<()>(&mut old)
+            .unwrap();
+        assert!(
+            redis::cmd("WAIT")
+                .arg(1)
+                .arg(10000)
+                .query::<i64>(&mut old)
+                .unwrap()
+                >= 1
+        );
+        let mut workspace = Workspace::new_with_sentinel(
+            Settings {
+                tls: false,
+                sentinel: Some(crate::redis_settings::Sentinel {
+                    tls: false,
+                    service: "rustable-qa".into(),
+                    seeds: vec![crate::redis_settings::SentinelSeed {
+                        host: "127.0.0.1".into(),
+                        port: 26410,
+                    }],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            "rustable-data-test-only".into(),
+            "rustable-sentinel-test-only".into(),
+            egui::Context::default(),
+        );
+        assert!(matches!(
+            workspace
+                .receiver
+                .recv_timeout(Duration::from_secs(6))
+                .unwrap(),
+            Ok(Reply::Connected(0))
+        ));
         workspace.connected = true;
         workspace.busy = false;
         workspace.command = "keep my editor text".into();
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
-            match redis::cmd("SENTINEL").arg("FAILOVER").arg("rustable-qa").query::<()>(&mut discovery) {
+            match redis::cmd("SENTINEL")
+                .arg("FAILOVER")
+                .arg("rustable-qa")
+                .query::<()>(&mut discovery)
+            {
                 Ok(()) => break,
-                Err(error) if matches!(error.code(), Some("INPROG" | "NOGOODSLAVE")) && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(100)),
+                Err(error)
+                    if matches!(error.code(), Some("INPROG" | "NOGOODSLAVE"))
+                        && Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(100))
+                }
                 Err(error) => panic!("Fixture failover rejected: {error}"),
             }
         }
         let deadline = Instant::now() + Duration::from_secs(30);
         let new_port = loop {
-            assert!(Instant::now() < deadline, "Sentinel did not demote the original primary");
+            assert!(
+                Instant::now() < deadline,
+                "Sentinel did not demote the original primary"
+            );
             let (_, current) = target(&mut discovery);
             let role: redis::Value = match redis::cmd("ROLE").query(&mut old) {
                 Ok(role) => role,
                 Err(error) if error.is_io_error() => {
                     // Redis may close existing clients during demotion. Reopen only
                     // the fixture observer; leave the real workspace socket untouched.
-                    old = Session::raw_node(&Settings { host: "127.0.0.1".into(), port, tls: false, ..Default::default() }, "rustable-data-test-only").unwrap();
+                    old = Session::raw_node(
+                        &Settings {
+                            host: "127.0.0.1".into(),
+                            port,
+                            tls: false,
+                            ..Default::default()
+                        },
+                        "rustable-data-test-only",
+                    )
+                    .unwrap();
                     continue;
                 }
                 Err(error) => panic!("Fixture ROLE check failed: {error}"),
             };
-            if current != port && matches!(role, redis::Value::Array(ref values) if values.first() == Some(&redis::Value::BulkString(b"slave".to_vec()))) { break current; }
-            assert!(Instant::now() < deadline, "Sentinel did not demote the original primary");
+            if current != port
+                && matches!(role, redis::Value::Array(ref values) if values.first() == Some(&redis::Value::BulkString(b"slave".to_vec())))
+            {
+                break current;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "Sentinel did not demote the original primary"
+            );
             std::thread::sleep(Duration::from_millis(100));
         };
         assert!([16410, 16411, 16412].contains(&new_port));
-        workspace.sender.send(Job::Execute(format!("INCR {key}"), false)).unwrap();
+        workspace
+            .sender
+            .send(Job::Execute(format!("INCR {key}"), false))
+            .unwrap();
         let deadline = Instant::now() + Duration::from_secs(8);
         loop {
             workspace.poll();
-            if workspace.notice.as_deref().is_some_and(|notice| notice.starts_with("Reconnected.")) { break; }
-            assert!(Instant::now() < deadline, "workspace did not recover: {:?}", workspace.error);
+            if workspace
+                .notice
+                .as_deref()
+                .is_some_and(|notice| notice.starts_with("Reconnected."))
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "workspace did not recover: {:?}",
+                workspace.error
+            );
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(workspace.connected);
         assert_eq!(workspace.command, "keep my editor text");
         let error = workspace.error.as_deref().unwrap();
-        assert!(error.contains("not replayed") || error.contains("may have completed"), "{error}");
-        let mut current = Session::raw_node(&Settings { host: "127.0.0.1".into(), port: new_port, tls: false, ..Default::default() }, "rustable-data-test-only").unwrap();
-        assert_eq!(redis::cmd("GET").arg(&key).query::<i64>(&mut current).unwrap(), 0);
-        workspace.sender.send(Job::Execute(format!("INCR {key}"), false)).unwrap();
-        assert!(matches!(workspace.receiver.recv_timeout(Duration::from_secs(3)).unwrap(), Ok(Reply::Output(_))));
-        assert_eq!(redis::cmd("GET").arg(&key).query::<i64>(&mut current).unwrap(), 1);
-        redis::cmd("DEL").arg(&key).query::<()>(&mut current).unwrap();
+        assert!(
+            error.contains("not replayed") || error.contains("may have completed"),
+            "{error}"
+        );
+        let mut current = Session::raw_node(
+            &Settings {
+                host: "127.0.0.1".into(),
+                port: new_port,
+                tls: false,
+                ..Default::default()
+            },
+            "rustable-data-test-only",
+        )
+        .unwrap();
+        assert_eq!(
+            redis::cmd("GET")
+                .arg(&key)
+                .query::<i64>(&mut current)
+                .unwrap(),
+            0
+        );
+        workspace
+            .sender
+            .send(Job::Execute(format!("INCR {key}"), false))
+            .unwrap();
+        assert!(matches!(
+            workspace
+                .receiver
+                .recv_timeout(Duration::from_secs(3))
+                .unwrap(),
+            Ok(Reply::Output(_))
+        ));
+        assert_eq!(
+            redis::cmd("GET")
+                .arg(&key)
+                .query::<i64>(&mut current)
+                .unwrap(),
+            1
+        );
+        redis::cmd("DEL")
+            .arg(&key)
+            .query::<()>(&mut current)
+            .unwrap();
     }
     #[test]
     fn bulk_window_close_cancels_remaining_batches() {
@@ -3910,9 +4912,15 @@ mod tests {
     fn disconnected_bulk_result_does_not_refresh_or_replay() {
         let (mut workspace, responses, jobs) = mock_workspace();
         workspace.busy = true;
-        workspace.bulk_cancel = Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        workspace.bulk_cancel = Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+            false,
+        )));
         let view = crate::redis_bulk_view::View::new(crate::redis_cluster::WriteReport {
-            outcomes: vec![crate::redis_cluster::WriteOutcome { key: b"key".to_vec(), state: crate::redis_cluster::WriteState::Unknown, message: "Inspect before retrying".into() }],
+            outcomes: vec![crate::redis_cluster::WriteOutcome {
+                key: b"key".to_vec(),
+                state: crate::redis_cluster::WriteState::Unknown,
+                message: "Inspect before retrying".into(),
+            }],
             stopped: Some("Connection lost".into()),
         });
         responses.send(Ok(Reply::Bulk(view, false))).unwrap();
@@ -4056,39 +5064,118 @@ mod tests {
     }
     #[test]
     fn json_path_controls_preserve_failed_drafts_and_block_locked_changes() {
-        fn frame(w:&mut Workspace,ctx:&egui::Context,events:Vec<egui::Event>)->egui::FullOutput {
-            ctx.run(egui::RawInput {screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(700.0,760.0))),events,..Default::default()},|ctx| {
-                egui::CentralPanel::default().show(ctx,|ui| {let mut job=None; w.value_inspector(ui,&mut job);assert!(job.is_none());});
-            })
+        fn frame(
+            w: &mut Workspace,
+            ctx: &egui::Context,
+            events: Vec<egui::Event>,
+        ) -> egui::FullOutput {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(700.0, 760.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let mut job = None;
+                        w.value_inspector(ui, &mut job);
+                        assert!(job.is_none());
+                    });
+                },
+            )
         }
-        fn click(w:&mut Workspace,ctx:&egui::Context,label:&str) {
-            fn find(shape:&egui::Shape,label:&str)->Option<egui::Pos2> {match shape {egui::Shape::Text(text) if text.galley.text()==label=>Some(text.pos+text.galley.size()*0.5),egui::Shape::Vec(shapes)=>shapes.iter().find_map(|s|find(s,label)),_=>None}}
-            let output=frame(w,ctx,vec![]);
-            let pos=output.shapes.iter().find_map(|s|find(&s.shape,label)).expect("JSON mode visible");
-            for pressed in [true,false] {frame(w,ctx,vec![egui::Event::PointerMoved(pos),egui::Event::PointerButton {pos,button:egui::PointerButton::Primary,pressed,modifiers:egui::Modifiers::NONE}]);}
+        fn click(w: &mut Workspace, ctx: &egui::Context, label: &str) {
+            fn find(shape: &egui::Shape, label: &str) -> Option<egui::Pos2> {
+                match shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => {
+                        Some(text.pos + text.galley.size() * 0.5)
+                    }
+                    egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, label)),
+                    _ => None,
+                }
+            }
+            let output = frame(w, ctx, vec![]);
+            let pos = output
+                .shapes
+                .iter()
+                .find_map(|s| find(&s.shape, label))
+                .expect("JSON mode visible");
+            for pressed in [true, false] {
+                frame(
+                    w,
+                    ctx,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
         }
-        let (mut w,responses,jobs)=mock_workspace();
-        let ctx=egui::Context::default();
-        let mut draft=crate::redis_edit::Draft::new(crate::redis_mutation::Action::Update,vec![b"json".to_vec()],"ReJSON-RL".into());
-        draft.field="$.price".into();draft.value="199.95".into();draft.expected=br#"{"price":249.95}"#.to_vec();
-        w.snapshot=Some(Snapshot {key:b"json".to_vec(),kind:"ReJSON-RL".into(),ttl_ms:-1,length:Some(16),truncated:false,value:redis::Value::BulkString(draft.expected.clone())});
-        w.value_page=Some(Page {cursor:Cursor::Offset(0),next:None,pattern:b"*".to_vec(),display:Default::default()});
-        w.edit=Some(draft);w.read_only=true;
-        click(&mut w,&ctx,"Remove path");assert!(!w.edit.as_ref().unwrap().json_remove);
-        w.read_only=false;click(&mut w,&ctx,"Remove path");assert!(w.edit.as_ref().unwrap().json_remove);
-        let request=w.edit.as_ref().unwrap().request().unwrap();assert_eq!(request.action,crate::redis_mutation::Action::Remove);
-        w.send(Job::Mutate(request,false));assert!(matches!(jobs.try_recv().unwrap(),Job::Mutate(..)));
-        click(&mut w,&ctx,"Set value");assert!(w.edit.as_ref().unwrap().json_remove);
-        responses.send(Err(("JSON changed. Refresh before editing.".into(),true))).unwrap();w.poll();
-        assert_eq!(w.edit.as_ref().unwrap().field,"$.price");assert_eq!(w.edit.as_ref().unwrap().value,"199.95");
+        let (mut w, responses, jobs) = mock_workspace();
+        let ctx = egui::Context::default();
+        let mut draft = crate::redis_edit::Draft::new(
+            crate::redis_mutation::Action::Update,
+            vec![b"json".to_vec()],
+            "ReJSON-RL".into(),
+        );
+        draft.field = "$.price".into();
+        draft.value = "199.95".into();
+        draft.expected = br#"{"price":249.95}"#.to_vec();
+        w.snapshot = Some(Snapshot {
+            key: b"json".to_vec(),
+            kind: "ReJSON-RL".into(),
+            ttl_ms: -1,
+            length: Some(16),
+            truncated: false,
+            value: redis::Value::BulkString(draft.expected.clone()),
+        });
+        w.value_page = Some(Page {
+            cursor: Cursor::Offset(0),
+            next: None,
+            pattern: b"*".to_vec(),
+            display: Default::default(),
+        });
+        w.edit = Some(draft);
+        w.read_only = true;
+        click(&mut w, &ctx, "Remove path");
+        assert!(!w.edit.as_ref().unwrap().json_remove);
+        w.read_only = false;
+        click(&mut w, &ctx, "Remove path");
+        assert!(w.edit.as_ref().unwrap().json_remove);
+        let request = w.edit.as_ref().unwrap().request().unwrap();
+        assert_eq!(request.action, crate::redis_mutation::Action::Remove);
+        w.send(Job::Mutate(request, false));
+        assert!(matches!(jobs.try_recv().unwrap(), Job::Mutate(..)));
+        click(&mut w, &ctx, "Set value");
+        assert!(w.edit.as_ref().unwrap().json_remove);
+        responses
+            .send(Err(("JSON changed. Refresh before editing.".into(), true)))
+            .unwrap();
+        w.poll();
+        assert_eq!(w.edit.as_ref().unwrap().field, "$.price");
+        assert_eq!(w.edit.as_ref().unwrap().value, "199.95");
         assert!(w.edit.as_ref().unwrap().error.is_some());
-        click(&mut w,&ctx,"Set value");assert!(!w.edit.as_ref().unwrap().json_remove);
-        w.send(Job::Inspect(b"other".to_vec()));assert!(jobs.try_recv().is_err());
+        click(&mut w, &ctx, "Set value");
+        assert!(!w.edit.as_ref().unwrap().json_remove);
+        w.send(Job::Inspect(b"other".to_vec()));
+        assert!(jobs.try_recv().is_err());
     }
     #[test]
     fn inline_json_draft_blocks_navigation_but_allows_its_save() {
         let (mut w, _responses, jobs) = mock_workspace();
-        let mut draft = crate::redis_edit::Draft::new(crate::redis_mutation::Action::Update, vec![b"json:key".to_vec()], "ReJSON-RL".into());
+        let mut draft = crate::redis_edit::Draft::new(
+            crate::redis_mutation::Action::Update,
+            vec![b"json:key".to_vec()],
+            "ReJSON-RL".into(),
+        );
         draft.value = "{\"answer\":42}".into();
         let request = draft.request().unwrap();
         w.edit = Some(draft);
@@ -4101,8 +5188,14 @@ mod tests {
     #[test]
     fn search_navigation_does_not_start_a_request_during_an_edit() {
         let (mut w, _responses, jobs) = mock_workspace();
-        w.edit = Some(crate::redis_edit::Draft::new(crate::redis_mutation::Action::Create, vec![], "string".into()));
-        w.search_action(crate::redis_search::Action::Request(crate::redis_search::Request::Indexes));
+        w.edit = Some(crate::redis_edit::Draft::new(
+            crate::redis_mutation::Action::Create,
+            vec![],
+            "string".into(),
+        ));
+        w.search_action(crate::redis_search::Action::Request(
+            crate::redis_search::Request::Indexes,
+        ));
         assert!(!w.search.pending);
         assert!(jobs.try_recv().is_err());
         assert!(w.edit.is_some());
@@ -4204,6 +5297,166 @@ mod tests {
         assert!(jobs.try_recv().is_err());
     }
 
+    #[test]
+    fn copy_feedback_follows_value_mode_and_selected_item() {
+        fn find(shape: &egui::Shape, text: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Text(shape) if shape.galley.text() == text => {
+                    Some(shape.pos + shape.galley.size() * 0.5)
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| find(shape, text)),
+                _ => None,
+            }
+        }
+        fn position(output: &egui::FullOutput, text: &str) -> Option<egui::Pos2> {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| find(&shape.shape, text))
+        }
+        fn frame(
+            w: &mut Workspace,
+            ctx: &egui::Context,
+            time: &mut f64,
+            click: Option<egui::Pos2>,
+        ) -> egui::FullOutput {
+            *time += 0.01;
+            let events = click.map_or_else(Vec::new, |pos| {
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]
+            });
+            ctx.run(
+                egui::RawInput {
+                    time: Some(*time),
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(700.0, 900.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let mut job = None;
+                        w.value_inspector(ui, &mut job);
+                        assert!(job.is_none());
+                    });
+                },
+            )
+        }
+        fn string(value: &[u8]) -> Inspection {
+            let snapshot = Snapshot {
+                key: b"same-key".to_vec(),
+                kind: "string".into(),
+                ttl_ms: -1,
+                length: Some(value.len() as u64),
+                truncated: false,
+                value: redis::Value::BulkString(value.to_vec()),
+            };
+            let cursor = Cursor::Offset(0);
+            let display = crate::redis_value::Display::new(&snapshot, &cursor);
+            Inspection {
+                snapshot,
+                page: Page {
+                    cursor,
+                    next: None,
+                    pattern: b"*".to_vec(),
+                    display,
+                },
+            }
+        }
+        let (mut workspace, responses, _jobs) = mock_workspace();
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        responses
+            .send(Ok(Reply::Value(Box::new(string(b"first")))))
+            .unwrap();
+        workspace.poll();
+        workspace.string_mode = StringMode::Text;
+        frame(&mut workspace, &ctx, &mut time, None);
+        let output = frame(&mut workspace, &ctx, &mut time, None);
+        let output = frame(
+            &mut workspace,
+            &ctx,
+            &mut time,
+            position(&output, "Copy value"),
+        );
+        assert!(output.platform_output.commands.iter().any(
+            |command| matches!(command, egui::OutputCommand::CopyText(text) if text == "first")
+        ));
+        assert!(position(&frame(&mut workspace, &ctx, &mut time, None), "Copied").is_some());
+        workspace.string_mode = StringMode::Hex;
+        let output = frame(&mut workspace, &ctx, &mut time, None);
+        assert!(
+            position(&output, "Copied").is_none(),
+            "new format must not claim the old copy"
+        );
+        let output = frame(
+            &mut workspace,
+            &ctx,
+            &mut time,
+            position(&output, "Copy value"),
+        );
+        assert!(
+            output
+                .platform_output
+                .commands
+                .iter()
+                .any(|command| matches!(command, egui::OutputCommand::CopyText(_)))
+        );
+        assert!(position(&frame(&mut workspace, &ctx, &mut time, None), "Copied").is_some());
+        responses
+            .send(Ok(Reply::Value(Box::new(string(b"replacement")))))
+            .unwrap();
+        workspace.poll();
+        workspace.string_mode = StringMode::Hex;
+        assert!(
+            position(&frame(&mut workspace, &ctx, &mut time, None), "Copied").is_none(),
+            "same key and mode with a new value must reset feedback"
+        );
+        responses
+            .send(Ok(Reply::Value(Box::new(test_inspection(
+                "list",
+                Cursor::Offset(0),
+                None,
+            )))))
+            .unwrap();
+        workspace.poll();
+        workspace.selected_value = Some(0);
+        frame(&mut workspace, &ctx, &mut time, None);
+        let output = frame(&mut workspace, &ctx, &mut time, None);
+        let output = frame(
+            &mut workspace,
+            &ctx,
+            &mut time,
+            position(&output, "Copy item"),
+        );
+        assert!(output.platform_output.commands.iter().any(|command| matches!(command, egui::OutputCommand::CopyText(text) if text.contains("Apple"))));
+        assert!(position(&frame(&mut workspace, &ctx, &mut time, None), "Copied").is_some());
+        workspace.selected_value = Some(1);
+        assert!(
+            position(&frame(&mut workspace, &ctx, &mut time, None), "Copied").is_none(),
+            "another row must not inherit copied confirmation"
+        );
+        assert!(
+            time < 1.5,
+            "all identity changes precede normal feedback expiry"
+        );
+    }
+
     fn test_inspection(kind: &str, cursor: Cursor, next: Option<Cursor>) -> Inspection {
         let snapshot = Snapshot {
             key: b"example".to_vec(),
@@ -4285,7 +5538,10 @@ mod tests {
     fn switching_database_clears_key_scoped_diagnostics_actions() {
         let (mut workspace, responses, _jobs) = mock_workspace();
         workspace.diagnostics_open = true;
-        workspace.diagnostics_request = Some(crate::redis_diagnostics::Request::VectorSimilar { key: b"old:key".to_vec(), element: b"member".to_vec() });
+        workspace.diagnostics_request = Some(crate::redis_diagnostics::Request::VectorSimilar {
+            key: b"old:key".to_vec(),
+            element: b"member".to_vec(),
+        });
         workspace.diagnostics_report = Some(Box::default());
         responses.send(Ok(Reply::Connected(2))).unwrap();
         workspace.poll();
@@ -4320,43 +5576,125 @@ mod tests {
     }
     #[test]
     fn pretty_json_string_edit_is_inline_and_preserves_failed_drafts() {
-        fn frame(w: &mut Workspace, ctx: &egui::Context, events: Vec<egui::Event>) -> egui::FullOutput {
-            ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(700.0, 760.0))), events, ..Default::default() }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| { let mut job = None; w.value_inspector(ui, &mut job); assert!(job.is_none()); });
-            })
+        fn frame(
+            w: &mut Workspace,
+            ctx: &egui::Context,
+            events: Vec<egui::Event>,
+        ) -> egui::FullOutput {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(700.0, 760.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let mut job = None;
+                        w.value_inspector(ui, &mut job);
+                        assert!(job.is_none());
+                    });
+                },
+            )
         }
         fn find(shape: &egui::Shape, label: &str) -> Option<egui::Pos2> {
-            match shape { egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos + t.galley.size() * 0.5),
-                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, label)), _ => None }
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|s| find(s, label)),
+                _ => None,
+            }
         }
         let (mut w, responses, jobs) = mock_workspace();
         let original = br#"{"counter":9007199254740993,"nested":{"enabled":true}}"#.to_vec();
-        let snapshot = Snapshot { key: b"json-string".to_vec(), kind: "string".into(), ttl_ms: 60000,
-            length: Some(original.len() as u64), truncated: false, value: redis::Value::BulkString(original.clone()) };
+        let snapshot = Snapshot {
+            key: b"json-string".to_vec(),
+            kind: "string".into(),
+            ttl_ms: 60000,
+            length: Some(original.len() as u64),
+            truncated: false,
+            value: redis::Value::BulkString(original.clone()),
+        };
         let cursor = Cursor::Offset(0);
         let display = crate::redis_value::Display::new(&snapshot, &cursor);
-        responses.send(Ok(Reply::Value(Box::new(Inspection { snapshot, page: Page { cursor, next: None, pattern: b"*".to_vec(), display } })))).unwrap();
-        w.poll(); w.string_mode = StringMode::Json; w.read_only = false;
+        responses
+            .send(Ok(Reply::Value(Box::new(Inspection {
+                snapshot,
+                page: Page {
+                    cursor,
+                    next: None,
+                    pattern: b"*".to_vec(),
+                    display,
+                },
+            }))))
+            .unwrap();
+        w.poll();
+        w.string_mode = StringMode::Json;
+        w.read_only = false;
         let ctx = egui::Context::default();
         let output = frame(&mut w, &ctx, vec![]);
-        let position = |label| output.shapes.iter().find_map(|s| find(&s.shape, label)).expect("visible control");
-        let edit = position("Edit"); let title = position("Value");
-        assert!(edit.x > title.x && (edit.y - title.y).abs() < 3.0, "formats share the Value row: {edit:?} vs {title:?}");
-        for pressed in [true, false] { frame(&mut w, &ctx, vec![egui::Event::PointerMoved(edit), egui::Event::PointerButton { pos: edit, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }]); }
+        let position = |label| {
+            output
+                .shapes
+                .iter()
+                .find_map(|s| find(&s.shape, label))
+                .expect("visible control")
+        };
+        let edit = position("Edit");
+        let title = position("Value");
+        assert!(
+            edit.x > title.x && (edit.y - title.y).abs() < 3.0,
+            "formats share the Value row: {edit:?} vs {title:?}"
+        );
+        for pressed in [true, false] {
+            frame(
+                &mut w,
+                &ctx,
+                vec![
+                    egui::Event::PointerMoved(edit),
+                    egui::Event::PointerButton {
+                        pos: edit,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+        }
         assert!(w.json_string_edit.as_ref().unwrap().contains("\n"));
-        assert!(w.json_string_edit.as_ref().unwrap().contains("9007199254740993"));
+        assert!(
+            w.json_string_edit
+                .as_ref()
+                .unwrap()
+                .contains("9007199254740993")
+        );
         assert!(w.value_dirty());
-        w.send(Job::Inspect(b"another".to_vec())); assert!(jobs.try_recv().is_err());
+        w.send(Job::Inspect(b"another".to_vec()));
+        assert!(jobs.try_recv().is_err());
         let draft = "{\n  \"counter\": 9007199254740994\n}".to_owned();
         w.json_string_edit = Some(draft.clone());
-        w.send(Job::Save(b"json-string".to_vec(), original.clone(), json_string_bytes(&draft).unwrap(), false));
-        assert!(matches!(jobs.try_recv().unwrap(), Job::Save(_, expected, value, false) if expected == original && value == draft.as_bytes()));
-        responses.send(Err(("Value changed; refresh before saving.".into(), true))).unwrap(); w.poll();
+        w.send(Job::Save(
+            b"json-string".to_vec(),
+            original.clone(),
+            json_string_bytes(&draft).unwrap(),
+            false,
+        ));
+        assert!(
+            matches!(jobs.try_recv().unwrap(), Job::Save(_, expected, value, false) if expected == original && value == draft.as_bytes())
+        );
+        responses
+            .send(Err(("Value changed; refresh before saving.".into(), true)))
+            .unwrap();
+        w.poll();
         assert_eq!(w.json_string_edit.as_deref(), Some(draft.as_str()));
         assert!(json_string_bytes("{broken").is_err());
         assert!(json_string_bytes("{} trailing").is_err());
         assert!(json_string_bytes(&" ".repeat(65537)).is_err());
-        responses.send(Ok(Reply::Changed("Value saved."))).unwrap(); w.poll();
+        responses.send(Ok(Reply::Changed("Value saved."))).unwrap();
+        w.poll();
         assert!(w.json_string_edit.is_none());
         assert!(w.string_mode == StringMode::Json);
         assert!(matches!(jobs.try_recv().unwrap(), Job::Inspect(key) if key == b"json-string"));
@@ -4368,26 +5706,67 @@ mod tests {
         let (mut w, responses, _) = mock_workspace();
         let document = serde_json::json!({"items": (0..100).map(|i| format!("Item {i}")).collect::<Vec<_>>(), "count": 100});
         let bytes = serde_json::to_vec(&document).unwrap();
-        let snapshot = Snapshot { key: b"json-string".to_vec(), kind: "string".into(), ttl_ms: -1,
-            length: Some(bytes.len() as u64), truncated: false, value: redis::Value::BulkString(bytes) };
-        let cursor = Cursor::Offset(0); let display = crate::redis_value::Display::new(&snapshot, &cursor);
+        let snapshot = Snapshot {
+            key: b"json-string".to_vec(),
+            kind: "string".into(),
+            ttl_ms: -1,
+            length: Some(bytes.len() as u64),
+            truncated: false,
+            value: redis::Value::BulkString(bytes),
+        };
+        let cursor = Cursor::Offset(0);
+        let display = crate::redis_value::Display::new(&snapshot, &cursor);
         let source = display.strings.json_source.clone().unwrap();
-        responses.send(Ok(Reply::Value(Box::new(Inspection { snapshot, page: Page { cursor, next: None, pattern: b"*".to_vec(), display } })))).unwrap();
-        w.poll(); w.string_mode = StringMode::Json; w.json_string_edit = Some(source.clone()); w.read_only = false;
+        responses
+            .send(Ok(Reply::Value(Box::new(Inspection {
+                snapshot,
+                page: Page {
+                    cursor,
+                    next: None,
+                    pattern: b"*".to_vec(),
+                    display,
+                },
+            }))))
+            .unwrap();
+        w.poll();
+        w.string_mode = StringMode::Json;
+        w.json_string_edit = Some(source.clone());
+        w.read_only = false;
         let ctx = egui::Context::default();
         for editing in [false, true] {
             let mut samples = Vec::new();
             for frame in 0..180 {
-                if editing { w.json_string_edit = Some(source.replace("Item 0", if frame % 2 == 0 { "Item A" } else { "Item B" })); }
+                if editing {
+                    w.json_string_edit = Some(
+                        source.replace("Item 0", if frame % 2 == 0 { "Item A" } else { "Item B" }),
+                    );
+                }
                 let start = std::time::Instant::now();
-                let output = ctx.run(egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(700.0, 760.0))),
-                    time: Some(frame as f64 / 120.0 + if frame >= 100 { 30.0 } else { 0.0 }), ..Default::default()
-                }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| { let mut job = None; w.value_inspector(ui, &mut job); assert!(job.is_none()); }); });
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(700.0, 760.0),
+                        )),
+                        time: Some(frame as f64 / 120.0 + if frame >= 100 { 30.0 } else { 0.0 }),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            let mut job = None;
+                            w.value_inspector(ui, &mut job);
+                            assert!(job.is_none());
+                        });
+                    },
+                );
                 let _ = ctx.tessellate(output.shapes, output.pixels_per_point);
                 let elapsed = start.elapsed().as_secs_f64() * 1000.0;
-                if frame == 0 { println!("JSON string editor first frame editing={editing}: {elapsed:.6} ms"); }
-                if frame >= 20 { samples.push(elapsed); }
+                if frame == 0 {
+                    println!("JSON string editor first frame editing={editing}: {elapsed:.6} ms");
+                }
+                if frame >= 20 {
+                    samples.push(elapsed);
+                }
             }
             samples.sort_by(f64::total_cmp);
             crate::ui_benchmark::report(&format!("redis/json-string-edit/{editing}"), &samples);
@@ -4431,11 +5810,45 @@ mod tests {
     }
     fn timeseries_ui_fixture() -> Workspace {
         let (mut workspace, responses, _) = mock_workspace();
-        let snapshot = Snapshot { key: b"telemetry:temperature".to_vec(), kind: "TSDB-TYPE".into(), ttl_ms: -1, length: None, truncated: false,
-            value: redis::Value::Array((0..200).map(|index| redis::Value::Array(vec![redis::Value::Int(1700000000000 + index * 1000), redis::Value::SimpleString(format!("{:.3}", 20.0 + index as f64 / 100.0))])).collect()) };
-        let cursor = Cursor::Timestamp { start: 0, end: None };
+        let snapshot = Snapshot {
+            key: b"telemetry:temperature".to_vec(),
+            kind: "TSDB-TYPE".into(),
+            ttl_ms: -1,
+            length: None,
+            truncated: false,
+            value: redis::Value::Array(
+                (0..200)
+                    .map(|index| {
+                        redis::Value::Array(vec![
+                            redis::Value::Int(1700000000000 + index * 1000),
+                            redis::Value::SimpleString(format!(
+                                "{:.3}",
+                                20.0 + index as f64 / 100.0
+                            )),
+                        ])
+                    })
+                    .collect(),
+            ),
+        };
+        let cursor = Cursor::Timestamp {
+            start: 0,
+            end: None,
+        };
         let display = crate::redis_value::Display::new(&snapshot, &cursor);
-        responses.send(Ok(Reply::Value(Box::new(Inspection { snapshot, page: Page { cursor, next: Some(Cursor::Timestamp { start: 1700000199001, end: None }), pattern: b"*".to_vec(), display } })))).unwrap();
+        responses
+            .send(Ok(Reply::Value(Box::new(Inspection {
+                snapshot,
+                page: Page {
+                    cursor,
+                    next: Some(Cursor::Timestamp {
+                        start: 1700000199001,
+                        end: None,
+                    }),
+                    pattern: b"*".to_vec(),
+                    display,
+                },
+            }))))
+            .unwrap();
         workspace.poll();
         workspace
     }
@@ -4445,14 +5858,29 @@ mod tests {
         workspace.time_range = ["1700000001000".into(), "1700000100000".into()];
         let ctx = egui::Context::default();
         for frame in 0..40 {
-            let _ = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 760.0))), time: Some(frame as f64 + 60.0), ..Default::default() }, |ctx| {
-                egui::SidePanel::right("timeseries-idle").exact_width(420.0).show(ctx, |ui| {
-                    browser_style(ui);
-                    egui::ScrollArea::vertical().show(ui, |ui| workspace.inspector(ui));
-                });
-            });
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 760.0),
+                    )),
+                    time: Some(frame as f64 + 60.0),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::SidePanel::right("timeseries-idle")
+                        .exact_width(420.0)
+                        .show(ctx, |ui| {
+                            browser_style(ui);
+                            egui::ScrollArea::vertical().show(ui, |ui| workspace.inspector(ui));
+                        });
+                },
+            );
         }
-        assert!(!ctx.has_requested_repaint(), "idle time-series inspector must stop repainting");
+        assert!(
+            !ctx.has_requested_repaint(),
+            "idle time-series inspector must stop repainting"
+        );
         assert!(!workspace.busy);
     }
     #[test]
@@ -4462,12 +5890,24 @@ mod tests {
         workspace.time_chart_focus = true;
         let ctx = egui::Context::default();
         for frame in 0..120 {
-            let _ = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 760.0))), time: Some(frame as f64 / 30.0), ..Default::default() }, |ctx| {
-                egui::SidePanel::right("timeseries-chart-idle").exact_width(420.0).show(ctx, |ui| {
-                    browser_style(ui);
-                    egui::ScrollArea::vertical().show(ui, |ui| workspace.inspector(ui));
-                });
-            });
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 760.0),
+                    )),
+                    time: Some(frame as f64 / 30.0),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::SidePanel::right("timeseries-chart-idle")
+                        .exact_width(420.0)
+                        .show(ctx, |ui| {
+                            browser_style(ui);
+                            egui::ScrollArea::vertical().show(ui, |ui| workspace.inspector(ui));
+                        });
+                },
+            );
         }
         assert!(!workspace.time_chart_focus);
         assert!(!ctx.has_requested_repaint());
@@ -4482,14 +5922,36 @@ mod tests {
         for frame in 0..180 {
             workspace.time_range[0] = format!("{}", 1700000000000u64 + frame * 1000);
             let start = std::time::Instant::now();
-            let output = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 760.0))), time: Some(frame as f64 / 120.0), events: vec![egui::Event::PointerMoved(egui::pos2(1000.0, 600.0)), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, if frame % 40 < 20 { -20.0 } else { 20.0 }), modifiers: egui::Modifiers::NONE }], ..Default::default() }, |ctx| {
-                egui::SidePanel::right("timeseries-benchmark").exact_width(420.0).show(ctx, |ui| {
-                    browser_style(ui);
-                    egui::ScrollArea::vertical().show(ui, |ui| workspace.inspector(ui));
-                });
-            });
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 760.0),
+                    )),
+                    time: Some(frame as f64 / 120.0),
+                    events: vec![
+                        egui::Event::PointerMoved(egui::pos2(1000.0, 600.0)),
+                        egui::Event::MouseWheel {
+                            unit: egui::MouseWheelUnit::Point,
+                            delta: egui::vec2(0.0, if frame % 40 < 20 { -20.0 } else { 20.0 }),
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::SidePanel::right("timeseries-benchmark")
+                        .exact_width(420.0)
+                        .show(ctx, |ui| {
+                            browser_style(ui);
+                            egui::ScrollArea::vertical().show(ui, |ui| workspace.inspector(ui));
+                        });
+                },
+            );
             let _ = ctx.tessellate(output.shapes, output.pixels_per_point);
-            if frame >= 20 { samples.push(start.elapsed().as_secs_f64() * 1000.0); }
+            if frame >= 20 {
+                samples.push(start.elapsed().as_secs_f64() * 1000.0);
+            }
         }
         samples.sort_by(f64::total_cmp);
         crate::ui_benchmark::report("redis/timeseries-range-scroll", &samples);
@@ -4815,9 +6277,12 @@ include!("redis_layout.rs");
 #[cfg(test)]
 impl Workspace {
     fn prepare_results_benchmark(&mut self, values: Vec<redis::Value>) {
-        let commands = (0..values.len()).map(|i| vec![b"GET".to_vec(), format!("app:users:{i:04}").into_bytes()]).collect::<Vec<_>>();
+        let commands = (0..values.len())
+            .map(|i| vec![b"GET".to_vec(), format!("app:users:{i:04}").into_bytes()])
+            .collect::<Vec<_>>();
         let mut values = values.into_iter();
-        self.command_results = crate::redis_command_results::execute(&commands, |_| Ok(values.next().unwrap()));
+        self.command_results =
+            crate::redis_command_results::execute(&commands, |_| Ok(values.next().unwrap()));
         self.output = self.command_results.text();
     }
 }

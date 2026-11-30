@@ -1,0 +1,20 @@
+name: rustable-clickhouse-qa
+services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8.12.129
+    platform: linux/arm64
+    cpus: 2
+    mem_limit: 2g
+    ports: ["127.0.0.1:48123:8123"]
+    environment:
+      CLICKHOUSE_DB: rustable_qa
+      CLICKHOUSE_USER: rustable
+      CLICKHOUSE_PASSWORD: rustable-clickhouse-test-only
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    volumes:
+      - ./clickhouse-qa.xml:/etc/clickhouse-server/config.d/rustable-qa.xml:ro
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--user", "rustable", "--password", "rustable-clickhouse-test-only", "--query", "SELECT 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 30

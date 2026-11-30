@@ -117,10 +117,19 @@ impl Formatter {
     }
 }
 fn signature(sql: &str, dialect: Dialect) -> Result<Vec<(Token, bool)>, String> {
-    let mysql = crate::sql::mysql::Lexer(match dialect { Dialect::Mysql(mode) => mode, _ => Default::default() });
+    let mysql = crate::sql::mysql::Lexer(match dialect {
+        Dialect::Mysql(mode) => mode,
+        _ => Default::default(),
+    });
     let dialect: &dyn sqlparser::dialect::Dialect = match dialect {
         Dialect::Postgres => &PostgreSqlDialect {},
         Dialect::Sqlite => &SQLiteDialect {},
+        Dialect::SqlServer => &sqlparser::dialect::MsSqlDialect {},
+        Dialect::Snowflake => &sqlparser::dialect::SnowflakeDialect {},
+        Dialect::Redshift => &sqlparser::dialect::RedshiftSqlDialect {},
+        Dialect::ClickHouse => &sqlparser::dialect::ClickHouseDialect {},
+        Dialect::Oracle => &sqlparser::dialect::OracleDialect {},
+        Dialect::BigQuery => &sqlparser::dialect::BigQueryDialect {},
         Dialect::Mysql(_) => &mysql,
     };
     let tokens = Tokenizer::new(dialect, sql)
@@ -150,10 +159,19 @@ fn signature(sql: &str, dialect: Dialect) -> Result<Vec<(Token, bool)>, String> 
 // Give the formatter opaque stand-ins for text it must never rewrite. Locations
 // are consumed monotonically, avoiding repeated scans of long one-line scripts.
 fn protected_format(input: &str, dialect: Dialect) -> Result<String, String> {
-    let mysql = crate::sql::mysql::Lexer(match dialect { Dialect::Mysql(mode) => mode, _ => Default::default() });
+    let mysql = crate::sql::mysql::Lexer(match dialect {
+        Dialect::Mysql(mode) => mode,
+        _ => Default::default(),
+    });
     let lexer: &dyn sqlparser::dialect::Dialect = match dialect {
         Dialect::Postgres => &PostgreSqlDialect {},
         Dialect::Sqlite => &SQLiteDialect {},
+        Dialect::SqlServer => &sqlparser::dialect::MsSqlDialect {},
+        Dialect::Snowflake => &sqlparser::dialect::SnowflakeDialect {},
+        Dialect::Redshift => &sqlparser::dialect::RedshiftSqlDialect {},
+        Dialect::ClickHouse => &sqlparser::dialect::ClickHouseDialect {},
+        Dialect::Oracle => &sqlparser::dialect::OracleDialect {},
+        Dialect::BigQuery => &sqlparser::dialect::BigQueryDialect {},
         Dialect::Mysql(_) => &mysql,
     };
     let tokens = Tokenizer::new(lexer, input)
@@ -303,8 +321,14 @@ pub(crate) fn format_document(
         return Err("Document exceeds Beautify limit.".into());
     }
     // Use the same statement as Run Current and the editor's execution shading.
-    let Some(target) = crate::sql::execution_range_for_dialect(&original, selection.clone(), false, dialect) else {
-        return Ok(Formatted { text: original.clone(), original, selection });
+    let Some(target) =
+        crate::sql::execution_range_for_dialect(&original, selection.clone(), false, dialect)
+    else {
+        return Ok(Formatted {
+            text: original.clone(),
+            original,
+            selection,
+        });
     };
     // Preserve surrounding whitespace verbatim, including blank lines before the
     // statement. Formatting must not pull the query up to an earlier line.
@@ -374,13 +398,22 @@ mod tests {
             format_document(doc, start..start + sql.chars().count(), Dialect::Sqlite).unwrap();
         assert!(formatted.text.starts_with(prefix));
         assert!(formatted.text.ends_with("\nselect 9;"));
-        let end = formatted.text.strip_suffix("\nselect 9;").unwrap().chars().count();
+        let end = formatted
+            .text
+            .strip_suffix("\nselect 9;")
+            .unwrap()
+            .chars()
+            .count();
         assert_eq!(formatted.selection, end..end);
         assert_eq!(formatted.text.chars().nth(end - 1), Some(';'));
     }
     #[test]
     fn current_query_preserves_starting_line_and_other_queries() {
-        for dialect in [Dialect::Sqlite, Dialect::Postgres, Dialect::Mysql(Default::default())] {
+        for dialect in [
+            Dialect::Sqlite,
+            Dialect::Postgres,
+            Dialect::Mysql(Default::default()),
+        ] {
             let prefix = "select 'café';\n\n\n  ";
             let query = "select id,name from customers where id=2;";
             let suffix = "\n\nselect 9;";
@@ -401,7 +434,12 @@ mod tests {
         let prefix = "select 0;";
         let query = "\n\n  select id,name from customers;\n\n";
         let suffix = "select 9;";
-        let result = format_document(format!("{prefix}{query}{suffix}"), prefix.len()..prefix.len() + query.len(), Dialect::Postgres).unwrap();
+        let result = format_document(
+            format!("{prefix}{query}{suffix}"),
+            prefix.len()..prefix.len() + query.len(),
+            Dialect::Postgres,
+        )
+        .unwrap();
         assert!(result.text.starts_with("select 0;\n\n  select"));
         assert!(result.text.ends_with("\n\nselect 9;"));
     }
@@ -410,16 +448,31 @@ mod tests {
     fn mysql_session_quote_modes_preserve_exact_literals_and_identifiers() {
         for ansi_quotes in [false, true] {
             for no_backslash_escapes in [false, true] {
-                let dialect = Dialect::Mysql(crate::sql::mysql::Mode { ansi_quotes, no_backslash_escapes });
-                let quoted = if no_backslash_escapes { "'ends in \\'" } else { "'escaped \\' quote'" };
-                let sql = format!("select {quoted}, \"two  words\", `back``tick`, b'101' from t where id=2; # keep  comment\n");
+                let dialect = Dialect::Mysql(crate::sql::mysql::Mode {
+                    ansi_quotes,
+                    no_backslash_escapes,
+                });
+                let quoted = if no_backslash_escapes {
+                    "'ends in \\'"
+                } else {
+                    "'escaped \\' quote'"
+                };
+                let sql = format!(
+                    "select {quoted}, \"two  words\", `back``tick`, b'101' from t where id=2; # keep  comment\n"
+                );
                 let result = format_document(sql.clone(), 0..0, dialect).unwrap();
                 assert!(result.text.contains(quoted));
                 assert!(result.text.contains("\"two  words\""));
                 assert!(result.text.contains("`back``tick`"));
-                assert_eq!(signature(&sql, dialect).unwrap(), signature(&result.text, dialect).unwrap());
+                assert_eq!(
+                    signature(&sql, dialect).unwrap(),
+                    signature(&result.text, dialect).unwrap()
+                );
                 let tokens = signature("select \"identifier\"", dialect).unwrap();
-                assert_eq!(matches!(&tokens[1].0, Token::Word(word) if word.quote_style == Some('"')), ansi_quotes);
+                assert_eq!(
+                    matches!(&tokens[1].0, Token::Word(word) if word.quote_style == Some('"')),
+                    ansi_quotes
+                );
             }
         }
     }
@@ -524,7 +577,9 @@ mod tests {
         let mut samples = Vec::new();
         for run in 0..9 {
             let start = std::time::Instant::now();
-            let formatted = format_document(input.clone(), 0..input.chars().count(), Dialect::Postgres).unwrap();
+            let formatted =
+                format_document(input.clone(), 0..input.chars().count(), Dialect::Postgres)
+                    .unwrap();
             assert!(formatted.text.len() > input.len());
             if run > 1 {
                 samples.push(start.elapsed().as_secs_f64() * 1000.0);

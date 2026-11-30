@@ -456,6 +456,7 @@ mod tests {
         let mut app = Rustable::with_optional_connection(&ctx, Preferences::default(), None, None);
         app.connections = false;
         app.engine = "SQLite".into();
+        app.capabilities = crate::db::ConnectorCapabilities::SQLITE;
         app.pending = None;
         app.objects = vec![Object {
             name: "customers".into(),
@@ -692,6 +693,7 @@ mod action_tests {
         app.pending = None;
         app.connections = false;
         app.engine = "SQLite".into();
+        app.capabilities = crate::db::ConnectorCapabilities::SQLITE;
         app.objects = vec![object("customers", "main")];
         app.sidebar_selection.context("customers");
         app.safe = true;

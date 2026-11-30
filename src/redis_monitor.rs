@@ -1,9 +1,9 @@
 //! Dedicated MONITOR transport. Never shares the browsing connection.
 //! RESP2 MONITOR uses simple-string lines, so cap the wire frame before allocation.
 use crate::redis_settings::Settings;
+use eframe::egui;
 #[cfg(test)]
 use std::io::{BufReader, Write};
-use eframe::egui;
 use std::{
     io::BufRead,
     sync::{
@@ -33,7 +33,12 @@ impl Capture {
     pub fn start(settings: Settings, password: String, ctx: egui::Context) -> Self {
         Self::start_with_sentinel(settings, password, String::new(), ctx)
     }
-    pub fn start_with_sentinel(settings: Settings, password: String, sentinel_password: String, ctx: egui::Context) -> Self {
+    pub fn start_with_sentinel(
+        settings: Settings,
+        password: String,
+        sentinel_password: String,
+        ctx: egui::Context,
+    ) -> Self {
         let password = zeroize::Zeroizing::new(password);
         let sentinel_password = zeroize::Zeroizing::new(sentinel_password);
         let shared = Arc::new(Shared::default());
@@ -41,7 +46,14 @@ impl Capture {
         let (sender, receiver) = mpsc::sync_channel(64);
         let worker = shared.clone();
         std::thread::spawn(move || {
-            let result = run(&settings, &password, &sentinel_password, &worker, &sender, &ctx);
+            let result = run(
+                &settings,
+                &password,
+                &sentinel_password,
+                &worker,
+                &sender,
+                &ctx,
+            );
             let message = if worker.control.cancelled() {
                 "Stopped".into()
             } else {
@@ -80,7 +92,12 @@ fn run(
     sender: &mpsc::SyncSender<String>,
     ctx: &egui::Context,
 ) -> Result<String, String> {
-    let mut reader = shared.control.start(settings, password, sentinel_password, &redis::cmd("MONITOR"))?;
+    let mut reader = shared.control.start(
+        settings,
+        password,
+        sentinel_password,
+        &redis::cmd("MONITOR"),
+    )?;
     let mut line = Vec::new();
     expect_ok(&mut reader, &mut line)?;
     *shared.status.lock().unwrap() = "Capturing · stops after 60 seconds".into();

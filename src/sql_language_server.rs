@@ -1,5 +1,4 @@
 //! Isolated, asynchronous LSP processes. SQL is never executed by this transport.
-use web_time::Instant;
 use serde_json::{Value, json};
 use std::{
     ffi::OsString,
@@ -14,6 +13,7 @@ use std::{
     thread,
     time::Duration,
 };
+use web_time::Instant;
 
 pub struct ServerSpec {
     pub program: PathBuf,
@@ -507,13 +507,16 @@ pub fn discover_postgres_program() -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        candidates.push(dir.join(format!("rustable-postgres-language-server{}", std::env::consts::EXE_SUFFIX)));
+        candidates.push(dir.join(format!(
+            "rustable-postgres-language-server{}",
+            std::env::consts::EXE_SUFFIX
+        )));
     }
     #[cfg(debug_assertions)]
-    candidates.push(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join(format!("target/pg-language-server/release/rustable-postgres-language-server{}", std::env::consts::EXE_SUFFIX)),
-    );
+    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
+        "target/pg-language-server/release/rustable-postgres-language-server{}",
+        std::env::consts::EXE_SUFFIX
+    )));
     candidates.into_iter().find(|path| path.is_file())
 }
 

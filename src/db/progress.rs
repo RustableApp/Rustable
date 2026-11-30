@@ -1,6 +1,5 @@
 //! Approximate lock-free observations of retained decoded result payloads.
 //! These are NOT socket bytes, protocol bytes, total server rows, or a completion fraction.
-use web_time::Instant;
 use super::Value;
 use std::{
     cell::RefCell,
@@ -10,6 +9,7 @@ use std::{
     },
     time::Duration,
 };
+use web_time::Instant;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Snapshot {
@@ -44,10 +44,16 @@ impl Default for Progress {
 thread_local! {
     static CURRENT: RefCell<Option<Arc<Progress>>> = const { RefCell::new(None) };
 }
-pub(super) fn current() -> Option<Arc<Progress>> { CURRENT.with(|current| current.borrow().clone()) }
+pub(super) fn current() -> Option<Arc<Progress>> {
+    CURRENT.with(|current| current.borrow().clone())
+}
 impl Progress {
-    pub(super) fn take_notice(&self) -> Option<String> { self.notice.lock().unwrap().take() }
-    pub(super) fn notify(&self, message: String) { *self.notice.lock().unwrap() = Some(message); }
+    pub(super) fn take_notice(&self) -> Option<String> {
+        self.notice.lock().unwrap().take()
+    }
+    pub(super) fn notify(&self, message: String) {
+        *self.notice.lock().unwrap() = Some(message);
+    }
     fn now(&self) -> u64 {
         self.origin.elapsed().as_micros().min(u64::MAX as u128) as u64
     }

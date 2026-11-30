@@ -10,7 +10,10 @@ pub(crate) struct Connector {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Action { Cancel, Enable }
+pub(crate) enum Action {
+    Cancel,
+    Enable,
+}
 
 impl Connector {
     pub fn new(command: &Path, socket: &Path) -> Result<Self, String> {
@@ -147,29 +150,69 @@ mod tests {
         for (label, blocker, expected) in [
             ("Enable AI", None, Some(Action::Enable)),
             ("Cancel", None, Some(Action::Cancel)),
-            ("Enable AI", Some("Open a SQL connection to enable AI."), None),
-            ("Cancel", Some("Open a SQL connection to enable AI."), Some(Action::Cancel)),
+            (
+                "Enable AI",
+                Some("Open a SQL connection to enable AI."),
+                None,
+            ),
+            (
+                "Cancel",
+                Some("Open a SQL connection to enable AI."),
+                Some(Action::Cancel),
+            ),
         ] {
             let ctx = egui::Context::default();
-            let connector = Connector::new(Path::new("/app/rustable"), Path::new("/tmp/session/workspace.sock")).unwrap();
+            let connector = Connector::new(
+                Path::new("/app/rustable"),
+                Path::new("/tmp/session/workspace.sock"),
+            )
+            .unwrap();
             let mut button = egui::Rect::NOTHING;
             let mut action = None;
             for frame in 0..6 {
-                let events = if frame == 4 || frame == 5 { vec![
-                    egui::Event::PointerMoved(button.center()),
-                    egui::Event::PointerButton { pos: button.center(), button: egui::PointerButton::Primary, pressed: frame == 4, modifiers: Default::default() },
-                ] } else { vec![] };
-                let output = ctx.run(egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0,560.0))), time: Some(frame as f64/10.0), events, ..Default::default() }, |ctx| { action = connector.show(ctx, blocker); });
+                let events = if frame == 4 || frame == 5 {
+                    vec![
+                        egui::Event::PointerMoved(button.center()),
+                        egui::Event::PointerButton {
+                            pos: button.center(),
+                            button: egui::PointerButton::Primary,
+                            pressed: frame == 4,
+                            modifiers: Default::default(),
+                        },
+                    ]
+                } else {
+                    vec![]
+                };
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(500.0, 560.0),
+                        )),
+                        time: Some(frame as f64 / 10.0),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        action = connector.show(ctx, blocker);
+                    },
+                );
                 if frame == 3 {
                     let mut labels = vec![];
-                    for shape in &output.shapes { texts(&shape.shape, &mut labels); }
-                    assert!(!labels.iter().any(|(text,_)| text == "Close"));
-                    let enable = labels.iter().find(|(text,_)|text == "Enable AI").unwrap().1;
-                    let cancel = labels.iter().find(|(text,_)|text == "Cancel").unwrap().1;
+                    for shape in &output.shapes {
+                        texts(&shape.shape, &mut labels);
+                    }
+                    assert!(!labels.iter().any(|(text, _)| text == "Close"));
+                    let enable = labels
+                        .iter()
+                        .find(|(text, _)| text == "Enable AI")
+                        .unwrap()
+                        .1;
+                    let cancel = labels.iter().find(|(text, _)| text == "Cancel").unwrap().1;
                     assert!(cancel.right() < enable.left());
                     assert!(enable.bottom() < 560.0 && enable.right() < 500.0);
-                    assert!((enable.center().y-cancel.center().y).abs() < 1.0);
-                    button = labels.iter().find(|(text,_)|text == label).unwrap().1;
+                    assert!((enable.center().y - cancel.center().y).abs() < 1.0);
+                    button = labels.iter().find(|(text, _)| text == label).unwrap().1;
                 }
             }
             assert_eq!(action, expected, "{label}: {blocker:?}");

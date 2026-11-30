@@ -97,7 +97,15 @@ impl Worker {
         shared.busy.store(true, Ordering::Release);
         let worker = shared.clone();
         std::thread::spawn(move || {
-            let result = run(&settings, (&password, &sentinel_password), request, &worker, &sender, &jobs, &ctx);
+            let result = run(
+                &settings,
+                (&password, &sentinel_password),
+                request,
+                &worker,
+                &sender,
+                &jobs,
+                &ctx,
+            );
             let status = if worker.control.cancelled() {
                 "Stopped".into()
             } else {
@@ -164,7 +172,9 @@ fn run(
     ctx: &egui::Context,
 ) -> Result<String, String> {
     let command = request.command()?;
-    let mut reader = shared.control.start(settings, passwords.0, passwords.1, &command)?;
+    let mut reader = shared
+        .control
+        .start(settings, passwords.0, passwords.1, &command)?;
     let mut decoder = Decoder::default();
     let first = decoder.next(&mut reader).map_err(|e| e.to_string())?;
     if !matches!(request, Request::Subscribe { .. }) {

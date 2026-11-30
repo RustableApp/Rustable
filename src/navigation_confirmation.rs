@@ -19,14 +19,19 @@ pub(super) struct NavigationConfirmation {
 
 impl NavigationConfirmation {
     pub(super) fn connection(command: Command, pending: Pending) -> Self {
-        Self { action: NavigationAction::Connection(Box::new(command), pending), table: None }
+        Self {
+            action: NavigationAction::Connection(Box::new(command), pending),
+            table: None,
+        }
     }
 }
 
 impl Rustable {
     pub(super) fn cell_draft_changed(&self) -> bool {
         self.edit.as_ref().is_some_and(|edit| {
-            if !edit.bulk_rows.is_empty() { return edit.bulk_changed; }
+            if !edit.bulk_rows.is_empty() {
+                return edit.bulk_changed;
+            }
             // Staged values are already covered by changes; comparing to the
             // database value here requires no formatting or text allocation.
             match (&edit.original_value, edit.kind) {
@@ -48,16 +53,28 @@ impl Rustable {
     pub(super) fn navigation_needs_discard(&self, table: Option<&str>) -> bool {
         let includes = |name: &str| table.is_none_or(|table| table == name);
         self.changes.iter().any(|change| includes(change.table()))
-            || (self.cell_draft_changed() && self.edit.as_ref().is_some_and(|edit| includes(&edit.table)))
+            || self
+                .add_column
+                .as_ref()
+                .is_some_and(|draft| includes(&draft.table))
+            || (self.cell_draft_changed()
+                && self.edit.as_ref().is_some_and(|edit| includes(&edit.table)))
             || (self.inline_rename_changed() && includes(&self.browse.table))
     }
 
     pub(super) fn defer_navigation(&mut self, action: NavigationAction) -> bool {
-        if self.navigation_confirmation.is_some() { return true; }
-        let table = self.edit.as_ref().map(|edit| edit.table.clone())
+        if self.navigation_confirmation.is_some() {
+            return true;
+        }
+        let table = self
+            .edit
+            .as_ref()
+            .map(|edit| edit.table.clone())
             .or_else(|| (!self.edit_table().is_empty()).then(|| self.edit_table().to_owned()));
         if self.navigation_needs_discard(table.as_deref()) {
-            if self.pending.is_some() { return true; }
+            if self.pending.is_some() {
+                return true;
+            }
             self.navigation_confirmation = Some(NavigationConfirmation { action, table });
             self.error = None;
             true
@@ -68,7 +85,9 @@ impl Rustable {
     }
 
     pub(super) fn clear_untouched_editors(&mut self) {
-        if !self.cell_draft_changed() { self.edit = None; }
+        if !self.cell_draft_changed() {
+            self.edit = None;
+        }
         if self.rename_inline && !self.inline_rename_changed() {
             self.rename = None;
             self.rename_inline = false;
@@ -76,12 +95,16 @@ impl Rustable {
     }
 
     pub(super) fn change_table_view(&mut self, view: View) {
-        if view == self.view || self.defer_navigation(NavigationAction::View(view)) { return; }
+        if view == self.view || self.defer_navigation(NavigationAction::View(view)) {
+            return;
+        }
         self.view = view;
     }
 
     pub(super) fn navigation_confirmation(&mut self, ctx: &egui::Context) {
-        let Some(confirmation) = &self.navigation_confirmation else { return; };
+        let Some(confirmation) = &self.navigation_confirmation else {
+            return;
+        };
         let verb = match confirmation.action {
             NavigationAction::Refresh | NavigationAction::RefreshSchema => "refresh",
             NavigationAction::Connection(..) => "switch connections",
@@ -91,25 +114,58 @@ impl Rustable {
             Some(table) => format!("Discard changes to {table} and {verb}?"),
             None => format!("Discard all changes and {verb}?"),
         };
-        let blocked = self.pending.is_some() || (matches!(confirmation.action, NavigationAction::Connection(..))
-            && self.worker.transaction_state().blocks_replacement());
-        if let Some(discard) = crate::session_windows::discard_confirmation(ctx, &message, blocked) {
+        let blocked = self.pending.is_some()
+            || (matches!(confirmation.action, NavigationAction::Connection(..))
+                && self.close_work_blocked());
+        if let Some(discard) = crate::session_windows::discard_confirmation(ctx, &message, blocked)
+        {
             self.resolve_navigation(discard);
         }
     }
 
     pub(super) fn resolve_navigation(&mut self, discard: bool) {
-        if discard && (self.pending.is_some() || (self.navigation_confirmation.as_ref()
-            .is_some_and(|c| matches!(c.action, NavigationAction::Connection(..)))
-            && self.worker.transaction_state().blocks_replacement())) { return; }
-        let Some(confirmation) = self.navigation_confirmation.take() else { return; };
-        if !discard {
-            if let Some(edit) = &mut self.edit { edit.focus = true; }
+        if discard
+            && (self.pending.is_some()
+                || (self
+                    .navigation_confirmation
+                    .as_ref()
+                    .is_some_and(|c| matches!(c.action, NavigationAction::Connection(..)))
+                    && self.close_work_blocked()))
+        {
             return;
         }
-        let includes = |name: &str| confirmation.table.as_deref().is_none_or(|table| table == name);
-        if self.edit.as_ref().is_some_and(|edit| includes(&edit.table)) { self.edit = None; }
-        if includes(&self.browse.table) { self.rename = None; self.rename_inline = false; }
+        let Some(confirmation) = self.navigation_confirmation.take() else {
+            return;
+        };
+        if !discard {
+            if let Some(edit) = &mut self.edit {
+                edit.focus = true;
+            }
+            return;
+        }
+        if matches!(confirmation.action, NavigationAction::Connection(..)) {
+            self.discard_specialized_changes();
+        }
+        let includes = |name: &str| {
+            confirmation
+                .table
+                .as_deref()
+                .is_none_or(|table| table == name)
+        };
+        if self.edit.as_ref().is_some_and(|edit| includes(&edit.table)) {
+            self.edit = None;
+        }
+        if self
+            .add_column
+            .as_ref()
+            .is_some_and(|draft| includes(&draft.table))
+        {
+            self.add_column = None;
+        }
+        if includes(&self.browse.table) {
+            self.rename = None;
+            self.rename_inline = false;
+        }
         self.changes.retain(|change| !includes(change.table()));
         self.record_changes();
         self.error = None;
@@ -147,7 +203,12 @@ mod tests {
             "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO t VALUES(1,'original');"
         ).unwrap();
         let ctx = egui::Context::default();
-        let mut app = Rustable::with_initial_connection(&ctx, Preferences::default(), Command::Open(Some(file.path().into())), None);
+        let mut app = Rustable::with_initial_connection(
+            &ctx,
+            Preferences::default(),
+            Command::Open(Some(file.path().into())),
+            None,
+        );
         settle(&mut app);
         app.safe = false;
         app.open_table("t".into());
@@ -157,10 +218,19 @@ mod tests {
 
     fn draft(app: &Rustable, text: &str, inspector: bool) -> CellEdit {
         CellEdit {
-            bulk_rows: vec![], bulk_changed: false, undo_initialized: false,
-            insert_id: None, advance: 0, table: "t".into(), row: app.table.rows[0].clone(),
-            original_value: Value::Text("original".into()), column: "name".into(),
-            text: text.into(), kind: 3, focus: true, inspector,
+            bulk_rows: vec![],
+            bulk_changed: false,
+            undo_initialized: false,
+            insert_id: None,
+            advance: 0,
+            table: "t".into(),
+            row: app.table.rows[0].clone(),
+            original_value: Value::Text("original".into()),
+            column: "name".into(),
+            text: text.into(),
+            kind: 3,
+            focus: true,
+            inspector,
         }
     }
 
@@ -189,15 +259,23 @@ mod tests {
         for inspector in [false, true] {
             let (_ctx, file, mut app) = fixture();
             app.edit = Some(draft(&app, "changed", inspector));
-            app.changes.push(Change::Cell { original_columns: None, table: "elsewhere".into(),
-                column: "name".into(), original: vec![Value::Integer(1)], value: Value::Text("keep".into()) });
+            app.changes.push(Change::Cell {
+                original_columns: None,
+                table: "elsewhere".into(),
+                column: "name".into(),
+                original: vec![Value::Integer(1)],
+                value: Value::Text("keep".into()),
+            });
             app.record_changes();
             let other = app.changes.clone();
             app.refresh_current_view();
             assert!(app.pending.is_none());
             assert!(app.error.is_none());
             assert!(app.navigation_confirmation.is_some());
-            assert!(!app.finish_cell_edit(), "opening the dialog must not stage a blur");
+            assert!(
+                !app.finish_cell_edit(),
+                "opening the dialog must not stage a blur"
+            );
             app.resolve_navigation(false);
             assert_eq!(app.edit.as_ref().unwrap().text, "changed");
             assert_eq!(app.changes, other);
@@ -206,8 +284,10 @@ mod tests {
             assert!(app.edit.is_none());
             assert_eq!(app.changes, other);
             settle(&mut app);
-            let text: String = rusqlite::Connection::open(file.path()).unwrap()
-                .query_row("SELECT name FROM t", [], |row| row.get(0)).unwrap();
+            let text: String = rusqlite::Connection::open(file.path())
+                .unwrap()
+                .query_row("SELECT name FROM t", [], |row| row.get(0))
+                .unwrap();
             assert_eq!(text, "original", "discard never writes to the database");
         }
     }
@@ -217,15 +297,23 @@ mod tests {
         for inspector in [false, true] {
             let (_ctx, file, mut app) = fixture();
             app.edit = Some(draft(&app, "changed", inspector));
-            app.changes.push(Change::Cell { original_columns: None, table: "elsewhere".into(),
-                column: "name".into(), original: vec![Value::Integer(1)], value: Value::Text("keep".into()) });
+            app.changes.push(Change::Cell {
+                original_columns: None,
+                table: "elsewhere".into(),
+                column: "name".into(),
+                original: vec![Value::Integer(1)],
+                value: Value::Text("keep".into()),
+            });
             app.record_changes();
             let other = app.changes.clone();
             app.refresh_schema();
             assert!(app.pending.is_none());
             assert!(app.error.is_none());
             assert!(app.navigation_confirmation.is_some());
-            assert!(!app.finish_cell_edit(), "opening the dialog must not stage a blur");
+            assert!(
+                !app.finish_cell_edit(),
+                "opening the dialog must not stage a blur"
+            );
             app.resolve_navigation(false);
             assert_eq!(app.edit.as_ref().unwrap().text, "changed");
             assert_eq!(app.changes, other);
@@ -234,8 +322,10 @@ mod tests {
             assert!(app.edit.is_none());
             assert_eq!(app.changes, other);
             settle(&mut app);
-            let text: String = rusqlite::Connection::open(file.path()).unwrap()
-                .query_row("SELECT name FROM t", [], |row| row.get(0)).unwrap();
+            let text: String = rusqlite::Connection::open(file.path())
+                .unwrap()
+                .query_row("SELECT name FROM t", [], |row| row.get(0))
+                .unwrap();
             assert_eq!(text, "original", "discard never writes to the database");
         }
     }
@@ -267,13 +357,20 @@ mod tests {
         assert!(!app.has_pending_edits());
         let edit = app.edit.as_mut().unwrap();
         edit.original_value = Value::Integer(1);
-        edit.text = "001".into(); edit.kind = 1;
+        edit.text = "001".into();
+        edit.kind = 1;
         assert!(!app.has_pending_edits());
         let edit = app.edit.as_mut().unwrap();
-        edit.original_value = Value::Text(String::new()); edit.text.clear(); edit.kind = 0;
-        assert!(app.has_pending_edits(), "changing empty text to NULL is an edit");
+        edit.original_value = Value::Text(String::new());
+        edit.text.clear();
+        edit.kind = 0;
+        assert!(
+            app.has_pending_edits(),
+            "changing empty text to NULL is an edit"
+        );
         app.edit = None;
-        app.rename_inline = true; app.rename = Some(("name".into(), "name".into()));
+        app.rename_inline = true;
+        app.rename = Some(("name".into(), "name".into()));
         assert!(!app.has_pending_edits());
         app.change_table_view(View::Structure);
         assert!(app.rename.is_none() && !app.rename_inline);
@@ -305,13 +402,21 @@ mod tests {
         let mut samples = Vec::new();
         for frame in 0..180 {
             let start = Instant::now();
-            let output = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(760.0, 600.0))),
-                time: Some(frame as f64 / 120.0 + if frame >= 90 { 30.0 } else { 0.0 }),
-                ..Default::default()
-            }, |ctx| app.navigation_confirmation(ctx));
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(760.0, 600.0),
+                    )),
+                    time: Some(frame as f64 / 120.0 + if frame >= 90 { 30.0 } else { 0.0 }),
+                    ..Default::default()
+                },
+                |ctx| app.navigation_confirmation(ctx),
+            );
             let _ = ctx.tessellate(output.shapes, output.pixels_per_point);
-            if frame >= 20 { samples.push(start.elapsed().as_secs_f64() * 1000.0); }
+            if frame >= 20 {
+                samples.push(start.elapsed().as_secs_f64() * 1000.0);
+            }
             assert!(app.navigation_confirmation.is_some() && app.pending.is_none());
         }
         samples.sort_by(f64::total_cmp);

@@ -163,20 +163,30 @@ impl Rustable {
             Some("Wait for the current operation to finish before enabling AI.")
         } else if self.worker.transaction_state().blocks_replacement() {
             Some("Finish the current transaction before enabling AI.")
-        } else { None }
+        } else {
+            None
+        }
     }
 
     fn enable_matrix(&mut self) -> bool {
-        if self.matrix_enable_blocker().is_some() { return false; }
-        let Some(bridge) = &mut self.matrix else { return false; };
+        if self.matrix_enable_blocker().is_some() {
+            return false;
+        }
+        let Some(bridge) = &mut self.matrix else {
+            return false;
+        };
         bridge.enabled = true;
         bridge.activity = "Ready for your AI client".into();
         true
     }
 
     fn matrix_connector_action(&mut self, action: crate::matrix_connector::Action) {
-        if action == crate::matrix_connector::Action::Enable && !self.enable_matrix() { return; }
-        if let Some(bridge) = &mut self.matrix { bridge.connector_open = false; }
+        if action == crate::matrix_connector::Action::Enable && !self.enable_matrix() {
+            return;
+        }
+        if let Some(bridge) = &mut self.matrix {
+            bridge.connector_open = false;
+        }
     }
 
     pub(super) fn matrix_connector_dialog(&mut self, ctx: &egui::Context) {
@@ -204,7 +214,9 @@ impl Rustable {
 
     pub(crate) fn pause_matrix(&mut self, changed_connection: bool) {
         if let Some(mut bridge) = self.matrix.take() {
-            if bridge.running_tab.is_some() && bridge.running_tab == self.protection.query_tab() { self.protection.clear(); }
+            if bridge.running_tab.is_some() && bridge.running_tab == self.protection.query_tab() {
+                self.protection.clear();
+            }
             if self.matrix_running(&bridge) {
                 self.worker.cancel();
             }
@@ -282,7 +294,8 @@ impl Rustable {
             return;
         };
         if bridge.activity == "AI · run query" && self.pending.is_none() {
-            bridge.activity = if self.destructive_confirm.is_some() || self.protection.modal_open() {
+            bridge.activity = if self.destructive_confirm.is_some() || self.protection.modal_open()
+            {
                 "Waiting for your confirmation".into()
             } else if self.tabs[self.tab].result_error.is_some() {
                 "Query failed · inspect the result message".into()
@@ -406,7 +419,12 @@ impl Rustable {
 
     /// The ordinary connection pill becomes the only interactive surface while
     /// AI owns the workspace. Keep it on the modal layer, not in the disabled toolbar.
-    pub(super) fn matrix_working_bar(&mut self, ctx: &egui::Context, rect: egui::Rect, transaction: db::TransactionState) {
+    pub(super) fn matrix_working_bar(
+        &mut self,
+        ctx: &egui::Context,
+        rect: egui::Rect,
+        transaction: db::TransactionState,
+    ) {
         let bridge = self.matrix.as_ref().unwrap();
         let stopping = !bridge.enabled;
         let editing = bridge.edit.as_ref().is_some_and(|edit| edit.streaming);
@@ -418,7 +436,11 @@ impl Rustable {
             "AI is working · Running query"
         };
         let activity_title = title;
-        let title = if transaction.blocks_replacement() { transaction_indicator::title(transaction, rect.width() < 300.0) } else { title };
+        let title = if transaction.blocks_replacement() {
+            transaction_indicator::title(transaction, rect.width() < 300.0)
+        } else {
+            title
+        };
         let style = self.active_connection_style();
         let identity = format!(
             "{} · {} · {} · {}",
@@ -431,7 +453,11 @@ impl Rustable {
             self.engine,
             self.active_connection_name()
         );
-        let identity = if transaction.blocks_replacement() { format!("{activity_title} · {identity}") } else { identity };
+        let identity = if transaction.blocks_replacement() {
+            format!("{activity_title} · {identity}")
+        } else {
+            identity
+        };
         let id = egui::Id::new((ctx.viewport_id(), "matrix-working"));
         let area = egui::Area::new(id)
             .kind(egui::UiKind::Modal)
@@ -602,7 +628,8 @@ impl Rustable {
             || self.pending.is_some()
             || self.has_pending_edits()
             || self.edit.is_some()
-            || self.protection.modal_open() || self.settings_open
+            || self.protection.modal_open()
+            || self.settings_open
             || self.destructive_confirm.is_some()
             || self.navigation_confirmation.is_some()
             || self.connections
@@ -718,6 +745,7 @@ mod tests {
         app.connections = false;
         app.inspector = false;
         app.engine = "SQLite".into();
+        app.capabilities = crate::db::ConnectorCapabilities::SQLITE;
         app.label = "Studio demo · in memory".into();
         let (_, requests) = mpsc::sync_channel(1);
         (
@@ -766,7 +794,10 @@ mod tests {
         assert!(app.matrix_summary().is_some());
         app.matrix.as_mut().unwrap().connector_open = true;
         app.matrix_connector_action(Action::Cancel);
-        assert!(app.matrix.as_ref().unwrap().enabled, "cancel must preserve existing access");
+        assert!(
+            app.matrix.as_ref().unwrap().enabled,
+            "cancel must preserve existing access"
+        );
     }
 
     #[test]

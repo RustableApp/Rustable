@@ -54,8 +54,12 @@ pub(super) fn format_rows<'a>(
                         table: target,
                         column,
                         original: source,
-                        value, original_columns,
-                    } if original_columns.as_ref().is_none_or(|names| names.as_slice() == columns) && table == Some(target.as_str())
+                        value,
+                        original_columns,
+                    } if original_columns
+                        .as_ref()
+                        .is_none_or(|names| names.as_slice() == columns)
+                        && table == Some(target.as_str())
                         && columns.get(index) == Some(column)
                         && source == row =>
                     {
@@ -152,7 +156,8 @@ mod tests {
     fn copies_staged_values_only_for_matching_table_and_row() {
         let columns = vec!["name".into()];
         let row = vec![Value::Text("before".into())];
-        let changes = vec![Change::Cell { original_columns: None,
+        let changes = vec![Change::Cell {
+            original_columns: None,
             table: "t".into(),
             column: "name".into(),
             original: row.clone(),
@@ -317,7 +322,8 @@ pub(super) fn formatted<'a>(
                                 column,
                                 original,
                                 value,
-                             ..} if table == Some(target.as_str())
+                                ..
+                            } if table == Some(target.as_str())
                                 && column == &columns[*i]
                                 && original == row =>
                             {
@@ -468,7 +474,8 @@ mod format_tests {
     fn formats_escape_and_copy_staged_selected_column() {
         let columns = vec!["id".into(), "body".into()];
         let row = vec![Value::Integer(1), Value::Text("old".into())];
-        let changes = vec![Change::Cell { original_columns: None,
+        let changes = vec![Change::Cell {
+            original_columns: None,
             table: "t".into(),
             column: "body".into(),
             original: row.clone(),
@@ -504,21 +511,44 @@ mod format_tests {
 
 /// Clipboard text uses literal values, with no export quoting or headers.
 pub(super) fn plain_cells<'a>(
-    columns: &[String], rows: impl IntoIterator<Item = &'a [Value]>,
-    changes: &[Change], table: Option<&str>, range: (usize, usize),
+    columns: &[String],
+    rows: impl IntoIterator<Item = &'a [Value]>,
+    changes: &[Change],
+    table: Option<&str>,
+    range: (usize, usize),
 ) -> Result<String, String> {
     let mut output = String::new();
     for (row_index, row) in rows.into_iter().enumerate() {
-        if row_index > 0 { output.push('\n'); }
-        for (field_index, (i, original)) in row.iter().enumerate()
-            .filter(|(i, _)| (range.0..=range.1).contains(i)).enumerate()
+        if row_index > 0 {
+            output.push('\n');
+        }
+        for (field_index, (i, original)) in row
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| (range.0..=range.1).contains(i))
+            .enumerate()
         {
-            if field_index > 0 { output.push('\t'); }
-            let value = changes.iter().find_map(|change| match change {
-                Change::Cell { table: target, column, original: source, value , ..}
-                    if table == Some(target.as_str()) && columns.get(i) == Some(column) && source == row => Some(value),
-                _ => None,
-            }).unwrap_or(original);
+            if field_index > 0 {
+                output.push('\t');
+            }
+            let value = changes
+                .iter()
+                .find_map(|change| match change {
+                    Change::Cell {
+                        table: target,
+                        column,
+                        original: source,
+                        value,
+                        ..
+                    } if table == Some(target.as_str())
+                        && columns.get(i) == Some(column)
+                        && source == row =>
+                    {
+                        Some(value)
+                    }
+                    _ => None,
+                })
+                .unwrap_or(original);
             let text = super::db::clipboard_text(value);
             check_size(output.len().saturating_add(text.len()))?;
             output.push_str(&text);

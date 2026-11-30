@@ -3,6 +3,9 @@
 mod array;
 mod browse;
 mod changes;
+pub(crate) mod compatible;
+#[cfg(test)]
+mod compatible_tests;
 mod export;
 mod import;
 mod interval;
@@ -79,8 +82,16 @@ impl PostgresDriver {
             &[],
         ).map_err(error)?;
         let current: Option<String> = rows.first().and_then(|row| row.get(1));
-        let names = rows.into_iter().map(|row| row.get::<_, String>(0)).collect::<Vec<_>>();
-        if self.schemas.selected.as_ref().is_none_or(|selected| !names.contains(selected)) {
+        let names = rows
+            .into_iter()
+            .map(|row| row.get::<_, String>(0))
+            .collect::<Vec<_>>();
+        if self
+            .schemas
+            .selected
+            .as_ref()
+            .is_none_or(|selected| !names.contains(selected))
+        {
             self.schemas.selected = preferred_schema(&names, current.as_deref());
         }
         self.schemas.names = names;
@@ -141,13 +152,21 @@ impl PostgresDriver {
             }
             let relation: &str = row.get(0);
             origins.insert(row.get::<_, u32>(8), (schema.clone(), relation.to_owned()));
-            if objects.last().is_none_or(|object| object.display_name() != relation) {
+            if objects
+                .last()
+                .is_none_or(|object| object.display_name() != relation)
+            {
                 let kind: &str = row.get(1);
                 objects.push(Object {
                     name: format!("{}.{}", quote(&schema), quote(relation)),
                     schema: Some(schema.clone()),
                     display_name: Some(relation.to_owned()),
-                    kind: if matches!(kind, "v" | "m") { "view" } else { "table" }.into(),
+                    kind: if matches!(kind, "v" | "m") {
+                        "view"
+                    } else {
+                        "table"
+                    }
+                    .into(),
                     columns: Vec::new(),
                     metadata_error: None,
                     ddl: String::new(),
@@ -186,12 +205,19 @@ impl PostgresDriver {
 }
 
 impl Driver for PostgresDriver {
+    fn capabilities(&self) -> super::ConnectorCapabilities {
+        super::ConnectorCapabilities::POSTGRES
+    }
+
     fn table_details(&mut self, table: &str) -> Result<(Vec<Index>, Vec<Object>), String> {
         browse::details(self, table)
     }
 
     fn ensure_connected(&mut self) -> Result<(), String> {
-        let tunnel_lost = self.tunnel.as_mut().is_some_and(|tunnel| tunnel.check_alive().is_err());
+        let tunnel_lost = self
+            .tunnel
+            .as_mut()
+            .is_some_and(|tunnel| tunnel.check_alive().is_err());
         if !self.client.is_closed() && !tunnel_lost {
             return Ok(());
         }
@@ -249,7 +275,10 @@ impl Driver for PostgresDriver {
     fn definition(&mut self, name: &str) -> Result<String, String> {
         self.check_tunnel()?;
         let _watch = self.watch();
-        let row = self.client.query_opt(include_str!("postgres/definition.sql"), &[&name]).map_err(error)?
+        let row = self
+            .client
+            .query_opt(include_str!("postgres/definition.sql"), &[&name])
+            .map_err(error)?
             .ok_or("The relation no longer exists")?;
         let definition: Option<String> = row.get(0);
         definition.ok_or_else(|| "DDL preview is not available for inherited, partitioned, or foreign tables yet. Use pg_dump for their complete definition.".into())
@@ -282,7 +311,11 @@ impl Driver for PostgresDriver {
             _ => TransactionState::Idle,
         }
     }
-    fn import_csv(&mut self, request: &csv_import::Request, cancel: &AtomicBool) -> Result<u64, String> {
+    fn import_csv(
+        &mut self,
+        request: &csv_import::Request,
+        cancel: &AtomicBool,
+    ) -> Result<u64, String> {
         import::import_csv(self, request, cancel)
     }
     fn engine_name(&self) -> &'static str {
@@ -376,10 +409,15 @@ impl Driver for PostgresDriver {
                         budget,
                     )
                     .map_err(|err| {
-                        if let Some(::postgres::error::ErrorPosition::Original(position)) = err.as_db_error().and_then(|error| error.position()) {
-                            let local = statement.char_indices().nth(position.saturating_sub(1) as usize)
+                        if let Some(::postgres::error::ErrorPosition::Original(position)) =
+                            err.as_db_error().and_then(|error| error.position())
+                        {
+                            let local = statement
+                                .char_indices()
+                                .nth(position.saturating_sub(1) as usize)
                                 .map_or(statement.len(), |(byte, _)| byte);
-                            report.error_offset = Some(statement.as_ptr() as usize - sql.as_ptr() as usize + local);
+                            report.error_offset =
+                                Some(statement.as_ptr() as usize - sql.as_ptr() as usize + local);
                         }
                         error(err)
                     })?;
@@ -420,10 +458,7 @@ impl Driver for PostgresDriver {
                     } else {
                         "Autocommitted statements remain committed; an explicit transaction may need ROLLBACK."
                     };
-                    report.error = Some(format!(
-                        "Statement {} failed: {e}. {guidance}",
-                        index + 1
-                    ));
+                    report.error = Some(format!("Statement {} failed: {e}. {guidance}", index + 1));
                     break;
                 }
             }
@@ -434,7 +469,10 @@ impl Driver for PostgresDriver {
             && let Err(failure) = self.client.check_connection()
             && report.error.is_none()
         {
-            report.error = Some(format!("Connection lost while finishing query: {}. Verify the outcome before retrying writes.", error(failure)));
+            report.error = Some(format!(
+                "Connection lost while finishing query: {}. Verify the outcome before retrying writes.",
+                error(failure)
+            ));
         }
         report.elapsed = started.elapsed();
         report
@@ -451,14 +489,27 @@ impl Driver for PostgresDriver {
         self.check_tunnel()?;
         let _watch = self.watch();
         let values = changes::bindings(&query.parameters)?;
-        let (messages, truncated) = self.client.query_text_bounded(&query.sql,
-            values.iter().map(|value| (value, Type::TEXT)), query.originals.len() + 1, budget).map_err(error)?;
-        let mut grid = Grid { truncated, ..Default::default() };
+        let (messages, truncated) = self
+            .client
+            .query_text_bounded(
+                &query.sql,
+                values.iter().map(|value| (value, Type::TEXT)),
+                query.originals.len() + 1,
+                budget,
+            )
+            .map_err(error)?;
+        let mut grid = Grid {
+            truncated,
+            ..Default::default()
+        };
         let mut remaining = budget;
         for message in messages {
             match message {
                 ::postgres::SimpleQueryMessage::RowDescription(columns) => {
-                    grid.columns = columns.iter().map(|column| column.name().to_owned()).collect();
+                    grid.columns = columns
+                        .iter()
+                        .map(|column| column.name().to_owned())
+                        .collect();
                 }
                 ::postgres::SimpleQueryMessage::Row(row) => {
                     let values = row
@@ -473,7 +524,10 @@ impl Driver for PostgresDriver {
                         })
                         .collect::<Result<Vec<_>, String>>()?;
                     let size = values.iter().map(value_size).sum::<usize>();
-                    if size > remaining { grid.truncated = true; continue; }
+                    if size > remaining {
+                        grid.truncated = true;
+                        continue;
+                    }
                     remaining -= size;
                     grid.rows.push(values);
                 }
@@ -599,7 +653,10 @@ impl CancelWatch {
                     match result {
                         Ok(true) => break,
                         result => {
-                            let error = match result { Err(error) => error.to_string(), _ => "request timed out".into() };
+                            let error = match result {
+                                Err(error) => error.to_string(),
+                                _ => "request timed out".into(),
+                            };
                             if let Some(progress) = &progress {
                                 progress.notify(format!("Could not send cancellation: {error}. The query may still be running. Retry cancellation or inspect running queries."));
                             }
@@ -1175,23 +1232,53 @@ mod tests {
     #[ignore = "requires disposable PostgreSQL on port 54329"]
     fn ddl_preview_reads_live_catalog() {
         assert_eq!(std::env::var("RUSTABLE_POSTGRES_QA").as_deref(), Ok("1"));
-        let mut driver = PostgresDriver::open(&crate::connection::PostgresConfig {
-            host: "127.0.0.1".into(), port: 54329, database: "rustable_qa".into(),
-            user: "postgres".into(), password: "rustable_qa_only".into(), tls: crate::connection::PostgresTlsMode::Disable, ssh: None,
-        }, Arc::new(AtomicBool::new(false))).unwrap();
+        let mut driver = PostgresDriver::open(
+            &crate::connection::PostgresConfig {
+                host: "127.0.0.1".into(),
+                port: 54329,
+                database: "rustable_qa".into(),
+                user: "postgres".into(),
+                password: "rustable_qa_only".into(),
+                tls: crate::connection::PostgresTlsMode::Disable,
+                ssh: None,
+            },
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
         driver.client.batch_execute("BEGIN; CREATE SCHEMA rustable_ddl_qa; CREATE TABLE rustable_ddl_qa.example(id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, label text NOT NULL DEFAULT 'hello', calculated integer GENERATED ALWAYS AS (id+1) STORED, CONSTRAINT positive CHECK (id>0)); CREATE INDEX label_idx ON rustable_ddl_qa.example(label); CREATE VIEW rustable_ddl_qa.visible AS SELECT label FROM rustable_ddl_qa.example").unwrap();
         let ddl = driver.definition("rustable_ddl_qa.example").unwrap();
-        for expected in ["CREATE TABLE rustable_ddl_qa.example", "GENERATED ALWAYS AS IDENTITY", "NOT NULL", "DEFAULT 'hello'", "GENERATED ALWAYS AS", "STORED", "PRIMARY KEY", "CONSTRAINT positive CHECK", "CREATE INDEX label_idx"] {
+        for expected in [
+            "CREATE TABLE rustable_ddl_qa.example",
+            "GENERATED ALWAYS AS IDENTITY",
+            "NOT NULL",
+            "DEFAULT 'hello'",
+            "GENERATED ALWAYS AS",
+            "STORED",
+            "PRIMARY KEY",
+            "CONSTRAINT positive CHECK",
+            "CREATE INDEX label_idx",
+        ] {
             assert!(ddl.contains(expected), "Missing {expected}: {ddl}");
         }
         let view = driver.definition("rustable_ddl_qa.visible").unwrap();
         assert!(view.contains("CREATE VIEW rustable_ddl_qa.visible AS"));
         assert!(view.ends_with(';'));
-        driver.client.batch_execute("ALTER TABLE rustable_ddl_qa.example ADD COLUMN fresh boolean").unwrap();
-        assert!(driver.definition("rustable_ddl_qa.example").unwrap().contains("fresh boolean"));
+        driver
+            .client
+            .batch_execute("ALTER TABLE rustable_ddl_qa.example ADD COLUMN fresh boolean")
+            .unwrap();
+        assert!(
+            driver
+                .definition("rustable_ddl_qa.example")
+                .unwrap()
+                .contains("fresh boolean")
+        );
         assert!(driver.definition("rustable_ddl_qa.missing").is_err());
         // The preview should itself parse as DDL for a regular table.
-        driver.client.batch_execute("DROP SCHEMA rustable_ddl_qa CASCADE; CREATE SCHEMA rustable_ddl_qa").unwrap();
+        driver
+            .client
+            .batch_execute("DROP SCHEMA rustable_ddl_qa CASCADE; CREATE SCHEMA rustable_ddl_qa")
+            .unwrap();
         driver.client.batch_execute(&ddl).unwrap();
         driver.client.batch_execute("ROLLBACK").unwrap();
     }
@@ -1219,7 +1306,14 @@ mod tests {
             assert!(check_statement(sql, true).is_err());
             assert!(check_statement(sql, false).is_ok());
         }
-        for sql in ["/* recovery */ COMMIT", "END", "ROLLBACK", "ABORT", "ROLLBACK TO SAVEPOINT x", "COMMIT AND CHAIN"] {
+        for sql in [
+            "/* recovery */ COMMIT",
+            "END",
+            "ROLLBACK",
+            "ABORT",
+            "ROLLBACK TO SAVEPOINT x",
+            "COMMIT AND CHAIN",
+        ] {
             assert!(check_statement(sql, true).is_ok(), "{sql}");
         }
         assert!(check_statement("SELECT 1", true).is_ok());
@@ -1334,7 +1428,9 @@ mod live_tests {
                     table: "autocommit_qa".into(),
                     ..Default::default()
                 },
-                &cancel, ExportFormat::Csv)
+                &cancel,
+                ExportFormat::Csv
+            )
             .unwrap_err()
             .contains("Finish the SQL transaction")
         );
@@ -1417,7 +1513,8 @@ mod live_tests {
             "SELECT set_config('transaction_read_only','off',true)",
             std::iter::empty::<(&(dyn ToSql + Sync), Type)>(),
             &["SET LOCAL transaction_read_only = on"],
-            QUERY_LIMIT, BYTE_LIMIT,
+            QUERY_LIMIT,
+            BYTE_LIMIT,
         );
         if let Ok(mut rows) = denied {
             assert!(rows.next().is_err(), "safe flag can be disabled");
@@ -1460,7 +1557,8 @@ mod live_tests {
                         "INSERT INTO pipeline_qa VALUES (1) RETURNING id",
                         std::iter::empty::<(&(dyn ToSql + Sync), Type)>(),
                         &prefix,
-                        QUERY_LIMIT, BYTE_LIMIT,
+                        QUERY_LIMIT,
+                        BYTE_LIMIT,
                     )
                     .is_err()
             );
@@ -1471,16 +1569,27 @@ mod live_tests {
                 .get(0);
             assert_eq!(count, 0, "query executed despite failed prefix");
         }
-        let mut rows = driver.client.query_typed_raw_bounded_with_prefix(
-            "SELECT count(*) FROM pipeline_qa",
-            std::iter::empty::<(&(dyn ToSql + Sync), Type)>(),
-            &["INSERT INTO pipeline_qa VALUES (9)"],
-            QUERY_LIMIT, BYTE_LIMIT,
-        ).unwrap();
-        assert_eq!(rows.next().unwrap().unwrap().get::<_, i64>(0), 1, "prefix must execute exactly once");
+        let mut rows = driver
+            .client
+            .query_typed_raw_bounded_with_prefix(
+                "SELECT count(*) FROM pipeline_qa",
+                std::iter::empty::<(&(dyn ToSql + Sync), Type)>(),
+                &["INSERT INTO pipeline_qa VALUES (9)"],
+                QUERY_LIMIT,
+                BYTE_LIMIT,
+            )
+            .unwrap();
+        assert_eq!(
+            rows.next().unwrap().unwrap().get::<_, i64>(0),
+            1,
+            "prefix must execute exactly once"
+        );
         assert!(rows.next().unwrap().is_none());
         drop(rows);
-        driver.client.batch_execute("DELETE FROM pipeline_qa").unwrap();
+        driver
+            .client
+            .batch_execute("DELETE FROM pipeline_qa")
+            .unwrap();
         let request_cancel = cancel.clone();
         let canceller = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(100));
@@ -1767,15 +1876,32 @@ mod live_tests {
             .iter()
             .find(|o| o.name == "\"rustable.qa\".\"test.table\"")
             .unwrap();
-        for (column, operator, value, expected) in [("id", ">", "1", 2), ("name", "Contains", "%", 1), ("id", "IN", "[2]", 2), ("Raw SQL", "=", "id = 1 AND name LIKE 'a%'", 1)] {
-            let request = Browse { table: table.name.clone(), filters: vec![crate::db::filters::Filter { enabled: true, column: column.into(), operator: operator.into(), value: value.into() }], ..Default::default() };
+        for (column, operator, value, expected) in [
+            ("id", ">", "1", 2),
+            ("name", "Contains", "%", 1),
+            ("id", "IN", "[2]", 2),
+            ("Raw SQL", "=", "id = 1 AND name LIKE 'a%'", 1),
+        ] {
+            let request = Browse {
+                table: table.name.clone(),
+                filters: vec![crate::db::filters::Filter {
+                    enabled: true,
+                    column: column.into(),
+                    operator: operator.into(),
+                    value: value.into(),
+                }],
+                ..Default::default()
+            };
             let filtered = driver.browse(&request).unwrap();
             assert_eq!(filtered.grid.rows.len(), 1);
             assert_eq!(filtered.grid.rows[0][0], Value::Integer(expected));
             let directory = tempfile::tempdir().unwrap();
             let path = directory.path().join("filtered.json");
-            driver.export_table(&path, &request, &cancel, ExportFormat::Json).unwrap();
-            let json: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            driver
+                .export_table(&path, &request, &cancel, ExportFormat::Json)
+                .unwrap();
+            let json: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
             assert_eq!(json[0]["id"], expected);
             assert_eq!(json.as_array().unwrap().len(), 1);
         }
@@ -1965,16 +2091,35 @@ mod schema_tests {
     fn streamed_catalog_preserves_empty_relations_and_column_metadata() {
         assert_eq!(std::env::var("RUSTABLE_POSTGRES_QA").as_deref(), Ok("1"));
         let cancel = Arc::new(AtomicBool::new(false));
-        let mut driver = PostgresDriver::open(&crate::connection::PostgresConfig {
-            host: "127.0.0.1".into(), port: 54329, database: "rustable_qa".into(),
-            user: "postgres".into(), password: "rustable_qa_only".into(), tls: crate::connection::PostgresTlsMode::Disable, ssh: None,
-        }, cancel).unwrap();
+        let mut driver = PostgresDriver::open(
+            &crate::connection::PostgresConfig {
+                host: "127.0.0.1".into(),
+                port: 54329,
+                database: "rustable_qa".into(),
+                user: "postgres".into(),
+                password: "rustable_qa_only".into(),
+                tls: crate::connection::PostgresTlsMode::Disable,
+                ssh: None,
+            },
+            cancel,
+        )
+        .unwrap();
         driver.client.batch_execute("BEGIN; CREATE SCHEMA rustable_catalog_stream_qa; CREATE TABLE rustable_catalog_stream_qa.empty(); CREATE TABLE rustable_catalog_stream_qa.typed(id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, gone text, name text NOT NULL DEFAULT 'hello', calculated integer GENERATED ALWAYS AS (id+1) STORED); ALTER TABLE rustable_catalog_stream_qa.typed DROP COLUMN gone; CREATE VIEW rustable_catalog_stream_qa.visible AS SELECT id,name FROM rustable_catalog_stream_qa.typed").unwrap();
         let objects = driver.select_schema("rustable_catalog_stream_qa").unwrap();
-        assert_eq!(objects.iter().map(Object::display_name).collect::<Vec<_>>(), ["empty", "typed", "visible"]);
+        assert_eq!(
+            objects.iter().map(Object::display_name).collect::<Vec<_>>(),
+            ["empty", "typed", "visible"]
+        );
         assert!(objects[0].columns.is_empty());
         assert_eq!(objects[0].kind, "table");
-        assert_eq!(objects[1].columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["id", "name", "calculated"]);
+        assert_eq!(
+            objects[1]
+                .columns
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect::<Vec<_>>(),
+            ["id", "name", "calculated"]
+        );
         assert!(objects[1].columns[0].pk && objects[1].columns[0].generated);
         assert!(objects[1].columns[1].not_null);
         assert!(objects[1].columns[1].default.contains("hello"));
@@ -1982,12 +2127,21 @@ mod schema_tests {
         assert_eq!(objects[2].kind, "view");
         assert_eq!(objects[2].columns.len(), 2);
         assert_eq!(driver.client.transaction_status(), Some(b'T'));
-        driver.client.batch_execute("ALTER TABLE rustable_catalog_stream_qa.typed ADD COLUMN fresh boolean").unwrap();
+        driver
+            .client
+            .batch_execute("ALTER TABLE rustable_catalog_stream_qa.typed ADD COLUMN fresh boolean")
+            .unwrap();
         let refreshed = driver.objects().unwrap();
         assert_eq!(refreshed[1].columns.last().unwrap().name, "fresh");
         driver.client.batch_execute("ROLLBACK").unwrap();
         driver.objects().unwrap();
-        assert!(!driver.schemas.names.iter().any(|s| s == "rustable_catalog_stream_qa"));
+        assert!(
+            !driver
+                .schemas
+                .names
+                .iter()
+                .any(|s| s == "rustable_catalog_stream_qa")
+        );
     }
 
     #[test]
@@ -2091,18 +2245,47 @@ mod foreign_key_navigation_tests {
     #[ignore = "requires opted-in disposable PostgreSQL QA server on port 54329"]
     fn live_composite_foreign_key_navigation() {
         assert_eq!(std::env::var("RUSTABLE_POSTGRES_QA").as_deref(), Ok("1"));
-        let mut driver = PostgresDriver::open(&crate::connection::PostgresConfig { host:"127.0.0.1".into(),port:54329,database:"rustable_qa".into(),user:"postgres".into(),password:"rustable_qa_only".into(),tls: crate::connection::PostgresTlsMode::Disable,ssh:None },Arc::new(AtomicBool::new(false))).unwrap();
+        let mut driver = PostgresDriver::open(
+            &crate::connection::PostgresConfig {
+                host: "127.0.0.1".into(),
+                port: 54329,
+                database: "rustable_qa".into(),
+                user: "postgres".into(),
+                password: "rustable_qa_only".into(),
+                tls: crate::connection::PostgresTlsMode::Disable,
+                ssh: None,
+            },
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
         driver.client.batch_execute("CREATE TEMP TABLE fk_nav_parent(tenant TEXT,id INT,PRIMARY KEY(tenant,id)); CREATE TEMP TABLE fk_nav_child(a TEXT,b INT,FOREIGN KEY(a,b) REFERENCES fk_nav_parent(tenant,id)); INSERT INTO fk_nav_parent VALUES('a',3),('b',3); INSERT INTO fk_nav_child VALUES('a',3)").unwrap();
         for _ in 0..2 {
-            let source = driver.browse(&Browse { table:"fk_nav_child".into(),..Default::default() }).unwrap();
-            assert_eq!(source.foreign_keys.len(),1);
+            let source = driver
+                .browse(&Browse {
+                    table: "fk_nav_child".into(),
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!(source.foreign_keys.len(), 1);
             let key = &source.foreign_keys[0];
-            assert_eq!(key.referenced_columns,vec!["tenant","id"]);
-            let filters = key.filters(&source.grid.columns,&source.grid.rows[0]).unwrap();
-            let table = format!("{}.{}",quote(key.schema.as_ref().unwrap()),quote(&key.table));
-            let target = driver.browse(&Browse { table,filters,..Default::default() }).unwrap();
-            assert_eq!(target.grid.rows.len(),1);
-            assert_eq!(target.grid.rows[0][0],Value::Text("a".into()));
+            assert_eq!(key.referenced_columns, vec!["tenant", "id"]);
+            let filters = key
+                .filters(&source.grid.columns, &source.grid.rows[0])
+                .unwrap();
+            let table = format!(
+                "{}.{}",
+                quote(key.schema.as_ref().unwrap()),
+                quote(&key.table)
+            );
+            let target = driver
+                .browse(&Browse {
+                    table,
+                    filters,
+                    ..Default::default()
+                })
+                .unwrap();
+            assert_eq!(target.grid.rows.len(), 1);
+            assert_eq!(target.grid.rows[0][0], Value::Text("a".into()));
         }
     }
 }
@@ -2115,13 +2298,21 @@ mod query_lifetime_tests {
     fn queries_have_no_default_statement_or_lock_deadline() {
         assert_eq!(std::env::var("RUSTABLE_POSTGRES_QA").as_deref(), Ok("1"));
         let config = crate::connection::PostgresConfig {
-            host: "127.0.0.1".into(), port: 54329, database: "rustable_qa".into(),
-            user: "postgres".into(), password: "rustable_qa_only".into(), tls: crate::connection::PostgresTlsMode::Disable, ssh: None,
+            host: "127.0.0.1".into(),
+            port: 54329,
+            database: "rustable_qa".into(),
+            user: "postgres".into(),
+            password: "rustable_qa_only".into(),
+            tls: crate::connection::PostgresTlsMode::Disable,
+            ssh: None,
         };
         let cancel = Arc::new(AtomicBool::new(false));
         let mut driver = PostgresDriver::open(&config, cancel.clone()).unwrap();
         for setting in ["statement_timeout", "lock_timeout"] {
-            let row = driver.client.query_one("SELECT current_setting($1)", &[&setting]).unwrap();
+            let row = driver
+                .client
+                .query_one("SELECT current_setting($1)", &[&setting])
+                .unwrap();
             assert_eq!(row.get::<_, String>(0), "0");
         }
         let trigger = cancel.clone();
@@ -2131,7 +2322,11 @@ mod query_lifetime_tests {
         });
         let report = driver.execute("SELECT pg_sleep(15)", false, &cancel);
         cancellation.join().unwrap();
-        assert!(report.error.as_ref().is_some_and(|e| e.contains("cancel")), "{:?}", report.error);
+        assert!(
+            report.error.as_ref().is_some_and(|e| e.contains("cancel")),
+            "{:?}",
+            report.error
+        );
         cancel.store(false, Ordering::Relaxed);
         assert!(driver.execute("SELECT 1", false, &cancel).error.is_none());
     }
@@ -2236,26 +2431,63 @@ mod custom_type_stream_tests {
                 "INSERT INTO bounded_rows SELECT i, 'active'::pg_temp.bounded_state FROM generate_series(1,10) i RETURNING id,state",
                 std::iter::empty::<(&(dyn ToSql + Sync), Type)>(), &[], row_limit, byte_limit,
             ).unwrap();
-            let grid = collect(rows, vec!["id".into(), "state".into()], 20, BYTE_LIMIT, &AtomicBool::new(false)).unwrap();
+            let grid = collect(
+                rows,
+                vec!["id".into(), "state".into()],
+                20,
+                BYTE_LIMIT,
+                &AtomicBool::new(false),
+            )
+            .unwrap();
             assert!(grid.truncated);
             assert_eq!(grid.rows.len(), expected_rows);
             assert_eq!(grid.affected, 10);
             if expected_rows > 0 {
-                assert_eq!(grid.rows[0], [Value::Integer(1), Value::Text("active".into())]);
+                assert_eq!(
+                    grid.rows[0],
+                    [Value::Integer(1), Value::Text("active".into())]
+                );
             }
-            assert_eq!(client.query_one("SELECT count(*) FROM bounded_rows", &[]).unwrap().get::<_, i64>(0), 10);
+            assert_eq!(
+                client
+                    .query_one("SELECT count(*) FROM bounded_rows", &[])
+                    .unwrap()
+                    .get::<_, i64>(0),
+                10
+            );
             // A cached enum uses the ordinary streaming decoder on the next run.
-            let rows = client.query_typed_raw_bounded_with_prefix(
-                "SELECT state FROM bounded_rows ORDER BY id", std::iter::empty::<(&(dyn ToSql + Sync), Type)>(), &[], 20, BYTE_LIMIT,
-            ).unwrap();
-            let grid = collect(rows, vec!["state".into()], 20, BYTE_LIMIT, &AtomicBool::new(false)).unwrap();
+            let rows = client
+                .query_typed_raw_bounded_with_prefix(
+                    "SELECT state FROM bounded_rows ORDER BY id",
+                    std::iter::empty::<(&(dyn ToSql + Sync), Type)>(),
+                    &[],
+                    20,
+                    BYTE_LIMIT,
+                )
+                .unwrap();
+            let grid = collect(
+                rows,
+                vec!["state".into()],
+                20,
+                BYTE_LIMIT,
+                &AtomicBool::new(false),
+            )
+            .unwrap();
             assert!(!grid.truncated);
             assert_eq!(grid.rows.len(), 10);
             assert_eq!(grid.rows[0], [Value::Text("active".into())]);
-            client.batch_execute("CREATE DOMAIN pg_temp.empty_domain AS integer").unwrap();
-            let mut rows = client.query_typed_raw_bounded_with_prefix(
-                "SELECT 1::pg_temp.empty_domain AS empty WHERE false", std::iter::empty::<(&(dyn ToSql + Sync), Type)>(), &[], 20, BYTE_LIMIT,
-            ).unwrap();
+            client
+                .batch_execute("CREATE DOMAIN pg_temp.empty_domain AS integer")
+                .unwrap();
+            let mut rows = client
+                .query_typed_raw_bounded_with_prefix(
+                    "SELECT 1::pg_temp.empty_domain AS empty WHERE false",
+                    std::iter::empty::<(&(dyn ToSql + Sync), Type)>(),
+                    &[],
+                    20,
+                    BYTE_LIMIT,
+                )
+                .unwrap();
             assert_eq!(rows.columns()[0].name(), "empty");
             assert!(rows.next().unwrap().is_none());
             assert_eq!(rows.rows_affected(), Some(0));
@@ -2268,18 +2500,29 @@ mod custom_type_stream_tests {
     fn uncached_custom_type_with_large_rows_does_not_stall() {
         assert_eq!(std::env::var("RUSTABLE_POSTGRES_QA").as_deref(), Ok("1"));
         let config = crate::connection::PostgresConfig {
-            host: "127.0.0.1".into(), port: 54329, database: "rustable_qa".into(),
-            user: "postgres".into(), password: "rustable_qa_only".into(), tls: crate::connection::PostgresTlsMode::Disable, ssh: None,
+            host: "127.0.0.1".into(),
+            port: 54329,
+            database: "rustable_qa".into(),
+            user: "postgres".into(),
+            password: "rustable_qa_only".into(),
+            tls: crate::connection::PostgresTlsMode::Disable,
+            ssh: None,
         };
         let cancel = Arc::new(AtomicBool::new(false));
         let mut driver = PostgresDriver::open(&config, cancel.clone()).unwrap();
         driver.client.batch_execute("CREATE TYPE pg_temp.stream_state AS ENUM ('active'); CREATE TEMP TABLE stream_stores AS SELECT i, 'active'::pg_temp.stream_state AS state, repeat('x',100000) AS payload, NULL::text AS col FROM generate_series(1,20) i;").unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let worker = std::thread::spawn(move || {
-            let result = driver.execute("SELECT * FROM stream_stores WHERE col IS NULL LIMIT 20", true, &cancel);
+            let result = driver.execute(
+                "SELECT * FROM stream_stores WHERE col IS NULL LIMIT 20",
+                true,
+                &cancel,
+            );
             let _ = tx.send(result);
         });
-        let report = rx.recv_timeout(Duration::from_secs(5)).expect("custom-type result stream stalled");
+        let report = rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("custom-type result stream stalled");
         assert!(report.error.is_none(), "{:?}", report.error);
         assert_eq!(report.grids[0].rows.len(), 20);
         worker.join().unwrap();

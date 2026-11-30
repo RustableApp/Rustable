@@ -23,7 +23,9 @@ fn change_history_action_benchmark() {
         let start = Instant::now();
         history.record(black_box(&changes));
         let elapsed = start.elapsed().as_secs_f64() * 1000.0;
-        if index >= 20 { record.push(elapsed); }
+        if index >= 20 {
+            record.push(elapsed);
+        }
     }
     record.sort_by(f64::total_cmp);
     crate::ui_benchmark::report("history/record", &record);
@@ -35,7 +37,9 @@ fn change_history_action_benchmark() {
             black_box(&result);
             let elapsed = start.elapsed().as_secs_f64() * 1000.0;
             assert_eq!(result.len(), if redo { index + 1 } else { 179 - index });
-            if index >= 20 { times.push(elapsed); }
+            if index >= 20 {
+                times.push(elapsed);
+            }
         }
         times.sort_by(f64::total_cmp);
         crate::ui_benchmark::report(if redo { "history/redo" } else { "history/undo" }, &times);

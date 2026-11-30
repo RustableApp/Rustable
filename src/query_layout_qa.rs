@@ -10,6 +10,7 @@ fn fixture(ctx: &egui::Context, count: usize) -> Rustable {
     app.prefs.activity_visible = false;
     app.label = "Studio demo".into();
     app.engine = "SQLite".into();
+    app.capabilities = crate::db::ConnectorCapabilities::SQLITE;
     let tab = &mut app.tabs[0];
     tab.open = true;
     tab.sql = "-- Customer report\nSELECT id, name, plan FROM customers LIMIT 5;\n\n-- Order summary\nSELECT status, COUNT(*) AS orders FROM orders GROUP BY status;\n\n-- Recent activity\nSELECT * FROM events LIMIT 12;\n\n-- Update confirmation\nUPDATE customers SET active = 1 WHERE id = 42;".into();
@@ -65,17 +66,25 @@ impl Rustable {
             saved: Option<std::sync::mpsc::Receiver<()>>,
         }
         impl eframe::App for Preview {
-            fn persist_egui_memory(&self) -> bool { false }
+            fn persist_egui_memory(&self) -> bool {
+                false
+            }
             fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
                 for event in &input.events {
-                    if let egui::Event::PointerClickCount(count) = event { self.native_count = *count; }
+                    if let egui::Event::PointerClickCount(count) = event {
+                        self.native_count = *count;
+                    }
                 }
                 // Keep popup animation deterministic even when native QA frames run unpaced.
-                if self.menu_capture.is_some() { input.time = Some(self.frame as f64 / 60.0); }
+                if self.menu_capture.is_some() {
+                    input.time = Some(self.frame as f64 / 60.0);
+                }
                 if let Some(pos) = self.menu_capture.filter(|_| matches!(self.frame, 1 | 2)) {
                     input.events.push(egui::Event::PointerMoved(pos));
                     input.events.push(egui::Event::PointerButton {
-                        pos, button: egui::PointerButton::Primary, pressed: self.frame == 1,
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed: self.frame == 1,
                         modifiers: egui::Modifiers::NONE,
                     });
                 }
@@ -128,11 +137,26 @@ impl Rustable {
                 } else {
                     self.app.toolbar(ctx);
                 }
-                if !self.app.prefs.sidebar_hidden { self.app.sidebar(ctx); }
+                if !self.app.prefs.sidebar_hidden {
+                    self.app.sidebar(ctx);
+                }
                 self.app.workspace(ctx);
                 self.app.settings_window(ctx);
                 self.app.protection_confirmation(ctx);
-                if !self.interactive && self.saved.is_none() && !ctx.will_discard() && self.frame >= if self.menu_capture.is_some() || std::env::var_os("RUSTABLE_PROTECTION_CAPTURE").is_some() { 20 } else if self.assist { 8 } else { 3 } {
+                if !self.interactive
+                    && self.saved.is_none()
+                    && !ctx.will_discard()
+                    && self.frame
+                        >= if self.menu_capture.is_some()
+                            || std::env::var_os("RUSTABLE_PROTECTION_CAPTURE").is_some()
+                        {
+                            20
+                        } else if self.assist {
+                            8
+                        } else {
+                            3
+                        }
+                {
                     if self.assist {
                         assert_eq!(
                             self.app.tabs[0].sql,
@@ -143,11 +167,16 @@ impl Rustable {
                 }
                 self.frame += 1;
                 if self.interactive {
-                    egui::Window::new("Native input QA").anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -12.0]).show(ctx, |ui| {
-                        ui.label(format!("Native click count: {}", self.native_count));
-                        ui.label(format!("Connection requests: {}", self.app.window_requests.len()));
-                        ui.label(format!("SQL selection: {:?}", self.app.tabs[0].cursor));
-                    });
+                    egui::Window::new("Native input QA")
+                        .anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -12.0])
+                        .show(ctx, |ui| {
+                            ui.label(format!("Native click count: {}", self.native_count));
+                            ui.label(format!(
+                                "Connection requests: {}",
+                                self.app.window_requests.len()
+                            ));
+                            ui.label(format!("SQL selection: {:?}", self.app.tabs[0].cursor));
+                        });
                 } else {
                     ctx.request_repaint_after(std::time::Duration::from_millis(50));
                 }
@@ -170,19 +199,101 @@ impl Rustable {
             Box::new(move |cc| {
                 crate::fonts::install(&cc.egui_ctx);
                 let result_count = std::env::var("RUSTABLE_QUERY_RESULT_COUNT")
-                    .ok().and_then(|value| value.parse().ok()).unwrap_or(8);
+                    .ok()
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(8);
                 let mut app = fixture(&cc.egui_ctx, if assist { 0 } else { result_count });
+                if let Ok(engine) = std::env::var("RUSTABLE_QUERY_ENGINE") {
+                    assert!(
+                        matches!(
+                            engine.as_str(),
+                            "ClickHouse" | "BigQuery" | "Snowflake" | "Amazon Athena"
+                        ),
+                        "supported QA-only SQL engine"
+                    );
+                    app.engine = engine;
+                    app.capabilities = db::ConnectorCapabilities::default();
+                    app.session_dialect = Some(crate::sql::Dialect::for_engine(&app.engine));
+                    app.label = format!("{} · design fixture", app.engine);
+                    app.warehouse_context = match app.engine.as_str() {
+                        "BigQuery" => Some(db::WarehouseContext::BigQuery {
+                            project: "analytics-production".into(),
+                            dataset: "customer_insights".into(),
+                            location: "EU".into(),
+                            maximum_bytes_billed: Some(1_073_741_824),
+                        }),
+                        "Snowflake" => Some(db::WarehouseContext::Snowflake {
+                            database: "ANALYTICS".into(),
+                            schema: "CUSTOMER_INSIGHTS".into(),
+                            warehouse: "ANALYST_WH".into(),
+                            role: "ANALYST_READONLY".into(),
+                        }),
+                        "Amazon Athena" => Some(db::WarehouseContext::Athena {
+                            region: "eu-west-1".into(),
+                            workgroup: "analysts".into(),
+                            catalog: "AwsDataCatalog".into(),
+                            database: "customer_insights".into(),
+                        }),
+                        _ => None,
+                    };
+                }
+                if std::env::var_os("RUSTABLE_EXECUTION_DETAILS_CAPTURE").is_some() {
+                    let mut details = db::WarehouseExecution::new(
+                        app.warehouse_context.clone().expect("warehouse QA engine"),
+                        "fixture-job-7c94a8".into(),
+                    );
+                    details.bytes_processed = Some(4_194_304);
+                    details.bytes_billed = Some(10_485_760);
+                    details.reused_result = Some(false);
+                    let mut grid = (*app.tabs[0].grid).clone();
+                    grid.warehouse_execution = Some(Arc::new(details));
+                    let grid = Arc::new(grid);
+                    app.tabs[0].grid = grid.clone();
+                    if !app.tabs[0].results.is_empty() {
+                        app.tabs[0].results[0] = grid;
+                    }
+                    app.tabs[0].result_view = ResultView::Message;
+                    if let Some(db::WarehouseContext::BigQuery {
+                        project,
+                        maximum_bytes_billed,
+                        ..
+                    }) = &mut app.warehouse_context
+                    {
+                        *project = "next-billing-project".into();
+                        *maximum_bytes_billed = Some(2_147_483_648);
+                    }
+                }
+                if std::env::var_os("RUSTABLE_PARTIAL_RESULT_CAPTURE").is_some() {
+                    let mut grid = (*app.tabs[0].grid).clone();
+                    grid.truncated = true;
+                    let grid = Arc::new(grid);
+                    app.tabs[0].grid = grid.clone();
+                    if !app.tabs[0].results.is_empty() {
+                        app.tabs[0].results[0] = grid;
+                    }
+                    app.tabs[0].result_view = ResultView::Message;
+                }
                 if std::env::var_os("RUSTABLE_SCHEMA_CAPTURE").is_some() {
                     app.prefs.sidebar_hidden = false;
-                    app.objects = ["customers", "orders", "events"].into_iter().map(|name| Object {
-                        name: name.into(), schema: None, display_name: None, metadata_error: None,
-                        columns: Vec::new(), kind: "table".into(), ddl: String::new(),
-                    }).collect();
+                    app.objects = ["customers", "orders", "events"]
+                        .into_iter()
+                        .map(|name| Object {
+                            name: name.into(),
+                            schema: None,
+                            display_name: None,
+                            metadata_error: None,
+                            columns: Vec::new(),
+                            kind: "table".into(),
+                            ddl: String::new(),
+                        })
+                        .collect();
                 }
                 if std::env::var_os("RUSTABLE_LOADING_CAPTURE").is_some() {
                     app.pending = Some(Pending::Query(0));
                     app.started = Instant::now() - std::time::Duration::from_secs(3);
-                    if std::env::var_os("RUSTABLE_CANCELLING_CAPTURE").is_some() { app.worker.cancel(); }
+                    if std::env::var_os("RUSTABLE_CANCELLING_CAPTURE").is_some() {
+                        app.worker.cancel();
+                    }
                     #[cfg(unix)]
                     app.offer_matrix();
                 }
@@ -193,7 +304,11 @@ impl Rustable {
                     app.tabs[0].focus_editor = true;
                 }
                 app.prefs.appearance = if std::env::var_os("RUSTABLE_QUERY_SOLARIZED").is_some() {
-                    if light { Appearance::SolarizedLight } else { Appearance::SolarizedDark }
+                    if light {
+                        Appearance::SolarizedLight
+                    } else {
+                        Appearance::SolarizedDark
+                    }
                 } else if light {
                     Appearance::Light
                 } else {
@@ -204,6 +319,7 @@ impl Rustable {
                     app.view = View::Data;
                     app.table = app.tabs[0].grid.clone();
                     app.browse.table = "customers".into();
+                    app.table_loaded = true;
                     app.selected = app.row_selection.click(2, false, false, None);
                     app.tabs[0].open = false;
                 }
@@ -218,11 +334,19 @@ impl Rustable {
                     app.selected = app.row_selection.click(0, false, false, None);
                     app.row_selection.cell_column = 1;
                     app.edit = Some(CellEdit {
-                        bulk_rows: Vec::new(), bulk_changed: false, undo_initialized: false,
-                        insert_id: None, advance: 0, table: "customers".into(),
-                        row: app.table.rows[0].clone(), original_value: app.table.rows[0][1].clone(),
-                        column: "name".into(), text: db::display(&app.table.rows[0][1]), kind: 3,
-                        focus: true, inspector: false,
+                        bulk_rows: Vec::new(),
+                        bulk_changed: false,
+                        undo_initialized: false,
+                        insert_id: None,
+                        advance: 0,
+                        table: "customers".into(),
+                        row: app.table.rows[0].clone(),
+                        original_value: app.table.rows[0][1].clone(),
+                        column: "name".into(),
+                        text: db::display(&app.table.rows[0][1]),
+                        kind: 3,
+                        focus: true,
+                        inspector: false,
                     });
                 }
                 app.prepare_protection_preview();
@@ -232,11 +356,26 @@ impl Rustable {
                     native_count: 0,
                     frame: 0,
                     assist,
-                    menu_capture: std::env::var_os("RUSTABLE_QUERY_MENU_CAPTURE").map(|_| {
-                        if width < 720.0 { egui::pos2(215.0, 20.0) } else { egui::pos2(width - 110.0, 20.0) }
-                    }),
-                    transaction: std::env::var("RUSTABLE_TRANSACTION_CAPTURE").ok().map(|state|
-                        if state == "failed" { db::TransactionState::Failed } else { db::TransactionState::Active }),
+                    menu_capture: std::env::var_os("RUSTABLE_CONTEXT_CAPTURE")
+                        .map(|_| egui::pos2(width * 0.5, 20.0))
+                        .or_else(|| {
+                            std::env::var_os("RUSTABLE_QUERY_MENU_CAPTURE").map(|_| {
+                                if width < 720.0 {
+                                    egui::pos2(215.0, 20.0)
+                                } else {
+                                    egui::pos2(width - 110.0, 20.0)
+                                }
+                            })
+                        }),
+                    transaction: std::env::var("RUSTABLE_TRANSACTION_CAPTURE")
+                        .ok()
+                        .map(|state| {
+                            if state == "failed" {
+                                db::TransactionState::Failed
+                            } else {
+                                db::TransactionState::Active
+                            }
+                        }),
                     path,
                     saved: None,
                 }))
@@ -394,8 +533,14 @@ mod tests {
             for index in 0..180 {
                 // Exercise Run -> Cancel -> Cancelling -> Run, including after idle.
                 // This same fixture is copied to the baseline by ui-performance.py.
-                app.pending = if (20..140).contains(&index) { Some(Pending::Query(0)) } else { None };
-                if index == 80 { app.worker.cancel(); }
+                app.pending = if (20..140).contains(&index) {
+                    Some(Pending::Query(0))
+                } else {
+                    None
+                };
+                if index == 80 {
+                    app.worker.cancel();
+                }
                 if count > 0 {
                     app.tabs[0].result_index = index % count;
                 }
@@ -431,32 +576,57 @@ mod tests {
             let time = index as f64 * 31.0;
             let mut state = egui::TextEdit::load_state(&ctx, id).unwrap_or_default();
             state.clear_undoer();
-            state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(0))));
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::one(
+                    egui::text::CCursor::new(0),
+                )));
             state.store(&ctx, id);
             ctx.memory_mut(|m| m.request_focus(id));
             for measured in [false, true] {
                 let mut events = Vec::new();
                 if measured {
                     events.push(egui::Event::Text("a".into()));
-                    for modifiers in [egui::Modifiers::COMMAND, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT] {
+                    for modifiers in [
+                        egui::Modifiers::COMMAND,
+                        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    ] {
                         for pressed in [true, false] {
-                            events.push(egui::Event::Key { key: egui::Key::Z, physical_key: None, pressed, repeat: false, modifiers });
+                            events.push(egui::Event::Key {
+                                key: egui::Key::Z,
+                                physical_key: None,
+                                pressed,
+                                repeat: false,
+                                modifiers,
+                            });
                         }
                     }
                 }
                 let started = std::time::Instant::now();
-                let output = ctx.run(egui::RawInput {
-                    events, time: Some(time + if measured { 30.0 } else { 0.0 }),
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
-                    ..Default::default()
-                }, |ctx| {
-                    egui::CentralPanel::default().show(ctx, |ui| {
-                        egui::TextEdit::multiline(&mut text).id(id).code_editor()
-                            .layouter(&mut crate::editor::editor_layout).show(ui);
-                    });
-                });
+                let output = ctx.run(
+                    egui::RawInput {
+                        events,
+                        time: Some(time + if measured { 30.0 } else { 0.0 }),
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1200.0, 800.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            egui::TextEdit::multiline(&mut text)
+                                .id(id)
+                                .code_editor()
+                                .layouter(&mut crate::editor::editor_layout)
+                                .show(ui);
+                        });
+                    },
+                );
                 let _ = ctx.tessellate(output.shapes, output.pixels_per_point);
-                if measured && index >= 20 { samples.push(started.elapsed().as_secs_f64() * 1000.0); }
+                if measured && index >= 20 {
+                    samples.push(started.elapsed().as_secs_f64() * 1000.0);
+                }
             }
             assert_eq!(text, format!("a{original}"));
         }

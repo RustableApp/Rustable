@@ -69,7 +69,9 @@ impl Collector {
             let mut grid = self.header.clone();
             grid.rows = self.rows.clone();
             #[cfg(not(target_arch = "wasm32"))]
-            if let Some(writer) = &mut self.writer { grid.stored = Some(writer.snapshot()?); }
+            if let Some(writer) = &mut self.writer {
+                grid.stored = Some(writer.snapshot()?);
+            }
             self.stream.publish(grid);
         }
         Ok(())
@@ -280,7 +282,9 @@ mod native {
             let mut statement = conn
                 .prepare("SELECT id, value FROM result_rows WHERE id < ?1 ORDER BY id")
                 .map_err(|e| e.to_string())?;
-            let mut rows = statement.query([self.count as i64]).map_err(|e| e.to_string())?;
+            let mut rows = statement
+                .query([self.count as i64])
+                .map_err(|e| e.to_string())?;
             while let Some(row) = rows.next().map_err(|e| e.to_string())? {
                 if cancel.load(Ordering::Relaxed) {
                     return Err("Cancelled".into());
@@ -436,7 +440,10 @@ mod native {
             Ok(Self {
                 conn,
                 store: StoredRows {
-                    file: Arc::new(FileOwner { path: Some(path), cleanup }),
+                    file: Arc::new(FileOwner {
+                        path: Some(path),
+                        cleanup,
+                    }),
                     count: 0,
                 },
                 encoded: Vec::new(),
@@ -472,9 +479,13 @@ mod native {
             }
             Ok(())
         }
-        pub fn len(&self) -> usize { self.store.count }
+        pub fn len(&self) -> usize {
+            self.store.count
+        }
         pub fn snapshot(&mut self) -> Result<Arc<StoredRows>, String> {
-            self.conn.execute_batch("COMMIT; BEGIN;").map_err(|e| e.to_string())?;
+            self.conn
+                .execute_batch("COMMIT; BEGIN;")
+                .map_err(|e| e.to_string())?;
             Ok(Arc::new(self.store.clone()))
         }
         pub fn finish(self) -> Result<Arc<StoredRows>, String> {

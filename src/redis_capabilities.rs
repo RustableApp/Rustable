@@ -35,8 +35,9 @@ impl Capabilities {
                 ][index];
             }
         } else if let (Some(actual), Some(required)) = (self.version, version(since))
-            && actual < required {
-                return "Requires a newer Redis version than the cached server version";
+            && actual < required
+        {
+            return "Requires a newer Redis version than the cached server version";
         }
         ""
     }
@@ -44,21 +45,23 @@ impl Capabilities {
     pub fn decode(values: Vec<redis::Value>) -> Self {
         let mut result = Self::default();
         if let Some(redis::Value::BulkString(info)) = values.first()
-            && let Ok(info) = std::str::from_utf8(info) {
-                result.version = info.lines().find_map(|line| {
-                    line.strip_prefix("redis_version:")
-                        .and_then(|v| version(v.trim()))
-                });
+            && let Ok(info) = std::str::from_utf8(info)
+        {
+            result.version = info.lines().find_map(|line| {
+                line.strip_prefix("redis_version:")
+                    .and_then(|v| version(v.trim()))
+            });
         }
         if let Some(redis::Value::Array(commands)) = values.get(1)
-            && commands.len() == 4 {
-                for (state, command) in result.commands.iter_mut().zip(commands) {
-                    *state = match command {
-                        redis::Value::Nil => Some(false),
-                        redis::Value::Array(fields) if !fields.is_empty() => Some(true),
-                        _ => None,
-                    };
-                }
+            && commands.len() == 4
+        {
+            for (state, command) in result.commands.iter_mut().zip(commands) {
+                *state = match command {
+                    redis::Value::Nil => Some(false),
+                    redis::Value::Array(fields) if !fields.is_empty() => Some(true),
+                    _ => None,
+                };
+            }
         }
         result
     }

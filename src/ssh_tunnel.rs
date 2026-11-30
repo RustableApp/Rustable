@@ -75,11 +75,17 @@ impl Tunnel {
         #[cfg(unix)]
         let prompt = {
             use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+            std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))
+                .map_err(|e| e.to_string())?;
             let socket = directory.path().join("askpass");
             let bridge = crate::ssh_prompt::Bridge::start(&socket, &config.host)?;
-            command.env("SSH_ASKPASS", std::env::current_exe().map_err(|e| e.to_string())?)
-                .env("SSH_ASKPASS_REQUIRE", "force").env("RUSTABLE_SSH_PROMPT_SOCKET", socket)
+            command
+                .env(
+                    "SSH_ASKPASS",
+                    std::env::current_exe().map_err(|e| e.to_string())?,
+                )
+                .env("SSH_ASKPASS_REQUIRE", "force")
+                .env("RUSTABLE_SSH_PROMPT_SOCKET", socket)
                 .env("DISPLAY", "rustable:0");
             bridge
         };
@@ -123,8 +129,12 @@ impl Tunnel {
         loop {
             #[cfg(unix)]
             {
-                if prompt.cancelled() { return Err("SSH key unlock cancelled".into()); }
-                if prompt.waiting.load(Ordering::Relaxed) { started = Instant::now(); }
+                if prompt.cancelled() {
+                    return Err("SSH key unlock cancelled".into());
+                }
+                if prompt.waiting.load(Ordering::Relaxed) {
+                    started = Instant::now();
+                }
             }
             if cancel.load(Ordering::Relaxed) {
                 return Err("SSH connection cancelled".into());
@@ -454,7 +464,11 @@ mod tests {
             user: "qa".into(),
             identity_file: None,
             known_hosts_file: None,
-            config_file: if cfg!(unix) { Some("/dev/null".into()) } else { None },
+            config_file: if cfg!(unix) {
+                Some("/dev/null".into())
+            } else {
+                None
+            },
             remote_host: "db.internal".into(),
             remote_port: 5432,
         }
@@ -646,9 +660,18 @@ mod tests {
         let rejected_hosts = dir.join("rejected_hosts");
         let mut rejected = c.clone();
         rejected.known_hosts_file = Some(rejected_hosts.clone());
-        for contents in [String::new(), format!("[127.0.0.1]:{ssh_port} {}", std::fs::read_to_string(dir.join("client.pub")).unwrap())] {
+        for contents in [
+            String::new(),
+            format!(
+                "[127.0.0.1]:{ssh_port} {}",
+                std::fs::read_to_string(dir.join("client.pub")).unwrap()
+            ),
+        ] {
             std::fs::write(&rejected_hosts, contents).unwrap();
-            assert!(Tunnel::start(&rejected, &AtomicBool::new(false)).is_err(), "unverified SSH host connected");
+            assert!(
+                Tunnel::start(&rejected, &AtomicBool::new(false)).is_err(),
+                "unverified SSH host connected"
+            );
         }
         let mut tunnel = Tunnel::start(&c, &AtomicBool::new(false)).unwrap();
         let local_port = tunnel.local_port();
@@ -675,13 +698,19 @@ mod tests {
         redis_config.remote_port = redis_listener.local_addr().unwrap().port();
         let responder = std::thread::spawn(move || {
             let (mut socket, _) = redis_listener.accept().unwrap();
-            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
             let mut parser = redis::Parser::new();
             loop {
-                let command: Vec<Vec<u8>> = redis::from_redis_value(parser.parse_value(&mut socket).unwrap()).unwrap();
+                let command: Vec<Vec<u8>> =
+                    redis::from_redis_value(parser.parse_value(&mut socket).unwrap()).unwrap();
                 match command[0].as_slice() {
                     b"CLIENT" => socket.write_all(b"+OK\r\n").unwrap(),
-                    b"PING" => { socket.write_all(b"+PONG\r\n").unwrap(); break; }
+                    b"PING" => {
+                        socket.write_all(b"+PONG\r\n").unwrap();
+                        break;
+                    }
                     _ => panic!("unexpected Redis setup command"),
                 }
             }
@@ -690,44 +719,64 @@ mod tests {
         let port = tunnel.local_port();
         let directory = tunnel._directory.path().to_owned();
         let client = redis::Client::open("redis://unresolvable.invalid:1").unwrap();
-        let mut connection = client.get_connection_via(
-            (Ipv4Addr::LOCALHOST, port).into(), Duration::from_secs(5),
-        ).unwrap();
+        let mut connection = client
+            .get_connection_via((Ipv4Addr::LOCALHOST, port).into(), Duration::from_secs(5))
+            .unwrap();
         connection.retain_transport(Box::new(tunnel));
         assert!(directory.exists());
-        assert_eq!(redis::cmd("PING").query::<String>(&mut connection).unwrap(), "PONG");
+        assert_eq!(
+            redis::cmd("PING").query::<String>(&mut connection).unwrap(),
+            "PONG"
+        );
         responder.join().unwrap();
         drop(connection);
         assert!(!directory.exists());
         assert!(TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_err());
 
         crate::redis_settings::with_ssh_test_files(
-            c.known_hosts_file.clone().unwrap(), c.config_file.clone().unwrap(), || {
+            c.known_hosts_file.clone().unwrap(),
+            c.config_file.clone().unwrap(),
+            || {
                 for mode in 0..3 {
                     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
                     let settings = crate::redis_settings::Settings {
-                        host: "127.0.0.1".into(), port: listener.local_addr().unwrap().port(), tls: false,
-                        ssh: Some(crate::connection_profiles::SshOptions { host: "fixture-alias".into(), ..Default::default() }),
+                        host: "127.0.0.1".into(),
+                        port: listener.local_addr().unwrap().port(),
+                        tls: false,
+                        ssh: Some(crate::connection_profiles::SshOptions {
+                            host: "fixture-alias".into(),
+                            ..Default::default()
+                        }),
                         ..Default::default()
                     };
                     let responder = std::thread::spawn(move || {
                         listener.set_nonblocking(true).unwrap();
                         let started = Instant::now();
                         let mut socket = loop {
-                            if let Ok((socket, _)) = listener.accept() { break socket; }
+                            if let Ok((socket, _)) = listener.accept() {
+                                break socket;
+                            }
                             assert!(started.elapsed() < Duration::from_secs(10));
                             std::thread::sleep(Duration::from_millis(10));
                         };
                         socket.set_nonblocking(false).unwrap();
-                        socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                        socket
+                            .set_read_timeout(Some(Duration::from_secs(5)))
+                            .unwrap();
                         let mut parser = redis::Parser::new();
                         let mut operations = 0;
                         while let Ok(value) = parser.parse_value(&mut socket) {
                             let command: Vec<Vec<u8>> = redis::from_redis_value(value).unwrap();
                             match command[0].as_slice() {
                                 b"CLIENT" | b"SELECT" => socket.write_all(b"+OK\r\n").unwrap(),
-                                b"PING" => { operations += 1; socket.write_all(b"+PONG\r\n").unwrap(); }
-                                b"MONITOR" => { operations += 1; socket.write_all(b"+OK\r\n").unwrap(); }
+                                b"PING" => {
+                                    operations += 1;
+                                    socket.write_all(b"+PONG\r\n").unwrap();
+                                }
+                                b"MONITOR" => {
+                                    operations += 1;
+                                    socket.write_all(b"+OK\r\n").unwrap();
+                                }
                                 _ => panic!("unexpected tunneled operation"),
                             }
                         }
@@ -735,17 +784,30 @@ mod tests {
                     });
                     match mode {
                         0 => {
-                            let mut session = crate::redis_session::Session::connect(&settings, "").unwrap();
-                            assert_eq!(session.execute("PING", true).unwrap(), vec![redis::Value::SimpleString("PONG".into())]);
+                            let mut session =
+                                crate::redis_session::Session::connect(&settings, "").unwrap();
+                            assert_eq!(
+                                session.execute("PING", true).unwrap(),
+                                vec![redis::Value::SimpleString("PONG".into())]
+                            );
                         }
                         1 => {
-                            let mut node = crate::redis_session::Session::cluster_node(&settings, "").unwrap();
-                            assert_eq!(redis::cmd("PING").query::<String>(&mut node).unwrap(), "PONG");
+                            let mut node =
+                                crate::redis_session::Session::cluster_node(&settings, "").unwrap();
+                            assert_eq!(
+                                redis::cmd("PING").query::<String>(&mut node).unwrap(),
+                                "PONG"
+                            );
                         }
                         _ => {
                             let control = crate::redis_stream::Control::default();
-                            let mut stream = control.start(&settings, "", "", &redis::cmd("MONITOR")).unwrap();
-                            assert_eq!(redis::Parser::new().parse_value(&mut stream).unwrap(), redis::Value::Okay);
+                            let mut stream = control
+                                .start(&settings, "", "", &redis::cmd("MONITOR"))
+                                .unwrap();
+                            assert_eq!(
+                                redis::Parser::new().parse_value(&mut stream).unwrap(),
+                                redis::Value::Okay
+                            );
                             control.stop();
                         }
                     }
@@ -861,6 +923,20 @@ mod tests {
 #[cfg(all(test, windows))]
 #[test]
 fn windows_reports_unsupported_transport_without_spawning() {
-    let config = Config { host: "localhost".into(), port: 22, user: String::new(), identity_file: None, known_hosts_file: None, config_file: None, remote_host: "localhost".into(), remote_port: 5432 };
-    assert!(Tunnel::start(&config, &AtomicBool::new(false)).err().unwrap().contains("not available on Windows"));
+    let config = Config {
+        host: "localhost".into(),
+        port: 22,
+        user: String::new(),
+        identity_file: None,
+        known_hosts_file: None,
+        config_file: None,
+        remote_host: "localhost".into(),
+        remote_port: 5432,
+    };
+    assert!(
+        Tunnel::start(&config, &AtomicBool::new(false))
+            .err()
+            .unwrap()
+            .contains("not available on Windows")
+    );
 }

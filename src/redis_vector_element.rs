@@ -66,7 +66,8 @@ impl Element {
             self.components.len()
         ));
         ui.weak("Approximate values after normalization and quantization.");
-        TableBuilder::new(ui).cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+        TableBuilder::new(ui)
+            .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
             .id_salt("vector-components")
             .striped(true)
             .max_scroll_height(200.0)
@@ -91,7 +92,9 @@ impl Element {
                     });
                 })
             });
-        crate::redis_value_editor::copy(ui, "vector", Some("Copy vector"), true, || format!("[{}]", self.components.join(", ")));
+        crate::redis_value_editor::copy(ui, "vector", Some("Copy vector"), true, || {
+            format!("[{}]", self.components.join(", "))
+        });
         ui.add_space(8.0);
         ui.strong("JSON attributes");
         if let Some(attributes) = &self.attributes {
@@ -105,7 +108,13 @@ impl Element {
                 180.0,
                 Some(&attributes.json_tokens),
             );
-            crate::redis_value_editor::copy(ui, "attributes", Some("Copy attributes"), attributes.json_source.is_some(), || attributes.json_source.clone().unwrap_or_default());
+            crate::redis_value_editor::copy(
+                ui,
+                "attributes",
+                Some("Copy attributes"),
+                attributes.json_source.is_some(),
+                || attributes.json_source.clone().unwrap_or_default(),
+            );
         } else {
             ui.weak("No attributes stored for this element.");
         }

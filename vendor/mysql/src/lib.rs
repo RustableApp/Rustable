@@ -973,6 +973,7 @@ pub use crate::conn::stmt::Statement;
 pub use crate::conn::transaction::{AccessMode, IsolationLevel, Transaction, TxOpts};
 #[doc(inline)]
 pub use crate::conn::Conn;
+pub use crate::io::ShutdownHandle;
 #[doc(inline)]
 pub use crate::error::{DriverError, Error, MySqlError, Result, ServerError, UrlError};
 #[doc(inline)]

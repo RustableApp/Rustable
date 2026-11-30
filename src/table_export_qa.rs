@@ -5,6 +5,7 @@ fn fixture(ctx: &egui::Context, count: usize) -> Rustable {
     app.pending = None;
     app.connections = false;
     app.engine = "PostgreSQL".into();
+    app.capabilities = crate::db::ConnectorCapabilities::POSTGRES;
     app.safe = false;
     app.label = "Commerce · Local development".into();
     app.inspector = false;

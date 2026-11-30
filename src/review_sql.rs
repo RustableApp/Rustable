@@ -29,35 +29,108 @@ fn blob(bytes: &[u8]) -> String {
 }
 
 pub fn expand(sql: &str, parameters: &[Value]) -> String {
-    expand_impl(sql, parameters, false, false)
+    expand_impl(sql, parameters, false, false, false, false)
 }
 
 /// Readable presentation of our generated bound statements; never used for execution.
 /// Only recognize the exact cast chain emitted by the PostgreSQL change planner.
 pub fn readable(sql: &str, parameters: &[Value]) -> String {
-    expand_impl(sql, parameters, true, false)
+    expand_impl(sql, parameters, true, false, false, false)
 }
 
 pub fn readable_dialect(sql: &str, parameters: &[Value], dialect: crate::sql::Dialect) -> String {
-    if matches!(dialect, crate::sql::Dialect::Mysql(_)) { expand_impl(sql, parameters, true, true) }
-    else { readable(sql, parameters) }
+    if matches!(dialect, crate::sql::Dialect::Mysql(_)) {
+        expand_impl(sql, parameters, true, true, false, false)
+    } else if dialect == crate::sql::Dialect::SqlServer {
+        expand_impl(sql, parameters, true, false, true, false)
+    } else {
+        readable(sql, parameters)
+    }
+}
+
+/// DuckDB1.2 uses explicit hex decoding; X'...' is not a BLOB literal there.
+pub fn readable_duckdb(sql: &str, parameters: &[Value]) -> String {
+    expand_impl(sql, parameters, true, false, false, true)
+}
+
+pub fn readable_for_engine(
+    sql: &str,
+    parameters: &[Value],
+    dialect: crate::sql::Dialect,
+    engine: &str,
+) -> String {
+    if engine == "DuckDB" {
+        readable_duckdb(sql, parameters)
+    } else {
+        readable_dialect(sql, parameters, dialect)
+    }
+}
+
+fn duckdb_literal(value: &Value) -> String {
+    let hex = |bytes: &[u8]| {
+        let quoted = blob(bytes);
+        quoted[2..quoted.len() - 1].to_owned()
+    };
+    match value {
+        Value::Blob(bytes) => format!("from_hex('{}')", hex(bytes)),
+        Value::Text(text) if text.contains('\0') => {
+            format!("decode(from_hex('{}'))", hex(text.as_bytes()))
+        }
+        Value::Real(value) if value.is_nan() => "CAST('NaN' AS DOUBLE)".into(),
+        Value::Real(value) if value.is_infinite() => format!(
+            "CAST('{}Infinity' AS DOUBLE)",
+            if value.is_sign_negative() { "-" } else { "" }
+        ),
+        _ => literal(value),
+    }
+}
+
+fn sqlserver_literal(value: &Value) -> String {
+    fn hex(bytes: &[u8]) -> String {
+        let quoted = blob(bytes);
+        format!("0x{}", &quoted[2..quoted.len() - 1])
+    }
+    match value {
+        Value::Text(text) if text.contains('\0') => {
+            let bytes = text
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>();
+            format!("CONVERT(nvarchar(max), {})", hex(&bytes))
+        }
+        Value::Text(text) => format!("N'{}'", text.replace('\'', "''")),
+        Value::Blob(bytes) => hex(bytes),
+        _ => literal(value),
+    }
 }
 
 fn mysql_literal(value: &Value) -> String {
     match value {
         Value::Real(value) if value.is_finite() => {
             let number = format!("{value:?}");
-            if number.contains(['e', 'E']) { number } else { format!("{number}e0") }
+            if number.contains(['e', 'E']) {
+                number
+            } else {
+                format!("{number}e0")
+            }
         }
         // Hex conversion preserves UTF-8, NUL and backslashes in both normal
         // and NO_BACKSLASH_ESCAPES modes, without unreadable escape guessing.
-        Value::Text(text) if text.contains(['\\', '\0']) =>
-            format!("CONVERT({} USING utf8mb4)", blob(text.as_bytes())),
+        Value::Text(text) if text.contains(['\\', '\0']) => {
+            format!("CONVERT({} USING utf8mb4)", blob(text.as_bytes()))
+        }
         _ => literal(value),
     }
 }
 
-fn expand_impl(sql: &str, parameters: &[Value], readable: bool, mysql: bool) -> String {
+fn expand_impl(
+    sql: &str,
+    parameters: &[Value],
+    readable: bool,
+    mysql: bool,
+    sqlserver: bool,
+    duckdb: bool,
+) -> String {
     let mut out = String::with_capacity(sql.len());
     let mut chars = sql.chars().peekable();
     let mut parameter = 0;
@@ -69,7 +142,7 @@ fn expand_impl(sql: &str, parameters: &[Value], readable: bool, mysql: bool) -> 
                 while let Some(c) = chars.next() {
                     out.push(c);
                     if c == end {
-                        if end != ']' && chars.peek() == Some(&end) {
+                        if chars.peek() == Some(&end) {
                             out.push(chars.next().unwrap());
                         } else {
                             break;
@@ -108,7 +181,15 @@ fn expand_impl(sql: &str, parameters: &[Value], readable: bool, mysql: bool) -> 
                     .and_then(|i| i.checked_sub(1))
                     .unwrap_or(parameter);
                 if let Some(value) = parameters.get(index) {
-                    out.push_str(&if mysql { mysql_literal(value) } else { literal(value) });
+                    out.push_str(&if duckdb {
+                        duckdb_literal(value)
+                    } else if sqlserver {
+                        sqlserver_literal(value)
+                    } else if mysql {
+                        mysql_literal(value)
+                    } else {
+                        literal(value)
+                    });
                 } else {
                     out.push('?');
                     out.push_str(&digits);
@@ -338,11 +419,26 @@ mod tests {
     }
     #[test]
     fn mysql_review_preserves_backslashes_and_nul_in_all_modes() {
-        for mode in [crate::sql::mysql::Mode::default(), crate::sql::mysql::Mode { ansi_quotes: true, no_backslash_escapes: true }] {
+        for mode in [
+            crate::sql::mysql::Mode::default(),
+            crate::sql::mysql::Mode {
+                ansi_quotes: true,
+                no_backslash_escapes: true,
+            },
+        ] {
             let dialect = crate::sql::Dialect::Mysql(mode);
-            assert_eq!(readable_dialect("UPDATE `why?` SET `value`=? WHERE id=?", &[Value::Text("a\\b\0".into()), Value::Integer(1)], dialect),
-                "UPDATE `why?` SET `value`=CONVERT(X'615C6200' USING utf8mb4) WHERE id=1");
-            assert_eq!(readable_dialect("SELECT ?", &[Value::Text("O'Brien".into())], dialect), "SELECT 'O''Brien'");
+            assert_eq!(
+                readable_dialect(
+                    "UPDATE `why?` SET `value`=? WHERE id=?",
+                    &[Value::Text("a\\b\0".into()), Value::Integer(1)],
+                    dialect
+                ),
+                "UPDATE `why?` SET `value`=CONVERT(X'615C6200' USING utf8mb4) WHERE id=1"
+            );
+            assert_eq!(
+                readable_dialect("SELECT ?", &[Value::Text("O'Brien".into())], dialect),
+                "SELECT 'O''Brien'"
+            );
         }
     }
 
@@ -365,5 +461,64 @@ mod tests {
                 .unwrap();
             assert_eq!(rendered, bound);
         }
+    }
+}
+
+#[cfg(test)]
+mod sqlserver_tests {
+    use super::*;
+    #[test]
+    fn reviewed_tsql_uses_unicode_binary_and_escaped_brackets() {
+        let result = readable_dialect(
+            "UPDATE [why?]]next?] SET [t]=?, [b]=?, [n]=?",
+            &[
+                Value::Text("日本 'text'".into()),
+                Value::Blob(vec![0, 255]),
+                Value::Text("a\0😀".into()),
+            ],
+            crate::sql::Dialect::SqlServer,
+        );
+        assert_eq!(
+            result,
+            "UPDATE [why?]]next?] SET [t]=N'日本 ''text''', [b]=0x00FF, [n]=CONVERT(nvarchar(max), 0x610000003DD800DE)"
+        );
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod duckdb_tests {
+    use super::*;
+
+    #[test]
+    fn copied_duckdb_literals_preserve_binary_nul_unicode_and_nonfinite_numbers() {
+        let db = duckdb::Connection::open_in_memory().unwrap();
+        let text = "a\0日本\\O'Brien";
+        let sql = readable_for_engine(
+            "SELECT ?, ?, ?, ?, ?, '?'",
+            &[
+                Value::Blob(vec![0, 255]),
+                Value::Text(text.into()),
+                Value::Real(f64::NAN),
+                Value::Real(f64::INFINITY),
+                Value::Real(f64::NEG_INFINITY),
+            ],
+            crate::sql::Dialect::Postgres,
+            "DuckDB",
+        );
+        db.query_row(&sql, [], |row| {
+            assert_eq!(row.get::<_, Vec<u8>>(0)?, vec![0, 255]);
+            assert_eq!(row.get::<_, String>(1)?, text);
+            assert!(row.get::<_, f64>(2)?.is_nan());
+            assert_eq!(row.get::<_, f64>(3)?, f64::INFINITY);
+            assert_eq!(row.get::<_, f64>(4)?, f64::NEG_INFINITY);
+            assert_eq!(row.get::<_, String>(5)?, "?");
+            Ok(())
+        })
+        .unwrap();
+        let values = [Value::Blob(vec![0, 255])];
+        assert_eq!(
+            readable_for_engine("SELECT ?", &values, crate::sql::Dialect::Sqlite, "SQLite"),
+            readable_dialect("SELECT ?", &values, crate::sql::Dialect::Sqlite),
+        );
     }
 }

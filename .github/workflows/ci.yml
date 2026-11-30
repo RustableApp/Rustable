@@ -56,6 +56,7 @@ jobs:
             target/lsp-tools/bin
             target/pg-language-server/release/rustable-postgres-language-server
             target/pg-language-server/release/rustable-postgres-language-server.exe
+            target/pg-language-server/build-fingerprint.txt
             ~/.cargo/registry/src
       - name: Linux development libraries
         if: runner.os == 'Linux'
@@ -63,6 +64,10 @@ jobs:
       - run: mise exec -- cargo test --locked
       - run: mise exec -- cargo clippy --locked --all-targets -- -D warnings
       - run: mise exec -- cargo test --locked --manifest-path tools/package/Cargo.toml
+      - run: mise exec -- python scripts/test-package-release.py
+      - run: mise exec -- python scripts/test-build-jdbc.py
+      - name: Verify JDBC bridge and private runtime
+        run: mise run build-jdbc
       - name: Warm bundled language servers on main
         if: github.ref == 'refs/heads/main'
         run: mise run build-lsps

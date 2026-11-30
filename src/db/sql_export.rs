@@ -10,6 +10,8 @@ pub(super) enum Dialect {
     Sqlite,
     Postgres,
     Mysql,
+    DuckDb,
+    SqlServer,
 }
 pub(super) struct Spec {
     pub dialect: Dialect,
@@ -100,9 +102,22 @@ impl Spec {
                     ));
                 }
                 Cell::Blob(bytes) => {
-                    output.write_all(b"X'")?;
+                    if matches!(self.dialect, Dialect::SqlServer) {
+                        output.write_all(b"0x")?;
+                        hex(output, bytes, cancel)?;
+                        continue;
+                    }
+                    output.write_all(if matches!(self.dialect, Dialect::DuckDb) {
+                        b"from_hex('"
+                    } else {
+                        b"X'"
+                    })?;
                     hex(output, bytes, cancel)?;
-                    output.write_all(b"'")?;
+                    output.write_all(if matches!(self.dialect, Dialect::DuckDb) {
+                        b"')"
+                    } else {
+                        b"'"
+                    })?;
                 }
                 Cell::Text(value) | Cell::Decimal(value) => self.text(output, value, cancel)?,
             }
@@ -113,6 +128,27 @@ impl Spec {
         output.write_all(b");\n")
     }
     fn text(&self, output: &mut impl Write, value: &str, cancel: &AtomicBool) -> io::Result<()> {
+        if matches!(self.dialect, Dialect::SqlServer) && value.contains('\0') {
+            output.write_all(b"CONVERT(nvarchar(max),0x")?;
+            // Stream UTF-16LE without allocating a second document-sized buffer.
+            let mut buffer = [0u8; 8192];
+            let mut used = 0;
+            for unit in value.encode_utf16() {
+                buffer[used..used + 2].copy_from_slice(&unit.to_le_bytes());
+                used += 2;
+                if used == buffer.len() {
+                    hex(output, &buffer, cancel)?;
+                    used = 0;
+                }
+            }
+            hex(output, &buffer[..used], cancel)?;
+            return output.write_all(b")");
+        }
+        if matches!(self.dialect, Dialect::DuckDb) && value.contains('\0') {
+            output.write_all(b"decode(from_hex('")?;
+            hex(output, value.as_bytes(), cancel)?;
+            return output.write_all(b"'))");
+        }
         if (matches!(self.dialect, Dialect::Mysql)
             && (value.contains('\\') || value.contains('\u{1a}')))
             || value.contains('\0')
@@ -134,6 +170,8 @@ impl Spec {
         }
         output.write_all(if matches!(self.dialect, Dialect::Postgres) {
             b"E'"
+        } else if matches!(self.dialect, Dialect::SqlServer) {
+            b"N'"
         } else {
             b"'"
         })?;

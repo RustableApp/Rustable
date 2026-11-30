@@ -27,8 +27,15 @@ impl QueryMonitor {
     fn replace_rows(&mut self, rows: Vec<RunningQuery>, current_pid: Option<i32>) {
         // Preserve an explicit selection only while it is still the same query.
         let previous = self.selected.and_then(|index| self.rows.get(index));
-        self.selected = previous.and_then(|old| rows.iter().position(|row|
-            row.pid == old.pid && row.started == old.started && row.backend_started == old.backend_started && row.sql == old.sql))
+        self.selected = previous
+            .and_then(|old| {
+                rows.iter().position(|row| {
+                    row.pid == old.pid
+                        && row.started == old.started
+                        && row.backend_started == old.backend_started
+                        && row.sql == old.sql
+                })
+            })
             .or_else(|| rows.iter().position(|row| Some(row.pid) == current_pid))
             .or_else(|| (current_pid.is_none() && rows.len() == 1).then_some(0));
         self.rows = rows;
@@ -50,8 +57,12 @@ impl Rustable {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn refresh_query_monitor(&mut self, ctx: &egui::Context, cancel: Option<RunningQuery>) {
-        if self.query_monitor.reply.is_some() { return; }
-        let Some(control) = self.worker.postgres_control() else { return; };
+        if self.query_monitor.reply.is_some() {
+            return;
+        }
+        let Some(control) = self.worker.postgres_control() else {
+            return;
+        };
         self.query_monitor.message = None;
         let (tx, rx) = mpsc::channel();
         self.query_monitor.reply = Some(rx);
@@ -65,19 +76,26 @@ impl Rustable {
     }
 
     pub(super) fn query_monitor_window(&mut self, ctx: &egui::Context) {
-        if !self.query_monitor.open { return; }
+        if !self.query_monitor.open {
+            return;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(reply) = &self.query_monitor.reply {
             let result = match reply.try_recv() {
                 Ok(result) => Some(result),
                 Err(mpsc::TryRecvError::Empty) => None,
-                Err(mpsc::TryRecvError::Disconnected) => Some(Err("Query monitor stopped. Your database operation was not changed.".into())),
+                Err(mpsc::TryRecvError::Disconnected) => Some(Err(
+                    "Query monitor stopped. Your database operation was not changed.".into(),
+                )),
             };
             if let Some(result) = result {
                 self.query_monitor.reply = None;
                 match result {
                     Ok((rows, message)) => {
-                        let current_pid = self.worker.postgres_control().map(|control| control.process_id);
+                        let current_pid = self
+                            .worker
+                            .postgres_control()
+                            .map(|control| control.process_id);
                         self.query_monitor.replace_rows(rows, current_pid);
                         self.query_monitor.message = message;
                     }
@@ -179,22 +197,40 @@ impl Rustable {
             });
         self.query_monitor.open = open;
         #[cfg(not(target_arch = "wasm32"))]
-        if refresh || cancel.is_some() { self.refresh_query_monitor(ctx, cancel); }
+        if refresh || cancel.is_some() {
+            self.refresh_query_monitor(ctx, cancel);
+        }
         #[cfg(target_arch = "wasm32")]
         let _ = (refresh, cancel);
-        if busy { ctx.request_repaint_after(std::time::Duration::from_millis(100)); }
+        if busy {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn monitor_request(control: db::PostgresControl, cancel: Option<RunningQuery>) -> Result<(Vec<RunningQuery>, Option<String>), String> {
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|error| error.to_string())?;
+fn monitor_request(
+    control: db::PostgresControl,
+    cancel: Option<RunningQuery>,
+) -> Result<(Vec<RunningQuery>, Option<String>), String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())?;
     let mut config = db::postgres::async_client_config(&control.config, control.forwarded_port);
-    config.application_name("Rustable query monitor").options("-c statement_timeout=5000 -c lock_timeout=1000");
+    config
+        .application_name("Rustable query monitor")
+        .options("-c statement_timeout=5000 -c lock_timeout=1000");
     runtime.block_on(async {
         if control.config.tls.enabled() {
             config.ssl_mode(control.config.tls.ssl_mode());
-            let tls = postgres_native_tls::MakeTlsConnector::new(control.config.tls.connector().map_err(|error| error.to_string())?);
+            let tls = postgres_native_tls::MakeTlsConnector::new(
+                control
+                    .config
+                    .tls
+                    .connector()
+                    .map_err(|error| error.to_string())?,
+            );
             monitor_connect(&config, tls, cancel).await
         } else {
             config.ssl_mode(tokio_postgres::config::SslMode::Disable);
@@ -204,9 +240,15 @@ fn monitor_request(control: db::PostgresControl, cancel: Option<RunningQuery>) -
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-async fn monitor_connect<T>(config: &tokio_postgres::Config, tls: T, cancel: Option<RunningQuery>) -> Result<(Vec<RunningQuery>, Option<String>), String>
-where T: tokio_postgres::tls::MakeTlsConnect<tokio_postgres::Socket>,
-    T::Stream: Send + 'static, T::TlsConnect: Send,
+async fn monitor_connect<T>(
+    config: &tokio_postgres::Config,
+    tls: T,
+    cancel: Option<RunningQuery>,
+) -> Result<(Vec<RunningQuery>, Option<String>), String>
+where
+    T: tokio_postgres::tls::MakeTlsConnect<tokio_postgres::Socket>,
+    T::Stream: Send + 'static,
+    T::TlsConnect: Send,
     <T::TlsConnect as tokio_postgres::tls::TlsConnect<tokio_postgres::Socket>>::Future: Send,
 {
     use std::time::Duration;
@@ -242,15 +284,30 @@ mod tests {
     use super::*;
     #[test]
     fn selection_tracks_query_identity_and_prefers_this_workspace() {
-        let query = |pid, started: &str| RunningQuery { pid, started: started.into(), backend_started: "session".into(), user: String::new(), elapsed: String::new(), wait: String::new(), sql: "SELECT pg_sleep(10)".into() };
+        let query = |pid, started: &str| RunningQuery {
+            pid,
+            started: started.into(),
+            backend_started: "session".into(),
+            user: String::new(),
+            elapsed: String::new(),
+            wait: String::new(),
+            sql: "SELECT pg_sleep(10)".into(),
+        };
         let mut monitor = QueryMonitor::default();
         monitor.replace_rows(vec![query(1, "a"), query(2, "b")], Some(2));
         assert_eq!(monitor.selected, Some(1));
         monitor.selected = Some(0);
         monitor.replace_rows(vec![query(2, "b"), query(1, "a")], Some(2));
-        assert_eq!(monitor.selected, Some(1), "keep explicitly selected query after sorting");
+        assert_eq!(
+            monitor.selected,
+            Some(1),
+            "keep explicitly selected query after sorting"
+        );
         monitor.replace_rows(vec![query(1, "new query")], Some(2));
-        assert_eq!(monitor.selected, None, "never retarget cancellation to a replacement query");
+        assert_eq!(
+            monitor.selected, None,
+            "never retarget cancellation to a replacement query"
+        );
         monitor.replace_rows(Vec::new(), Some(2));
         assert_eq!(monitor.selected, None);
     }
@@ -258,13 +315,28 @@ mod tests {
     #[test]
     #[ignore = "disposable issue-8 PostgreSQL TLS fixture"]
     fn monitor_honors_encrypt_only_tls() {
-        assert_eq!(std::env::var("RUSTABLE_POSTGRES_TLS_QA").as_deref(), Ok("1"));
+        assert_eq!(
+            std::env::var("RUSTABLE_POSTGRES_TLS_QA").as_deref(),
+            Ok("1")
+        );
         let config = crate::connection::PostgresConfig {
-            host: "127.0.0.1".into(), port: 54329, database: "rustable_qa".into(),
-            user: "postgres".into(), password: "rustable_qa_only".into(),
-            tls: crate::connection::PostgresTlsMode::Require, ssh: None,
+            host: "127.0.0.1".into(),
+            port: 54329,
+            database: "rustable_qa".into(),
+            user: "postgres".into(),
+            password: "rustable_qa_only".into(),
+            tls: crate::connection::PostgresTlsMode::Require,
+            ssh: None,
         };
-        monitor_request(db::PostgresControl { process_id: 0, config, forwarded_port: Some(54329) }, None).unwrap();
+        monitor_request(
+            db::PostgresControl {
+                process_id: 0,
+                config,
+                forwarded_port: Some(54329),
+            },
+            None,
+        )
+        .unwrap();
     }
 
     #[test]
@@ -272,18 +344,45 @@ mod tests {
     fn monitor_lists_and_cancels_only_selected_query() {
         assert_eq!(std::env::var("RUSTABLE_POSTGRES_QA").as_deref(), Ok("1"));
         let config = crate::connection::PostgresConfig {
-            host: "127.0.0.1".into(), port: 54329, database: "rustable_qa".into(),
-            user: "postgres".into(), password: "rustable_qa_only".into(), tls: crate::connection::PostgresTlsMode::Disable, ssh: None,
+            host: "127.0.0.1".into(),
+            port: 54329,
+            database: "rustable_qa".into(),
+            user: "postgres".into(),
+            password: "rustable_qa_only".into(),
+            tls: crate::connection::PostgresTlsMode::Disable,
+            ssh: None,
         };
-        let control = db::PostgresControl { process_id: 0, config: config.clone(), forwarded_port: Some(54329) };
-        let mut client = ::postgres::Client::connect("host=127.0.0.1 port=54329 user=postgres password=rustable_qa_only dbname=rustable_qa", ::postgres::NoTls).unwrap();
-        let pid: i32 = client.query_one("SELECT pg_backend_pid()", &[]).unwrap().get(0);
-        assert_eq!(client.cancel_token().process_id(), pid, "startup metadata must identify the same backend");
-        let thread = std::thread::spawn(move || client.batch_execute("SELECT pg_sleep(15) /* rustable monitor regression */"));
+        let control = db::PostgresControl {
+            process_id: 0,
+            config: config.clone(),
+            forwarded_port: Some(54329),
+        };
+        let mut client = ::postgres::Client::connect(
+            "host=127.0.0.1 port=54329 user=postgres password=rustable_qa_only dbname=rustable_qa",
+            ::postgres::NoTls,
+        )
+        .unwrap();
+        let pid: i32 = client
+            .query_one("SELECT pg_backend_pid()", &[])
+            .unwrap()
+            .get(0);
+        assert_eq!(
+            client.cancel_token().process_id(),
+            pid,
+            "startup metadata must identify the same backend"
+        );
+        let thread = std::thread::spawn(move || {
+            client.batch_execute("SELECT pg_sleep(15) /* rustable monitor regression */")
+        });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         let query = loop {
             let (rows, _) = monitor_request(control.clone(), None).unwrap();
-            if let Some(row) = rows.into_iter().find(|row| row.pid == pid && row.sql.contains("monitor regression")) { break row; }
+            if let Some(row) = rows
+                .into_iter()
+                .find(|row| row.pid == pid && row.sql.contains("monitor regression"))
+            {
+                break row;
+            }
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(20));
         };
@@ -295,6 +394,9 @@ mod tests {
         let (_, message) = monitor_request(control, Some(query)).unwrap();
         assert!(message.unwrap().contains("signal sent"));
         let error = thread.join().unwrap().unwrap_err();
-        assert_eq!(error.code(), Some(&tokio_postgres::error::SqlState::QUERY_CANCELED));
+        assert_eq!(
+            error.code(),
+            Some(&tokio_postgres::error::SqlState::QUERY_CANCELED)
+        );
     }
 }

@@ -1,10 +1,14 @@
-//! Guard AppKit's menu, Dock, and OS termination requests.
-//! Winit owns NSApplication and its delegate; neither is replaced here. We add
-//! only its absent applicationShouldTerminate: method, using AppKit's documented
-//! synchronous Now/Cancel replies (Later would stall winit's default-mode events).
-//! https://developer.apple.com/documentation/appkit/nsapplicationdelegate/applicationshouldterminate(_:)
+#[cfg(target_os = "macos")]
+#[path = "native_menu_commands.rs"]
+pub(crate) mod commands;
+// Guard AppKit's menu, Dock, and OS termination requests.
+// Winit owns NSApplication and its delegate; neither is replaced here. We add
+// only its absent applicationShouldTerminate: method, using AppKit's documented
+// synchronous Now/Cancel replies (Later would stall winit's default-mode events).
+// https://developer.apple.com/documentation/appkit/nsapplicationdelegate/applicationshouldterminate(_:)
 #[cfg(target_os = "macos")]
 mod macos {
+    use super::commands::{self, Command, State};
     use eframe::egui;
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
@@ -35,10 +39,25 @@ mod macos {
         struct QuitTarget;
         unsafe impl NSObjectProtocol for QuitTarget {}
         impl QuitTarget {
+            #[unsafe(method(rustableCommand:))]
+            fn command(&self, sender: &objc2_app_kit::NSMenuItem) {
+                let Some(command) = commands::command(sender.tag()) else { return; };
+                COMMAND_STATE.with(|state| {
+                    let (viewport, enabled) = *state.borrow();
+                    if enabled.permits(command) {
+                        COMMAND_QUEUE.with(|queue| { let mut queue=queue.borrow_mut(); if queue.len()<32 {queue.push_back((viewport,command));} });
+                        self.ivars().context.request_repaint_of(viewport);
+                    }
+                });
+            }
             // AppKit target/action convention: void action(id sender).
             #[unsafe(method(validateMenuItem:))]
             fn validate_menu_item(&self, item: &objc2_app_kit::NSMenuItem) -> bool {
-                item.action() != Some(sel!(rustableCheckForUpdates:)) || crate::updates::can_check()
+                if let Some(command)=commands::command(item.tag()) {
+                    COMMAND_STATE.with(|state|state.borrow().1.permits(command))
+                } else {
+                    item.action() != Some(sel!(rustableCheckForUpdates:)) || crate::updates::can_check()
+                }
             }
             #[unsafe(method(rustableCheckForUpdates:))]
             fn check_for_updates(&self, _sender: Option<&AnyObject>) {
@@ -126,6 +145,8 @@ mod macos {
         installed
     }
     thread_local! {
+        static COMMAND_STATE: RefCell<(egui::ViewportId, State)> = RefCell::new((egui::ViewportId::ROOT, State::default()));
+        static COMMAND_QUEUE: RefCell<std::collections::VecDeque<(egui::ViewportId,Command)>> = const { RefCell::new(std::collections::VecDeque::new()) };
         // NSMenuItem.target is weak, so retain the receiver for the UI thread's
         // lifetime. No dangling callback if the SessionWindows value moves.
         static TARGET: RefCell<Option<Retained<QuitTarget>>> = const { RefCell::new(None) };
@@ -192,6 +213,98 @@ mod macos {
             }
         }
     }
+    fn install_commands(menu: &NSMenu, target: &QuitTarget, main_thread: MainThreadMarker) {
+        use objc2_app_kit::{NSEventModifierFlags, NSMenuItem};
+        use objc2_foundation::NSString;
+        for (index, (title, items)) in commands::GROUPS.iter().enumerate() {
+            let tag = 0x52535000 + index as isize;
+            if menu.itemWithTag(tag).is_some() {
+                continue;
+            }
+            let submenu =
+                NSMenu::initWithTitle(NSMenu::alloc(main_thread), &NSString::from_str(title));
+            for entry in *items {
+                // SAFETY: receiver is main-thread retained and implements the exact action ABI.
+                let item = unsafe {
+                    let item = NSMenuItem::initWithTitle_action_keyEquivalent(
+                        NSMenuItem::alloc(main_thread),
+                        &NSString::from_str(entry.title),
+                        Some(sel!(rustableCommand:)),
+                        &NSString::from_str(entry.key),
+                    );
+                    item.setTarget(Some(target));
+                    item
+                };
+                item.setTag(0x52534000 + entry.command as isize);
+                item.setKeyEquivalentModifierMask(if entry.shift {
+                    NSEventModifierFlags::Command | NSEventModifierFlags::Shift
+                } else {
+                    NSEventModifierFlags::Command
+                });
+                submenu.addItem(&item);
+            }
+            // SAFETY: this inert top-level item has no target/action.
+            let item = unsafe {
+                NSMenuItem::initWithTitle_action_keyEquivalent(
+                    NSMenuItem::alloc(main_thread),
+                    &NSString::from_str(title),
+                    None,
+                    &NSString::from_str(""),
+                )
+            };
+            item.setTag(tag);
+            item.setSubmenu(Some(&submenu));
+            menu.addItem(&item);
+        }
+    }
+    pub(super) fn publish(context: &egui::Context, state: State) {
+        if !context.input(|input| input.focused) {
+            return;
+        }
+        let changed = COMMAND_STATE.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            let next = (context.viewport_id(), state);
+            if *slot == next {
+                false
+            } else {
+                *slot = next;
+                true
+            }
+        });
+        if !changed {
+            return;
+        }
+        if let Some(marker) = MainThreadMarker::new()
+            && let Some(menu) = NSApplication::sharedApplication(marker).mainMenu()
+        {
+            for item in menu.itemArray() {
+                if let Some(submenu) = item.submenu() {
+                    for item in submenu.itemArray() {
+                        if let Some(command) = commands::command(item.tag()) {
+                            item.setEnabled(state.permits(command));
+                            let checked: isize = if state.checked & command.bit() != 0 {
+                                1
+                            } else {
+                                0
+                            };
+                            // SAFETY: NSMenuItem setState: accepts NSInteger; the
+                            // generated wrapper is gated by unrelated NSCell APIs.
+                            unsafe {
+                                let _: () = msg_send![&*item, setState: checked];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    pub(super) fn take_command(viewport: egui::ViewportId) -> Option<Command> {
+        COMMAND_QUEUE.with(|queue| {
+            let mut queue = queue.borrow_mut();
+            let index = queue.iter().position(|(id, _)| *id == viewport)?;
+            queue.remove(index).map(|(_, command)| command)
+        })
+    }
     pub(super) fn install(context: &egui::Context) -> bool {
         let Some(main_thread) = MainThreadMarker::new() else {
             return false;
@@ -209,9 +322,11 @@ mod macos {
                 // SAFETY: NSObject init initializes the allocated subclass.
                 unsafe { msg_send![super(allocated), init] }
             });
+            install_commands(&menu, target, main_thread);
             let menu_installed = retarget(&menu, target);
             let delegate_installed = install_delegate_hook(&application);
-            if menu_installed && crate::updates::available()
+            if menu_installed
+                && crate::updates::available()
                 && let Some(app_menu) = menu.itemAtIndex(0).and_then(|item| item.submenu())
                 && app_menu.itemWithTag(0x52535550).is_none()
             {
@@ -220,8 +335,10 @@ mod macos {
                 // SAFETY: this retained main-thread target implements the exact action ABI.
                 let item = unsafe {
                     let item = NSMenuItem::initWithTitle_action_keyEquivalent(
-                        NSMenuItem::alloc(main_thread), &NSString::from_str("Check for Updates…"),
-                        Some(sel!(rustableCheckForUpdates:)), &NSString::from_str(""),
+                        NSMenuItem::alloc(main_thread),
+                        &NSString::from_str("Check for Updates…"),
+                        Some(sel!(rustableCheckForUpdates:)),
+                        &NSString::from_str(""),
                     );
                     item.setTarget(Some(target));
                     item
@@ -232,13 +349,16 @@ mod macos {
             if let Some(app_menu) = menu.itemAtIndex(0).and_then(|item| item.submenu())
                 && app_menu.itemWithTag(0x52535354).is_none()
             {
-                use objc2_app_kit::{NSMenuItem, NSEventModifierFlags};
+                use objc2_app_kit::{NSEventModifierFlags, NSMenuItem};
                 use objc2_foundation::NSString;
                 // SAFETY: the retained target implements this AppKit action.
                 let item = unsafe {
                     let item = NSMenuItem::initWithTitle_action_keyEquivalent(
-                        NSMenuItem::alloc(main_thread), &NSString::from_str("Settings…"),
-                        Some(sel!(rustableOpenSettings:)), &NSString::from_str(","));
+                        NSMenuItem::alloc(main_thread),
+                        &NSString::from_str("Settings…"),
+                        Some(sel!(rustableOpenSettings:)),
+                        &NSString::from_str(","),
+                    );
                     item.setTarget(Some(target));
                     item
                 };
@@ -253,7 +373,9 @@ mod macos {
             menu_installed && delegate_installed
         })
     }
-    pub(super) fn take_settings_requested() -> bool { SETTINGS_REQUESTED.swap(false, Ordering::AcqRel) }
+    pub(super) fn take_settings_requested() -> bool {
+        SETTINGS_REQUESTED.swap(false, Ordering::AcqRel)
+    }
     pub(super) fn take_requested() -> bool {
         REQUESTED.swap(false, Ordering::AcqRel)
     }
@@ -322,7 +444,20 @@ pub fn take_requested() -> bool {
 
 pub fn take_settings_requested() -> bool {
     #[cfg(target_os = "macos")]
-    { macos::take_settings_requested() }
+    {
+        macos::take_settings_requested()
+    }
     #[cfg(not(target_os = "macos"))]
-    { false }
+    {
+        false
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn publish(context: &eframe::egui::Context, state: commands::State) {
+    macos::publish(context, state)
+}
+#[cfg(target_os = "macos")]
+pub fn take_command(viewport: eframe::egui::ViewportId) -> Option<commands::Command> {
+    macos::take_command(viewport)
 }

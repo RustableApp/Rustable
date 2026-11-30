@@ -32,7 +32,10 @@ pub fn toggle(sql: &str, selection: Range<usize>, dialect: Dialect) -> (String, 
         last -= 1;
     }
     let indent = |line: &Range<usize>| {
-        chars[line.clone()].iter().take_while(|c| matches!(c, ' ' | '\t')).count()
+        chars[line.clone()]
+            .iter()
+            .take_while(|c| matches!(c, ' ' | '\t'))
+            .count()
     };
     let blank = |line: &Range<usize>| chars[line.clone()].iter().all(|c| c.is_whitespace());
     let selected = &lines[first..=last];
@@ -104,7 +107,9 @@ fn existing_marker(text: &[char], dialect: Dialect) -> Option<usize> {
         ['-', '-', rest @ ..] => {
             // MySQL treats `--x` as an operator sequence, not a comment.
             let comment = !matches!(dialect, Dialect::Mysql(_))
-                || rest.first().is_none_or(|c| c.is_whitespace() || c.is_control());
+                || rest
+                    .first()
+                    .is_none_or(|c| c.is_whitespace() || c.is_control());
             comment.then(|| 2 + space(2))
         }
         _ => None,
@@ -140,7 +145,10 @@ mod tests {
         let sql = "SELECT a,\n    b\n\n  FROM t;\nSELECT 2;";
         let end = sql.find("SELECT 2").unwrap();
         let (commented, cursor) = toggle(sql, 0..end, PG);
-        assert_eq!(commented, "-- SELECT a,\n--     b\n\n--   FROM t;\nSELECT 2;");
+        assert_eq!(
+            commented,
+            "-- SELECT a,\n--     b\n\n--   FROM t;\nSELECT 2;"
+        );
         // Selection ending at a line start excludes that line, and still covers
         // the same lines so a second press uncomments them.
         assert_eq!(cursor, 0..commented.find("SELECT 2").unwrap());
@@ -159,7 +167,10 @@ mod tests {
     fn mixed_selection_preserves_existing_comments_on_round_trip() {
         let sql = "select * from something;\n\n-- select * from test;";
         let (commented, cursor) = toggle(sql, 0..sql.len(), PG);
-        assert_eq!(commented, "-- select * from something;\n\n-- -- select * from test;");
+        assert_eq!(
+            commented,
+            "-- select * from something;\n\n-- -- select * from test;"
+        );
         assert_eq!(cursor, 0..commented.len());
         // Every line is now a comment, so the next press uncomments them all.
         let (uncommented, _) = toggle(&commented, cursor, PG);
@@ -208,7 +219,11 @@ mod tests {
         assert_eq!(toggle("# x", 0..0, PG).0, "-- # x");
         // The inserted marker is valid MySQL comment syntax.
         let (commented, _) = toggle("SELECT 1;", 0..0, mysql());
-        assert!(crate::sql::mysql::ranges(&commented, Default::default(), true).unwrap().is_empty());
+        assert!(
+            crate::sql::mysql::ranges(&commented, Default::default(), true)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -218,7 +233,14 @@ mod tests {
         let start = chars(sql, sql.find("'é'").unwrap());
         let (commented, cursor) = toggle(sql, start..start + 3, PG);
         assert_eq!(commented, "SELECT '😀';\n-- SELECT 'é';");
-        assert_eq!(commented.chars().skip(cursor.start).take(cursor.len()).collect::<String>(), "'é'");
+        assert_eq!(
+            commented
+                .chars()
+                .skip(cursor.start)
+                .take(cursor.len())
+                .collect::<String>(),
+            "'é'"
+        );
         assert_eq!(toggle(&commented, cursor, PG).0, sql);
     }
 

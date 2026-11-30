@@ -29,21 +29,35 @@ impl SqliteDriver {
     }
     #[cfg(any(test, target_arch = "wasm32"))]
     pub(super) fn open_bytes(bytes: &[u8], cancel: Arc<AtomicBool>) -> Result<Self, String> {
-        if bytes.len() > 8 * 1024 * 1024 { return Err("Browser SQLite files are limited to 8 MiB".into()); }
-        if bytes.len() < 100 || !bytes.starts_with(b"SQLite format 3\0") { return Err("Choose a valid SQLite database file".into()); }
+        if bytes.len() > 8 * 1024 * 1024 {
+            return Err("Browser SQLite files are limited to 8 MiB".into());
+        }
+        if bytes.len() < 100 || !bytes.starts_with(b"SQLite format 3\0") {
+            return Err("Choose a valid SQLite database file".into());
+        }
         if bytes[18] != 1 || bytes[19] != 1 {
             return Err("This database uses WAL mode. Export a standalone SQLite backup before opening it in the browser.".into());
         }
         #[cfg(target_arch = "wasm32")]
         browser_limits::limit_heap();
         let mut connection = Connection::open_in_memory().map_err(|e| e.to_string())?;
-        connection.deserialize_read_exact(rusqlite::MAIN_DB, bytes, bytes.len(), false).map_err(|e| e.to_string())?;
+        connection
+            .deserialize_read_exact(rusqlite::MAIN_DB, bytes, bytes.len(), false)
+            .map_err(|e| e.to_string())?;
         let driver = Self::from_connection(connection, cancel)?;
-        let check: String = driver.connection.query_row("PRAGMA quick_check", [], |row| row.get(0)).map_err(|e| e.to_string())?;
-        if check != "ok" { return Err(format!("Invalid SQLite database: {check}")); }
+        let check: String = driver
+            .connection
+            .query_row("PRAGMA quick_check", [], |row| row.get(0))
+            .map_err(|e| e.to_string())?;
+        if check != "ok" {
+            return Err(format!("Invalid SQLite database: {check}"));
+        }
         Ok(driver)
     }
-    fn from_connection(connection: Connection, cancel: Arc<AtomicBool>) -> Result<Self, String> {
+    fn from_connection(
+        mut connection: Connection,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Self, String> {
         #[cfg(target_arch = "wasm32")]
         browser_limits::configure(&connection).map_err(|e| e.to_string())?;
         connection
@@ -52,11 +66,17 @@ impl SqliteDriver {
         connection
             .pragma_update(None, "foreign_keys", true)
             .map_err(|e| e.to_string())?;
-        connection.progress_handler(1_000, Some(move || {
-            #[cfg(target_arch = "wasm32")]
-            if super::browser::should_interrupt() { return true; }
-            cancel.load(Ordering::Relaxed)
-        }))
+        connection
+            .progress_handler(
+                1_000,
+                Some(move || {
+                    #[cfg(target_arch = "wasm32")]
+                    if super::browser::should_interrupt() {
+                        return true;
+                    }
+                    cancel.load(Ordering::Relaxed)
+                }),
+            )
             .map_err(|e| e.to_string())?;
         Ok(Self {
             connection,
@@ -67,6 +87,10 @@ impl SqliteDriver {
 }
 
 impl Driver for SqliteDriver {
+    fn capabilities(&self) -> super::ConnectorCapabilities {
+        super::ConnectorCapabilities::SQLITE
+    }
+
     fn export_definition(&mut self, name: &str) -> Result<String, String> {
         let (before, after) = self.export_definition_parts(name)?;
         Ok(format!("{before}\n{after}"))
@@ -97,7 +121,11 @@ impl Driver for SqliteDriver {
     }
 
     fn transaction_state(&mut self) -> TransactionState {
-        if self.connection.is_autocommit() { TransactionState::Idle } else { TransactionState::Active }
+        if self.connection.is_autocommit() {
+            TransactionState::Idle
+        } else {
+            TransactionState::Active
+        }
     }
     fn engine_name(&self) -> &'static str {
         "SQLite"
@@ -158,10 +186,16 @@ impl Driver for SqliteDriver {
         export_table(&self.connection, path, browse, cancel, format).map_err(|e| e.to_string())
     }
     #[cfg(any(test, target_arch = "wasm32"))]
-    fn export_table_bytes(&mut self, browse: &Browse, cancel: &AtomicBool, format: ExportFormat) -> Result<Vec<u8>, String> {
+    fn export_table_bytes(
+        &mut self,
+        browse: &Browse,
+        cancel: &AtomicBool,
+        format: ExportFormat,
+    ) -> Result<Vec<u8>, String> {
         require_idle_transaction(&self.connection)?;
         let mut output = super::browser_export::Bounded::new();
-        export_table_to(&self.connection, &mut output, browse, cancel, format).map_err(|e| e.to_string())?;
+        export_table_to(&self.connection, &mut output, browse, cancel, format)
+            .map_err(|e| e.to_string())?;
         Ok(output.into_bytes())
     }
     fn import_csv(
@@ -250,10 +284,16 @@ impl Driver for SqliteDriver {
         plan_changes(&self.connection, changes)
     }
     fn readback(&mut self, query: &RowReadback, budget: usize) -> Result<Grid, String> {
-        let mut statement = self.connection.prepare(&query.sql).map_err(|e| e.to_string())?;
-        let columns = statement.column_names().into_iter().map(str::to_owned).collect();
-        let mut rows = statement.query(params_from_iter(&query.parameters)).map_err(|e| e.to_string())?;
-        collect_with_budget(&mut rows, columns, query.originals.len() + 1, budget, false).map_err(|e| e.to_string())
+        let mut statement = self
+            .connection
+            .prepare(&query.sql)
+            .map_err(|e| e.to_string())?;
+        let columns = statement.column_names().map(str::to_owned).collect();
+        let mut rows = statement
+            .query(params_from_iter(&query.parameters))
+            .map_err(|e| e.to_string())?;
+        collect_with_budget(&mut rows, columns, query.originals.len() + 1, budget, false)
+            .map_err(|e| e.to_string())
     }
     fn apply(&mut self, plan: &ChangePlan) -> Result<(), String> {
         self.cursor = None;
@@ -424,7 +464,9 @@ fn script(conn: &Connection, sql: &str, safe: bool, cancel: &AtomicBool) -> Scri
             }
         }
     }
-    if !conn.is_autocommit() && let Some(error) = &mut report.error {
+    if !conn.is_autocommit()
+        && let Some(error) = &mut report.error
+    {
         error.push_str(" The SQL transaction remains open; use COMMIT or ROLLBACK to finish it.");
     }
     report.elapsed = start.elapsed();
@@ -459,7 +501,6 @@ fn query_into(
     let changes_before = conn.total_changes();
     let names = statement
         .column_names()
-        .into_iter()
         .map(String::from)
         .collect::<Vec<_>>();
     if names.is_empty() {
@@ -471,7 +512,7 @@ fn query_into(
             ..Default::default()
         });
     }
-    let metadata = statement.columns_with_metadata();
+    let metadata: Vec<_> = statement.columns_with_metadata().collect();
     let source = metadata.first().and_then(|first| {
         let schema = first.database_name()?;
         let table = first.table_name()?;
@@ -562,7 +603,11 @@ fn collect_with_budget(
         columns,
         ..Default::default()
     };
-    let mut stream = if progressive { super::progressive::Stream::new(&mut grid) } else { Default::default() };
+    let mut stream = if progressive {
+        super::progressive::Stream::new(&mut grid)
+    } else {
+        Default::default()
+    };
     let mut bytes = 0;
     while let Some(row) = rows.next()? {
         if grid.rows.len() == limit {
@@ -633,9 +678,15 @@ fn export_table_to(
         }
     }
     let metadata = columns(conn, &browse.table).map_err(std::io::Error::other)?;
-    for column in browse.filter_column.iter().chain(browse.sort.iter().map(|(column, _)| column)) {
+    for column in browse
+        .filter_column
+        .iter()
+        .chain(browse.sort.iter().map(|(column, _)| column))
+    {
         if !metadata.iter().any(|field| &field.name == column) {
-            return Err(std::io::Error::other("Export filter or sort column no longer exists"));
+            return Err(std::io::Error::other(
+                "Export filter or sort column no longer exists",
+            ));
         }
     }
     let mut sql = format!("SELECT * FROM {}", quote(&browse.table));
@@ -647,8 +698,20 @@ fn export_table_to(
         ));
         parameters.push(Value::Text(browse.filter.clone()));
     }
-    let predicate = super::filters::predicate(&browse.filters, &metadata.iter().map(|c| c.name.clone()).collect::<Vec<_>>(), crate::sql::Dialect::Sqlite).map_err(std::io::Error::other)?;
-    if !predicate.is_empty() { sql.push_str(if browse.filter_column.is_some() { " AND " } else { " WHERE " }); sql.push_str(&predicate); }
+    let predicate = super::filters::predicate(
+        &browse.filters,
+        &metadata.iter().map(|c| c.name.clone()).collect::<Vec<_>>(),
+        crate::sql::Dialect::Sqlite,
+    )
+    .map_err(std::io::Error::other)?;
+    if !predicate.is_empty() {
+        sql.push_str(if browse.filter_column.is_some() {
+            " AND "
+        } else {
+            " WHERE "
+        });
+        sql.push_str(&predicate);
+    }
     if let Some((column, descending)) = &browse.sort {
         sql.push_str(&format!(
             " ORDER BY {} {}",
@@ -667,11 +730,7 @@ fn export_table_to(
     }
     let mut statement = conn.prepare(&sql).map_err(std::io::Error::other)?;
     let header = Grid {
-        columns: statement
-            .column_names()
-            .iter()
-            .map(|name| (*name).to_owned())
-            .collect(),
+        columns: statement.column_names().map(str::to_owned).collect(),
         ..Default::default()
     };
     let width = header.columns.len();
@@ -731,8 +790,20 @@ fn browse_table_after(
         ));
         params.push(Value::Text(browse.filter.clone()));
     }
-    let predicate = super::filters::predicate(&browse.filters, &columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>(), crate::sql::Dialect::Sqlite).map_err(rusqlite::Error::InvalidParameterName)?;
-    if !predicate.is_empty() { sql.push_str(if browse.filter_column.is_some() { " AND " } else { " WHERE " }); sql.push_str(&predicate); }
+    let predicate = super::filters::predicate(
+        &browse.filters,
+        &columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>(),
+        crate::sql::Dialect::Sqlite,
+    )
+    .map_err(rusqlite::Error::InvalidParameterName)?;
+    if !predicate.is_empty() {
+        sql.push_str(if browse.filter_column.is_some() {
+            " AND "
+        } else {
+            " WHERE "
+        });
+        sql.push_str(&predicate);
+    }
     if let Some(cursor) = cursor {
         sql.push_str(if browse.filter_column.is_some() || !predicate.is_empty() {
             " AND "
@@ -788,9 +859,10 @@ fn browse_table_after(
         browse.offset as i64
     }));
     let mut stmt = conn.prepare(&sql)?;
-    let names = stmt.column_names().into_iter().map(String::from).collect();
+    let names = stmt.column_names().map(String::from).collect();
     let mut rows = stmt.query(params_from_iter(params.iter()))?;
-    let mut grid = collect_with_budget(&mut rows, names, browse.page_size(), BYTE_LIMIT, !backward)?;
+    let mut grid =
+        collect_with_budget(&mut rows, names, browse.page_size(), BYTE_LIMIT, !backward)?;
     if backward {
         if grid.rows.len() != browse.page_size() {
             // A byte-limited reverse result would contain the end of the page,
@@ -827,16 +899,31 @@ fn browse_table_after(
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (id, seq, table, source, target) in links {
-        let target = if let Some(target) = target { target } else {
-            conn.query_row("SELECT name FROM pragma_table_info(?1) WHERE pk=?2", rusqlite::params![&table, seq + 1], |r| r.get(0))?
+        let target = if let Some(target) = target {
+            target
+        } else {
+            conn.query_row(
+                "SELECT name FROM pragma_table_info(?1) WHERE pk=?2",
+                rusqlite::params![&table, seq + 1],
+                |r| r.get(0),
+            )?
         };
         let name = id.to_string();
         if foreign_keys.last().is_none_or(|key| key.name != name) {
-            foreign_keys.push(foreign_keys::ForeignKey { name, table, schema: None, columns: vec![], referenced_columns: vec![] });
+            foreign_keys.push(foreign_keys::ForeignKey {
+                name,
+                table,
+                schema: None,
+                columns: vec![],
+                referenced_columns: vec![],
+            });
         }
-        let key = foreign_keys.last_mut().unwrap(); key.columns.push(source); key.referenced_columns.push(target);
+        let key = foreign_keys.last_mut().unwrap();
+        key.columns.push(source);
+        key.referenced_columns.push(target);
     }
-    Ok(TableData { details_loaded: true,
+    Ok(TableData {
+        details_loaded: true,
         foreign_keys,
         sql,
         parameters: params,
@@ -876,7 +963,8 @@ fn page_version(conn: &Connection) -> rusqlite::Result<(i64, i64)> {
 
 impl PageCursor {
     fn matches(&self, request: &Browse, version: (i64, i64)) -> bool {
-        let adjacent = self.request.offset.checked_add(self.request.page_size()) == Some(request.offset)
+        let adjacent = self.request.offset.checked_add(self.request.page_size())
+            == Some(request.offset)
             || self.request.offset.checked_sub(self.request.page_size()) == Some(request.offset);
         let mut expected = self.request.clone();
         expected.offset = request.offset;
@@ -924,6 +1012,12 @@ impl PageCursor {
 }
 
 fn plan_changes(conn: &Connection, changes: &[Change]) -> Result<ChangePlan, String> {
+    if changes
+        .iter()
+        .any(|c| matches!(c, Change::CreateTable { .. } | Change::DropColumn { .. }))
+    {
+        return Err("This connector does not support these reviewed schema operations.".into());
+    }
     let mut plan = ChangePlan {
         // A changed trigger or index can alter a reviewed insert's effects even
         // when the table's CREATE statement is unchanged.
@@ -934,7 +1028,12 @@ fn plan_changes(conn: &Connection, changes: &[Change]) -> Result<ChangePlan, Str
         ..Default::default()
     };
     let objects = objects(conn).map_err(|e| e.to_string())?;
-    type RowChanges = (String, Vec<Value>, Vec<(String, Value)>, Option<Vec<String>>);
+    type RowChanges = (
+        String,
+        Vec<Value>,
+        Vec<(String, Value)>,
+        Option<Vec<String>>,
+    );
     let mut rows: Vec<RowChanges> = Vec::new();
     for change in changes {
         let table = change.table();
@@ -953,7 +1052,12 @@ fn plan_changes(conn: &Connection, changes: &[Change]) -> Result<ChangePlan, Str
             ..
         } = change
         {
-            let cols = projected_columns(&columns(conn, table).map_err(|e| e.to_string())?, original_columns.as_deref(), |c| c.name.as_str(), |c| c.pk)?;
+            let cols = projected_columns(
+                &columns(conn, table).map_err(|e| e.to_string())?,
+                original_columns.as_deref(),
+                |c| c.name.as_str(),
+                |c| c.pk,
+            )?;
             if cols.len() != original.len()
                 || !cols.iter().any(|c| c.pk)
                 || !cols.iter().any(|c| c.name == *column && !c.generated)
@@ -967,7 +1071,12 @@ fn plan_changes(conn: &Connection, changes: &[Change]) -> Result<ChangePlan, Str
                 t == table && r == original && names == original_columns
             });
             let index = index.unwrap_or_else(|| {
-                rows.push((table.to_owned(), original.clone(), Vec::new(), original_columns.clone()));
+                rows.push((
+                    table.to_owned(),
+                    original.clone(),
+                    Vec::new(),
+                    original_columns.clone(),
+                ));
                 rows.len() - 1
             });
             let fields = &mut rows[index].2;
@@ -983,16 +1092,32 @@ fn plan_changes(conn: &Connection, changes: &[Change]) -> Result<ChangePlan, Str
         if changes.iter().any(|c| matches!(c, Change::DeleteRow { table: t, original: r } if *t == table && *r == original)) {
             continue;
         }
-        let cols = projected_columns(&columns(conn, &table).map_err(|e| e.to_string())?, names.as_deref(), |c| c.name.as_str(), |c| c.pk)?;
+        let cols = projected_columns(
+            &columns(conn, &table).map_err(|e| e.to_string())?,
+            names.as_deref(),
+            |c| c.name.as_str(),
+            |c| c.pk,
+        )?;
         let mut saved = original.clone();
         for (name, value) in &fields {
-            if let Some(index) = cols.iter().position(|column| column.name == *name) { saved[index] = value.clone(); }
+            if let Some(index) = cols.iter().position(|column| column.name == *name) {
+                saved[index] = value.clone();
+            }
         }
-        let batch = plan.readback_batch(&table, cols.iter().map(|column| column.name.clone()).collect());
-        let predicate = cols.iter().zip(&saved).filter(|(column, _)| column.pk).map(|(column, value)| {
-            batch.parameters.push(value.clone());
-            format!("{} IS ?", quote(&column.name))
-        }).collect::<Vec<_>>().join(" AND ");
+        let batch = plan.readback_batch(
+            &table,
+            cols.iter().map(|column| column.name.clone()).collect(),
+        );
+        let predicate = cols
+            .iter()
+            .zip(&saved)
+            .filter(|(column, _)| column.pk)
+            .map(|(column, value)| {
+                batch.parameters.push(value.clone());
+                format!("{} IS ?", quote(&column.name))
+            })
+            .collect::<Vec<_>>()
+            .join(" AND ");
         batch.push(&original, &format!("main.{}", quote(&table)), &predicate);
         let set = fields
             .iter()
@@ -1017,7 +1142,12 @@ fn plan_changes(conn: &Connection, changes: &[Change]) -> Result<ChangePlan, Str
             .collect();
         append_row_precondition(&mut plan, &table, &cols, &original);
         plan.statements.push(PlannedStatement {
-            sql: format!("UPDATE main.{} SET {} WHERE {};", quote(&table), set, predicates),
+            sql: format!(
+                "UPDATE main.{} SET {} WHERE {};",
+                quote(&table),
+                set,
+                predicates
+            ),
             parameters,
             expected_rows: Some(1),
         });
@@ -1041,10 +1171,19 @@ fn plan_changes(conn: &Connection, changes: &[Change]) -> Result<ChangePlan, Str
                 .collect::<Vec<_>>()
                 .join(" AND ");
             append_row_precondition(&mut plan, table, &cols, original);
-            plan.push_delete(&format!("main.{}", quote(table)), batch_deletes, |parameters| {
-                parameters.extend(cols.iter().zip(original).filter(|(c, _)| c.pk).map(|(_, value)| value.clone()));
-                Ok(predicates)
-            })?;
+            plan.push_delete(
+                &format!("main.{}", quote(table)),
+                batch_deletes,
+                |parameters| {
+                    parameters.extend(
+                        cols.iter()
+                            .zip(original)
+                            .filter(|(c, _)| c.pk)
+                            .map(|(_, value)| value.clone()),
+                    );
+                    Ok(predicates)
+                },
+            )?;
         }
     }
     // Inserts follow deletions (allow replacing a unique key) and precede
@@ -1516,13 +1655,15 @@ mod primary_key_write_tests {
         let plan = plan_changes(
             &conn,
             &[
-                Change::Cell { original_columns: None,
+                Change::Cell {
+                    original_columns: None,
                     table: "t".into(),
                     column: "a".into(),
                     original: original.clone(),
                     value: Value::Text("new".into()),
                 },
-                Change::Cell { original_columns: None,
+                Change::Cell {
+                    original_columns: None,
                     table: "t".into(),
                     column: "value".into(),
                     original: original.clone(),
@@ -1589,7 +1730,8 @@ mod primary_key_write_tests {
         conn.execute_batch("CREATE TABLE t(id INTEGER PRIMARY KEY,n INTEGER); INSERT INTO t VALUES(1,0),(2,0); CREATE TRIGGER change_other AFTER UPDATE ON t WHEN NEW.id=1 BEGIN UPDATE t SET n=100 WHERE id=2; END;").unwrap();
         let changes: Vec<_> = [1, 2]
             .into_iter()
-            .map(|id| Change::Cell { original_columns: None,
+            .map(|id| Change::Cell {
+                original_columns: None,
                 table: "t".into(),
                 column: "n".into(),
                 original: vec![Value::Integer(id), Value::Integer(0)],
@@ -1612,7 +1754,8 @@ mod primary_key_write_tests {
         conn.execute_batch("CREATE TABLE t(id TEXT PRIMARY KEY,value TEXT); INSERT INTO t VALUES(NULL,'one'),(NULL,'two'); CREATE TABLE no_key(value TEXT); INSERT INTO no_key VALUES('one');").unwrap();
         let plan = plan_changes(
             &conn,
-            &[Change::Cell { original_columns: None,
+            &[Change::Cell {
+                original_columns: None,
                 table: "t".into(),
                 column: "value".into(),
                 original: vec![Value::Null, Value::Text("one".into())],
@@ -1632,7 +1775,8 @@ mod primary_key_write_tests {
         assert!(
             plan_changes(
                 &conn,
-                &[Change::Cell { original_columns: None,
+                &[Change::Cell {
+                    original_columns: None,
                     table: "no_key".into(),
                     column: "value".into(),
                     original: vec![Value::Text("one".into())],
@@ -1645,7 +1789,9 @@ mod primary_key_write_tests {
 }
 
 fn require_idle_transaction(conn: &Connection) -> Result<(), String> {
-    if conn.is_autocommit() { Ok(()) } else {
+    if conn.is_autocommit() {
+        Ok(())
+    } else {
         Err("Finish the SQL transaction with COMMIT or ROLLBACK before saving table changes, importing or exporting.".into())
     }
 }
@@ -1695,8 +1841,16 @@ fn apply_transaction(conn: &mut Connection, plan: &ChangePlan) -> Result<(), Str
             return Err("Schema changed after review; regenerate the migration plan.".into());
         }
     }
-    if plan.statements.iter().any(|statement| statement.sql.starts_with("DELETE FROM ") && statement.expected_rows.is_some_and(|rows| rows > 1))
-        && tx.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_temp_schema WHERE type='trigger')", [], |row| row.get::<_, bool>(0)).map_err(|e| e.to_string())?
+    if plan.statements.iter().any(|statement| {
+        statement.sql.starts_with("DELETE FROM ")
+            && statement.expected_rows.is_some_and(|rows| rows > 1)
+    }) && tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_temp_schema WHERE type='trigger')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )
+        .map_err(|e| e.to_string())?
     {
         return Err("Temporary triggers changed since review. Review the changes again.".into());
     }
@@ -1760,7 +1914,8 @@ fn edit(
 ) -> Result<(), String> {
     let plan = plan_changes(
         conn,
-        &[Change::Cell { original_columns: None,
+        &[Change::Cell {
+            original_columns: None,
             table: table.into(),
             column: column.into(),
             original: original.to_vec(),
@@ -1783,10 +1938,28 @@ mod tests {
     #[test]
     fn ddl_preview_returns_live_definition_and_missing_object_error() {
         let mut driver = SqliteDriver::open(None, Arc::new(AtomicBool::new(false))).unwrap();
-        driver.connection.execute_batch("CREATE TABLE ddl_example(id INTEGER PRIMARY KEY, name TEXT DEFAULT 'NULL')").unwrap();
-        assert!(driver.definition("ddl_example").unwrap().contains("name TEXT DEFAULT 'NULL'"));
-        driver.connection.execute_batch("ALTER TABLE ddl_example ADD COLUMN fresh TEXT").unwrap();
-        assert!(driver.definition("ddl_example").unwrap().contains("fresh TEXT"));
+        driver
+            .connection
+            .execute_batch(
+                "CREATE TABLE ddl_example(id INTEGER PRIMARY KEY, name TEXT DEFAULT 'NULL')",
+            )
+            .unwrap();
+        assert!(
+            driver
+                .definition("ddl_example")
+                .unwrap()
+                .contains("name TEXT DEFAULT 'NULL'")
+        );
+        driver
+            .connection
+            .execute_batch("ALTER TABLE ddl_example ADD COLUMN fresh TEXT")
+            .unwrap();
+        assert!(
+            driver
+                .definition("ddl_example")
+                .unwrap()
+                .contains("fresh TEXT")
+        );
         assert!(driver.definition("missing").is_err());
     }
 
@@ -2201,7 +2374,7 @@ mod tests {
 
     #[test]
     fn results_are_complete_and_queries_cancel() {
-        let conn = demo().unwrap();
+        let mut conn = demo().unwrap();
         let sql = "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<10000) SELECT x FROM n";
         let grid = query(&conn, sql, true).unwrap();
         assert_eq!(grid.row_count(), 10000);
@@ -2241,6 +2414,17 @@ mod tests {
 
 #[cfg(test)]
 mod adapter_tests {
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn bundled_engine_contains_the_wal_page_size_security_fix() {
+        // RUSTSEC-2026-0459: opening a crafted DB/WAL pair must not expose
+        // uninitialized page-cache memory. Verify the actual linked engine.
+        assert!(
+            rusqlite::version_number() >= 3_054_000,
+            "SQLite {} is older than the required security fix",
+            rusqlite::version()
+        );
+    }
     use super::*;
 
     #[test]
@@ -2254,7 +2438,7 @@ mod adapter_tests {
             Value::Blob(vec![0, 255, 42]),
         ];
         let mut stmt = connection.prepare("SELECT ?, ?, ?, ?, ?").unwrap();
-        let names = stmt.column_names().iter().map(|s| s.to_string()).collect();
+        let names = stmt.column_names().map(|s| s.to_string()).collect();
         let mut rows = stmt.query(params_from_iter(expected.iter())).unwrap();
         let grid = collect(&mut rows, names, 10).unwrap();
         assert_eq!(grid.rows, vec![expected]);
@@ -2265,7 +2449,8 @@ mod adapter_tests {
 mod change_tests {
     use super::*;
     fn cell(id: i64, column: &str, value: Value) -> Change {
-        Change::Cell { original_columns: None,
+        Change::Cell {
+            original_columns: None,
             table: "t".into(),
             column: column.into(),
             original: vec![
@@ -2864,7 +3049,7 @@ mod performance_tests {
             }
         }
         let fixture = Fixture(path);
-        let conn = Connection::open(&fixture.0).unwrap();
+        let mut conn = Connection::open(&fixture.0).unwrap();
         conn.execute_batch("CREATE TABLE records(id INTEGER PRIMARY KEY, name TEXT NOT NULL, score INTEGER NOT NULL);
             WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000000)
             INSERT INTO records SELECT x, printf('Record %07d',x), x%10000 FROM n;
@@ -2973,7 +3158,8 @@ mod performance_tests {
         assert!(!grid.truncated);
         let cancel = Arc::new(AtomicBool::new(false));
         let callback = cancel.clone();
-        conn.progress_handler(1000, Some(move || callback.load(Ordering::Relaxed))).unwrap();
+        conn.progress_handler(1000, Some(move || callback.load(Ordering::Relaxed)))
+            .unwrap();
         std::thread::scope(|scope| {
             let trigger = cancel.clone();
             scope.spawn(move || {
@@ -3012,19 +3198,36 @@ mod paging_tests {
     #[test]
     fn custom_page_limit_preserves_forward_reverse_and_limit_changes() {
         let mut driver = driver();
-        let mut request = Browse { table: "t".into(), limit: 73, ..Default::default() };
+        let mut request = Browse {
+            table: "t".into(),
+            limit: 73,
+            ..Default::default()
+        };
         let first = driver.browse(&request).unwrap();
         assert_eq!(first.grid.rows.len(), 73);
         assert!(first.grid.truncated);
         request.offset = 73;
         let next = driver.browse(&request).unwrap();
-        assert_eq!(next.grid.rows, browse_table(&driver.connection, &request).unwrap().grid.rows);
+        assert_eq!(
+            next.grid.rows,
+            browse_table(&driver.connection, &request)
+                .unwrap()
+                .grid
+                .rows
+        );
         request.offset = 0;
         assert_eq!(driver.browse(&request).unwrap().grid.rows, first.grid.rows);
-        request.limit = 17; request.offset = 34;
+        request.limit = 17;
+        request.offset = 34;
         let resized = driver.browse(&request).unwrap();
         assert_eq!(resized.grid.rows.len(), 17);
-        assert_eq!(resized.grid.rows, browse_table(&driver.connection, &request).unwrap().grid.rows);
+        assert_eq!(
+            resized.grid.rows,
+            browse_table(&driver.connection, &request)
+                .unwrap()
+                .grid
+                .rows
+        );
     }
 
     #[test]
@@ -3179,7 +3382,8 @@ mod delete_tests {
         let plan = plan_changes(
             &conn,
             &[
-                Change::Cell { original_columns: None,
+                Change::Cell {
+                    original_columns: None,
                     table: "t".into(),
                     column: "value".into(),
                     original,
@@ -3204,23 +3408,45 @@ mod delete_tests {
     fn grouped_deletes_bound_batches_preserve_composite_keys_and_trigger_checks() {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("CREATE TABLE t(a INTEGER,b TEXT,n INTEGER,PRIMARY KEY(a,b)); WITH RECURSIVE x(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM x WHERE n<260) INSERT INTO t SELECT n,'key',0 FROM x;").unwrap();
-        let changes: Vec<_> = (1..=260).map(|id| Change::DeleteRow { table: "t".into(), original: vec![Value::Integer(id),Value::Text("key".into()),Value::Integer(0)] }).collect();
+        let changes: Vec<_> = (1..=260)
+            .map(|id| Change::DeleteRow {
+                table: "t".into(),
+                original: vec![
+                    Value::Integer(id),
+                    Value::Text("key".into()),
+                    Value::Integer(0),
+                ],
+            })
+            .collect();
         let plan = plan_changes(&conn, &changes).unwrap();
         assert_eq!(plan.statements.len(), 3);
         assert_eq!(plan.statements[0].expected_rows, Some(128));
         assert_eq!(plan.preconditions[127].before_statement, 0);
         assert_eq!(plan.preconditions[128].before_statement, 1);
-        assert!(plan.statements[0].sql.contains("(\"a\" IS ? AND \"b\" IS ?) OR"));
+        assert!(
+            plan.statements[0]
+                .sql
+                .contains("(\"a\" IS ? AND \"b\" IS ?) OR")
+        );
         conn.execute_batch("CREATE TEMP TRIGGER change_other AFTER DELETE ON main.t BEGIN UPDATE t SET n=1 WHERE a=2; END;").unwrap();
         assert!(apply_plan(&mut conn, &plan).is_err());
-        conn.execute_batch("DROP TRIGGER temp.change_other").unwrap();
+        conn.execute_batch("DROP TRIGGER temp.change_other")
+            .unwrap();
         apply_plan(&mut conn, &plan).unwrap();
-        assert_eq!(conn.query_row("SELECT count(*) FROM t", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(
+            conn.query_row("SELECT count(*) FROM t", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
         conn.execute_batch("INSERT INTO t VALUES(1,'key',0),(2,'key',0); CREATE TRIGGER touch_other AFTER DELETE ON t WHEN OLD.a=1 BEGIN UPDATE t SET n=1 WHERE a=2; END;").unwrap();
         let plan = plan_changes(&conn, &changes[..2]).unwrap();
         assert_eq!(plan.statements.len(), 2);
         assert!(apply_plan(&mut conn, &plan).is_err());
-        assert_eq!(conn.query_row("SELECT sum(n) FROM t", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        assert_eq!(
+            conn.query_row("SELECT sum(n) FROM t", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
     }
     #[test]
     fn stale_delete_rolls_back_entire_batch_and_fk_failure_preserves_parent() {
@@ -3284,7 +3510,10 @@ mod insert_tests {
             ],
         );
         let plan = plan_changes(&conn, &[insert("t", vec![]), explicit.clone(), explicit]).unwrap();
-        assert_eq!(plan.statements[0].sql, "INSERT INTO main.\"t\" DEFAULT VALUES;");
+        assert_eq!(
+            plan.statements[0].sql,
+            "INSERT INTO main.\"t\" DEFAULT VALUES;"
+        );
         assert_eq!(plan.statements.len(), 3);
         assert_eq!(
             conn.query_row("SELECT count(*) FROM t", [], |r| r.get::<_, i64>(0))
@@ -3372,7 +3601,8 @@ mod insert_tests {
         let mut conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE); INSERT INTO t VALUES(1,'one'),(2,'two');").unwrap();
         let changes = vec![
-            Change::Cell { original_columns: None,
+            Change::Cell {
+                original_columns: None,
                 table: "t".into(),
                 column: "name".into(),
                 original: vec![Value::Integer(1), Value::Text("one".into())],
@@ -3476,36 +3706,109 @@ mod full_export_tests {
         let cancel = Arc::new(AtomicBool::new(false));
         let mut driver = SqliteDriver::open(None, cancel.clone()).unwrap();
         driver.connection.execute_batch("CREATE TABLE filter_probe(id INTEGER PRIMARY KEY, label TEXT); INSERT INTO filter_probe VALUES (1, 'a%'), (2, 'a_'), (3, NULL);").unwrap();
-        let request = Browse { table: "filter_probe".into(), limit: 1, filters: vec![super::super::filters::Filter { enabled: true, column: "id".into(), operator: ">".into(), value: "1".into() }, super::super::filters::Filter { enabled: true, column: "label".into(), operator: "IS NOT NULL".into(), value: String::new() }], ..Default::default() };
+        let request = Browse {
+            table: "filter_probe".into(),
+            limit: 1,
+            filters: vec![
+                super::super::filters::Filter {
+                    enabled: true,
+                    column: "id".into(),
+                    operator: ">".into(),
+                    value: "1".into(),
+                },
+                super::super::filters::Filter {
+                    enabled: true,
+                    column: "label".into(),
+                    operator: "IS NOT NULL".into(),
+                    value: String::new(),
+                },
+            ],
+            ..Default::default()
+        };
         let page = driver.browse(&request).unwrap();
-        assert_eq!(page.grid.rows, vec![vec![Value::Integer(2), Value::Text("a_".into())]]);
-        let bytes = driver.export_table_bytes(&request, &cancel, ExportFormat::Json).unwrap();
-        assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(), serde_json::json!([{"id": 2, "label": "a_"}]));
+        assert_eq!(
+            page.grid.rows,
+            vec![vec![Value::Integer(2), Value::Text("a_".into())]]
+        );
+        let bytes = driver
+            .export_table_bytes(&request, &cancel, ExportFormat::Json)
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+            serde_json::json!([{"id": 2, "label": "a_"}])
+        );
     }
     #[test]
     fn browser_table_download_spans_pages_and_preserves_filter_sort() {
         let cancel = Arc::new(AtomicBool::new(false));
         let mut driver = SqliteDriver::open(None, cancel.clone()).unwrap();
         driver.connection.execute_batch("CREATE TABLE download_probe(id INTEGER PRIMARY KEY, label TEXT); WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1200) INSERT INTO download_probe SELECT x, 'matching' FROM n;").unwrap();
-        let browse = Browse { filters: Vec::new(), limit: 0, table: "download_probe".into(), offset: 500, filter_column: Some("label".into()), filter: "matching".into(), sort: Some(("id".into(), true)) };
-        let bytes = driver.export_table_bytes(&browse, &cancel, ExportFormat::Json).unwrap();
+        let browse = Browse {
+            filters: Vec::new(),
+            limit: 0,
+            table: "download_probe".into(),
+            offset: 500,
+            filter_column: Some("label".into()),
+            filter: "matching".into(),
+            sort: Some(("id".into(), true)),
+        };
+        let bytes = driver
+            .export_table_bytes(&browse, &cancel, ExportFormat::Json)
+            .unwrap();
         let rows: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(rows.as_array().unwrap().len(), 1200);
         assert_eq!(rows[0]["id"], 1200);
         assert_eq!(rows[1199]["id"], 1);
-        let mut missing = browse.clone(); missing.filter = "absent".into();
-        assert_eq!(serde_json::from_slice::<serde_json::Value>(&driver.export_table_bytes(&missing, &cancel, ExportFormat::Json).unwrap()).unwrap(), serde_json::json!([]));
+        let mut missing = browse.clone();
+        missing.filter = "absent".into();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(
+                &driver
+                    .export_table_bytes(&missing, &cancel, ExportFormat::Json)
+                    .unwrap()
+            )
+            .unwrap(),
+            serde_json::json!([])
+        );
         cancel.store(true, Ordering::Relaxed);
-        assert!(driver.export_table_bytes(&browse, &cancel, ExportFormat::Csv).is_err());
+        assert!(
+            driver
+                .export_table_bytes(&browse, &cancel, ExportFormat::Csv)
+                .is_err()
+        );
         cancel.store(false, Ordering::Relaxed);
         driver.connection.execute_batch("BEGIN").unwrap();
-        assert!(driver.export_table_bytes(&browse, &cancel, ExportFormat::Csv).is_err());
+        assert!(
+            driver
+                .export_table_bytes(&browse, &cancel, ExportFormat::Csv)
+                .is_err()
+        );
         driver.connection.execute_batch("ROLLBACK").unwrap();
-        driver.connection.execute_batch("UPDATE download_probe SET label=printf('%20000d',id)").unwrap();
-        let large = Browse { filters: Vec::new(), limit: 0, table: "download_probe".into(), ..Default::default() };
-        assert!(driver.export_table_bytes(&large, &cancel, ExportFormat::Csv).unwrap_err().contains("16 MiB"));
+        driver
+            .connection
+            .execute_batch("UPDATE download_probe SET label=printf('%20000d',id)")
+            .unwrap();
+        let large = Browse {
+            filters: Vec::new(),
+            limit: 0,
+            table: "download_probe".into(),
+            ..Default::default()
+        };
+        assert!(
+            driver
+                .export_table_bytes(&large, &cancel, ExportFormat::Csv)
+                .unwrap_err()
+                .contains("16 MiB")
+        );
         assert!(driver.connection.is_autocommit());
-        assert_eq!(driver.connection.query_row("SELECT count(*) FROM download_probe", [], |r| r.get::<_, i64>(0)).unwrap(), 1200);
+        assert_eq!(
+            driver
+                .connection
+                .query_row("SELECT count(*) FROM download_probe", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            1200
+        );
     }
     #[test]
     #[ignore = "manual release export throughput and process RSS measurement"]
@@ -3542,7 +3845,9 @@ mod full_export_tests {
         let mut durations = Vec::new();
         for _ in 0..3 {
             let start = Instant::now();
-            driver.export_table(&destination, &browse, &cancel, format).unwrap();
+            driver
+                .export_table(&destination, &browse, &cancel, format)
+                .unwrap();
             durations.push(start.elapsed());
         }
         // Validate every key without loading the exported file into memory.
@@ -3561,7 +3866,8 @@ mod full_export_tests {
                 ExportFormat::Csv => assert!(line.starts_with(&format!("\"{id}\","))),
                 ExportFormat::Sql | ExportFormat::CsvCustom(_) => unreachable!(),
                 ExportFormat::Json => {
-                    let row: serde_json::Value = serde_json::from_str(line.trim().trim_end_matches(',')).unwrap();
+                    let row: serde_json::Value =
+                        serde_json::from_str(line.trim().trim_end_matches(',')).unwrap();
                     assert_eq!(row["id"], id);
                     assert_eq!(row["label"], format!("{id:096}"));
                     assert_eq!(row["score"], id % 1000);
@@ -3604,7 +3910,9 @@ mod full_export_tests {
                     table: "large_export".into(),
                     ..Default::default()
                 },
-                &cancel, ExportFormat::Csv)
+                &cancel,
+                ExportFormat::Csv,
+            )
             .unwrap();
         let mut expected = Vec::new();
         csv::encode(
@@ -3645,7 +3953,9 @@ mod full_export_tests {
                         table: "large_export".into(),
                         ..Default::default()
                     },
-                    &cancel, ExportFormat::Csv)
+                    &cancel,
+                    ExportFormat::Csv
+                )
                 .is_err()
         );
         assert_eq!(std::fs::read(&path).unwrap(), expected);
@@ -3665,7 +3975,9 @@ mod full_export_tests {
             offset: 500,
             ..Default::default()
         };
-        driver.export_table(&path, &browse, &cancel, ExportFormat::Csv).unwrap();
+        driver
+            .export_table(&path, &browse, &cancel, ExportFormat::Csv)
+            .unwrap();
         let csv = std::fs::read_to_string(&path).unwrap();
         assert_eq!(csv.lines().count(), 6002);
         assert!(csv.starts_with("\"id\",\"label\"\n\"1\",\"odd\"\n"));
@@ -3673,17 +3985,27 @@ mod full_export_tests {
         browse.filter_column = Some("label".into());
         browse.filter = "EVEN".into();
         browse.sort = Some(("id".into(), true));
-        driver.export_table(&path, &browse, &cancel, ExportFormat::Csv).unwrap();
+        driver
+            .export_table(&path, &browse, &cancel, ExportFormat::Csv)
+            .unwrap();
         let csv = std::fs::read_to_string(&path).unwrap();
         assert_eq!(csv.lines().count(), 3001);
         assert!(csv.lines().nth(1).unwrap().starts_with("\"6000\""));
         assert!(csv.ends_with("\"2\",\"even\"\n"));
         cancel.store(true, Ordering::Relaxed);
-        assert!(driver.export_table(&path, &browse, &cancel, ExportFormat::Csv).is_err());
+        assert!(
+            driver
+                .export_table(&path, &browse, &cancel, ExportFormat::Csv)
+                .is_err()
+        );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), csv);
         cancel.store(false, Ordering::Relaxed);
         browse.table = "missing_table".into();
-        assert!(driver.export_table(&path, &browse, &cancel, ExportFormat::Csv).is_err());
+        assert!(
+            driver
+                .export_table(&path, &browse, &cancel, ExportFormat::Csv)
+                .is_err()
+        );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), csv);
         assert_eq!(directory.path().read_dir().unwrap().count(), 1);
         assert!(driver.connection.is_autocommit());
@@ -3770,23 +4092,49 @@ mod csv_import_tests {
         for explicit_cancel in [false, true] {
             let (mut driver, cancel) = setup();
             driver.connection.execute_batch("CREATE TRIGGER slow_import AFTER INSERT ON import_target BEGIN SELECT (WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<1000) SELECT sum(x) FROM n); END;").unwrap();
-            let text = format!("id,value\n{}", (1..=1000).map(|id| format!("{id},good\n")).collect::<String>());
+            let text = format!(
+                "id,value\n{}",
+                (1..=1000)
+                    .map(|id| format!("{id},good\n"))
+                    .collect::<String>()
+            );
             let request = request(&driver, &text, &cancel);
             let inserted = Arc::new(AtomicUsize::new(0));
             let seen = inserted.clone();
-            driver.connection.update_hook(Some(move |_: rusqlite::hooks::Action, _: &str, table: &str, _: i64| {
-                if table == "import_target" { seen.fetch_add(1, Ordering::Relaxed); }
-            })).unwrap();
+            driver
+                .connection
+                .update_hook(Some(
+                    move |_: rusqlite::hooks::Action, _: &str, table: &str, _: i64| {
+                        if table == "import_target" {
+                            seen.fetch_add(1, Ordering::Relaxed);
+                        }
+                    },
+                ))
+                .unwrap();
             let seen = inserted.clone();
             let stop = cancel.clone();
-            driver.connection.progress_handler(100, Some(move || {
-                let interrupt = seen.load(Ordering::Relaxed) >= 100;
-                if interrupt && explicit_cancel { stop.store(true, Ordering::Relaxed); }
-                interrupt
-            })).unwrap();
+            driver
+                .connection
+                .progress_handler(
+                    100,
+                    Some(move || {
+                        let interrupt = seen.load(Ordering::Relaxed) >= 100;
+                        if interrupt && explicit_cancel {
+                            stop.store(true, Ordering::Relaxed);
+                        }
+                        interrupt
+                    }),
+                )
+                .unwrap();
             let error = driver.import_csv(&request, &cancel).unwrap_err();
-            driver.connection.progress_handler(0, None::<fn() -> bool>).unwrap();
-            driver.connection.update_hook(None::<fn(rusqlite::hooks::Action, &str, &str, i64)>).unwrap();
+            driver
+                .connection
+                .progress_handler(0, None::<fn() -> bool>)
+                .unwrap();
+            driver
+                .connection
+                .update_hook(None::<fn(rusqlite::hooks::Action, &str, &str, i64)>)
+                .unwrap();
             assert!(inserted.load(Ordering::Relaxed) >= 100);
             assert!(error.contains("interrupt"), "{error}");
             assert!(!error.contains("rollback failed"), "{error}");
@@ -3819,15 +4167,21 @@ mod csv_import_tests {
         assert_eq!(count(&driver), 0);
         let good = request(&driver, &text.replace("201,bad", "201,good"), &cancel);
         let stop = cancel.clone();
-        driver.connection.progress_handler(
-            100,
-            Some(move || {
-                stop.store(true, Ordering::Relaxed);
-                true
-            }),
-        ).unwrap();
+        driver
+            .connection
+            .progress_handler(
+                100,
+                Some(move || {
+                    stop.store(true, Ordering::Relaxed);
+                    true
+                }),
+            )
+            .unwrap();
         assert!(driver.import_csv(&good, &cancel).is_err());
-        driver.connection.progress_handler(0, None::<fn() -> bool>).unwrap();
+        driver
+            .connection
+            .progress_handler(0, None::<fn() -> bool>)
+            .unwrap();
         assert!(driver.connection.is_autocommit());
         assert_eq!(count(&driver), 0);
         cancel.store(false, Ordering::Relaxed);
@@ -3897,32 +4251,63 @@ mod json_export_tests {
         driver.connection.execute_batch("CREATE TABLE json_export(id INTEGER PRIMARY KEY, label TEXT, bytes BLOB, score REAL, missing TEXT); WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<6001) INSERT INTO json_export SELECT x, CASE WHEN x%2=0 THEN 'even' ELSE 'odd' END, x'00ff', 1.25, NULL FROM n").unwrap();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("all.json");
-        let mut browse = Browse { table: "json_export".into(), offset: 5000, ..Default::default() };
-        driver.export_table(&path, &browse, &cancel, ExportFormat::Json).unwrap();
-        let all: Vec<serde_json::Value> = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let mut browse = Browse {
+            table: "json_export".into(),
+            offset: 5000,
+            ..Default::default()
+        };
+        driver
+            .export_table(&path, &browse, &cancel, ExportFormat::Json)
+            .unwrap();
+        let all: Vec<serde_json::Value> =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(all.len(), 6001);
         for (index, row) in all.iter().enumerate() {
             let id = index + 1;
-            assert_eq!(*row, serde_json::json!({"id": id, "label": if id%2==0 {"even"} else {"odd"}, "bytes": [0,255], "score": 1.25, "missing": null}));
+            assert_eq!(
+                *row,
+                serde_json::json!({"id": id, "label": if id%2==0 {"even"} else {"odd"}, "bytes": [0,255], "score": 1.25, "missing": null})
+            );
         }
         browse.filter_column = Some("label".into());
         browse.filter = "EVEN".into();
         browse.sort = Some(("id".into(), true));
-        driver.export_table(&path, &browse, &cancel, ExportFormat::Json).unwrap();
+        driver
+            .export_table(&path, &browse, &cancel, ExportFormat::Json)
+            .unwrap();
         let original = std::fs::read(&path).unwrap();
         let filtered: Vec<serde_json::Value> = serde_json::from_slice(&original).unwrap();
         assert_eq!(filtered.len(), 3000);
-        for (index, row) in filtered.iter().enumerate() { assert_eq!(row["id"], (3000-index)*2); }
-        driver.connection.execute_batch("UPDATE json_export SET score=1e999 WHERE id=100").unwrap();
-        assert!(driver.export_table(&path, &browse, &cancel, ExportFormat::Json).unwrap_err().contains("non-finite"));
+        for (index, row) in filtered.iter().enumerate() {
+            assert_eq!(row["id"], (3000 - index) * 2);
+        }
+        driver
+            .connection
+            .execute_batch("UPDATE json_export SET score=1e999 WHERE id=100")
+            .unwrap();
+        assert!(
+            driver
+                .export_table(&path, &browse, &cancel, ExportFormat::Json)
+                .unwrap_err()
+                .contains("non-finite")
+        );
         assert_eq!(std::fs::read(&path).unwrap(), original);
         browse.sort = Some(("missing_column".into(), false));
-        assert!(driver.export_table(&path, &browse, &cancel, ExportFormat::Json).is_err());
+        assert!(
+            driver
+                .export_table(&path, &browse, &cancel, ExportFormat::Json)
+                .is_err()
+        );
         assert_eq!(std::fs::read(&path).unwrap(), original);
         browse.sort = None;
         browse.filter = "no matches".into();
-        driver.export_table(&path, &browse, &cancel, ExportFormat::Json).unwrap();
-        assert_eq!(serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap(), serde_json::json!([]));
+        driver
+            .export_table(&path, &browse, &cancel, ExportFormat::Json)
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap(),
+            serde_json::json!([])
+        );
         assert_eq!(directory.path().read_dir().unwrap().count(), 1);
     }
 }
@@ -3934,8 +4319,15 @@ mod foreign_key_navigation_tests {
     fn discovers_composite_and_implicit_primary_key_targets() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("CREATE TABLE parent(tenant TEXT, id INTEGER, PRIMARY KEY(tenant,id)); CREATE TABLE child(a TEXT,b INTEGER, FOREIGN KEY(a,b) REFERENCES parent); INSERT INTO parent VALUES('a',3),('b',3); INSERT INTO child VALUES('a',3);").unwrap();
-        let source = browse_table(&conn, &Browse { table:"child".into(), ..Default::default() }).unwrap();
-        assert_eq!(source.foreign_keys.len(),1);
+        let source = browse_table(
+            &conn,
+            &Browse {
+                table: "child".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(source.foreign_keys.len(), 1);
         let key = &source.foreign_keys[0];
         assert_eq!(key.referenced_columns, vec!["tenant", "id"]);
         let filters = key

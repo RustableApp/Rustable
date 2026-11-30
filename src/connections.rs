@@ -7,7 +7,9 @@ use crate::connection_probe::{Event as ProbeEvent, Probe, ProbeField};
 use crate::connection_profiles::{
     ConnectionKind, GroupId, PostgresProfile, Profile, ProfileId, SshOptions,
 };
-use crate::credential_store::{Operation as CredentialOperation, Purpose as CredentialPurpose, Worker as CredentialWorker};
+use crate::credential_store::{
+    Operation as CredentialOperation, Purpose as CredentialPurpose, Worker as CredentialWorker,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ListSelection {
@@ -19,6 +21,10 @@ enum ListSelection {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ProfileFile {
     Sqlite,
+    DuckDb,
+    JavaExecutable,
+    JdbcBridge,
+    JdbcDriver,
     SshKey,
     Ca,
     ClientCertificate,
@@ -36,7 +42,7 @@ pub(super) struct Manager {
     tableplus_import: Option<crate::tableplus_import::Dialog>,
     import_notice: Option<String>,
     draft: Option<Profile>,
-    new_connection: Option<crate::icons::DatabaseEngine>,
+    new_connection: Option<crate::connector_picker::Picker>,
     password: String,
     sentinel_password: String,
     sentinel_password_revision: u64,
@@ -83,23 +89,42 @@ enum FieldStatus {
 fn remembers(profile: &Profile, purpose: CredentialPurpose) -> bool {
     match purpose {
         CredentialPurpose::Database => profile.remember_password,
-        CredentialPurpose::RedisSentinel => matches!(&profile.connection, ConnectionKind::Redis(settings) if settings.sentinel.as_ref().is_some_and(|s| s.remember_password)),
+        CredentialPurpose::RedisSentinel => {
+            matches!(&profile.connection, ConnectionKind::Redis(settings) if settings.sentinel.as_ref().is_some_and(|s| s.remember_password))
+        }
     }
 }
 fn set_remember(profile: &mut Profile, purpose: CredentialPurpose, value: bool) {
     match purpose {
         CredentialPurpose::Database => profile.remember_password = value,
-        CredentialPurpose::RedisSentinel => if let ConnectionKind::Redis(settings) = &mut profile.connection && let Some(sentinel) = &mut settings.sentinel { sentinel.remember_password = value; },
+        CredentialPurpose::RedisSentinel => {
+            if let ConnectionKind::Redis(settings) = &mut profile.connection
+                && let Some(sentinel) = &mut settings.sentinel
+            {
+                sentinel.remember_password = value;
+            }
+        }
     }
 }
 impl Manager {
-    pub(super) fn reveal_profile(&mut self, id: ProfileId, profiles: &crate::connection_profiles::ConnectionProfiles) {
+    pub(super) fn reveal_profile(
+        &mut self,
+        id: ProfileId,
+        profiles: &crate::connection_profiles::ConnectionProfiles,
+    ) {
         let Some(profile) = profiles.profile(id) else {
-            self.error = Some("This connection's saved profile was removed. The live session is still connected.".into());
+            self.error = Some(
+                "This connection's saved profile was removed. The live session is still connected."
+                    .into(),
+            );
             return;
         };
         let already_selected = self.draft.as_ref().is_some_and(|draft| draft.id == id);
-        if !already_selected && (self.dirty(profiles) || !self.password.is_empty() || !self.sentinel_password.is_empty()) {
+        if !already_selected
+            && (self.dirty(profiles)
+                || !self.password.is_empty()
+                || !self.sentinel_password.is_empty())
+        {
             self.error = Some("Save or discard the current connection form before selecting the active connection.".into());
             return;
         }
@@ -115,16 +140,27 @@ impl Manager {
         self.queue_credential_for(id, CredentialPurpose::Database, operation);
     }
     fn password_revision_for(&self, purpose: CredentialPurpose) -> u64 {
-        match purpose { CredentialPurpose::Database => self.password_revision, CredentialPurpose::RedisSentinel => self.sentinel_password_revision }
+        match purpose {
+            CredentialPurpose::Database => self.password_revision,
+            CredentialPurpose::RedisSentinel => self.sentinel_password_revision,
+        }
     }
-    fn queue_credential_for(&mut self, id: ProfileId, purpose: CredentialPurpose, operation: CredentialOperation) {
+    fn queue_credential_for(
+        &mut self,
+        id: ProfileId,
+        purpose: CredentialPurpose,
+        operation: CredentialOperation,
+    ) {
         let kind = match &operation {
             CredentialOperation::Read => CredentialKind::Read(self.password_revision_for(purpose)),
             CredentialOperation::Write(_) => CredentialKind::Write,
             CredentialOperation::Delete => CredentialKind::Delete,
         };
         let worker = self.credentials.get_or_insert_with(CredentialWorker::new);
-        let token = match purpose { CredentialPurpose::Database => worker.request(id, operation), CredentialPurpose::RedisSentinel => worker.request_for(id, purpose, operation) };
+        let token = match purpose {
+            CredentialPurpose::Database => worker.request(id, operation),
+            CredentialPurpose::RedisSentinel => worker.request_for(id, purpose, operation),
+        };
         if !matches!(kind, CredentialKind::Read(_)) {
             self.credential_latest.insert((id, purpose), token);
         }
@@ -151,7 +187,9 @@ impl Manager {
             .probe_snapshot
             .as_ref()
             .is_some_and(|(profile, password, sentinel_password)| {
-                self.draft.as_ref() != Some(profile) || &self.password != password || &self.sentinel_password != sentinel_password
+                self.draft.as_ref() != Some(profile)
+                    || &self.password != password
+                    || &self.sentinel_password != sentinel_password
             })
         {
             self.invalidate_probe();
@@ -175,7 +213,7 @@ impl Manager {
                     .retain(|(_, status)| !matches!(status, FieldStatus::Running));
                 if self.probe_message.is_none() {
                     let transport = self.draft.as_ref().and_then(|draft| match &draft.connection {
-                        ConnectionKind::Mysql(profile) | ConnectionKind::MariaDb(profile) => Some(profile.tls),
+                        ConnectionKind::Mysql(profile) | ConnectionKind::MariaDb(profile) | ConnectionKind::SingleStore(profile) => Some(profile.tls),
                         ConnectionKind::Postgres(profile) => {
                             self.probe_message = Some(format!("Connection test succeeded · TLS mode: {}", profile.tls.label()));
                             None
@@ -186,13 +224,19 @@ impl Manager {
                             } else { format!("Connection test succeeded · TLS mode: {}", profile.tls_mode().label()) });
                             None
                         },
-                        ConnectionKind::SQLite { .. } => None,
+                        ConnectionKind::SQLite { .. } | ConnectionKind::Service(_) | ConnectionKind::Document(_) | ConnectionKind::Athena(_) | ConnectionKind::DynamoDb(_) | ConnectionKind::Warehouse(_) | ConnectionKind::PgCompatible(_) | ConnectionKind::DuckDb(_) | ConnectionKind::InfluxDb(_) => None,
+                        ConnectionKind::Cassandra(config) => Some(config.tls),
+                        ConnectionKind::SqlServer(_) => Some(true),
+                        ConnectionKind::Jdbc(config) => Some(config.tls),
                     });
-                    self.probe_message.get_or_insert_with(|| match transport {
-                        Some(true) => "Connection test succeeded · TLS verified",
-                        Some(false) => "Connection test succeeded · Database TLS disabled",
-                        None => "Connection test succeeded",
-                    }.into());
+                    self.probe_message.get_or_insert_with(|| {
+                        match transport {
+                            Some(true) => "Connection test succeeded · TLS verified",
+                            Some(false) => "Connection test succeeded · Database TLS disabled",
+                            None => "Connection test succeeded",
+                        }
+                        .into()
+                    });
                 }
                 return;
             }
@@ -209,7 +253,11 @@ impl Manager {
     fn start_probe(&mut self, ctx: &egui::Context) {
         self.invalidate_probe();
         if let Some(profile) = &self.draft {
-            self.probe_snapshot = Some((profile.clone(), self.password.clone(), self.sentinel_password.clone()));
+            self.probe_snapshot = Some((
+                profile.clone(),
+                self.password.clone(),
+                self.sentinel_password.clone(),
+            ));
             self.probe = Some(Probe::start_with_sentinel(
                 profile.connection.clone(),
                 self.password.clone(),
@@ -230,54 +278,112 @@ impl Manager {
         self.password_revision = self.password_revision.wrapping_add(1);
         self.saved_password_revision = Some(self.password_revision);
         let load = profile.remember_password && profile.id.0 != 0;
-        let load_sentinel = remembers(&profile, CredentialPurpose::RedisSentinel) && profile.id.0 != 0;
+        let load_sentinel =
+            remembers(&profile, CredentialPurpose::RedisSentinel) && profile.id.0 != 0;
         let id = profile.id;
         self.draft = Some(profile);
         self.error = None;
         if load {
             self.queue_credential(id, CredentialOperation::Read);
         }
-        if load_sentinel { self.queue_credential_for(id, CredentialPurpose::RedisSentinel, CredentialOperation::Read); }
+        if load_sentinel {
+            self.queue_credential_for(
+                id,
+                CredentialPurpose::RedisSentinel,
+                CredentialOperation::Read,
+            );
+        }
     }
     pub(super) fn set_path(&mut self, generation: u64, field: ProfileFile, path: PathBuf) {
-        if self.generation != generation { return; }
-        let Some(draft) = &mut self.draft else { return; };
+        if self.generation != generation {
+            return;
+        }
+        let Some(draft) = &mut self.draft else {
+            return;
+        };
         match (&mut draft.connection, field) {
             (ConnectionKind::SQLite { path: target }, ProfileFile::Sqlite) => *target = path,
-            (ConnectionKind::Mysql(config) | ConnectionKind::MariaDb(config), ProfileFile::Ca) => config.root_certificate = Some(path),
-            (ConnectionKind::Mysql(config) | ConnectionKind::MariaDb(config), ProfileFile::SshKey) => {
-                if let Some(ssh) = &mut config.ssh { ssh.identity_file = Some(path); }
+            (ConnectionKind::DuckDb(config), ProfileFile::DuckDb) => config.path = path,
+            (ConnectionKind::PgCompatible(config), ProfileFile::SshKey) => {
+                if let Some(ssh) = &mut config.connection.ssh {
+                    ssh.identity_file = Some(path);
+                }
+            }
+            (
+                ConnectionKind::Mysql(config)
+                | ConnectionKind::MariaDb(config)
+                | ConnectionKind::SingleStore(config),
+                ProfileFile::Ca,
+            ) => config.root_certificate = Some(path),
+            (
+                ConnectionKind::Mysql(config)
+                | ConnectionKind::MariaDb(config)
+                | ConnectionKind::SingleStore(config),
+                ProfileFile::SshKey,
+            ) => {
+                if let Some(ssh) = &mut config.ssh {
+                    ssh.identity_file = Some(path);
+                }
+            }
+            (ConnectionKind::Cassandra(config), ProfileFile::Ca) => {
+                config.ca_file = path.to_string_lossy().into_owned()
+            }
+            (ConnectionKind::Jdbc(config), ProfileFile::JavaExecutable) => {
+                config.java_path = path.to_string_lossy().into_owned()
+            }
+            (ConnectionKind::Jdbc(config), ProfileFile::JdbcBridge) => {
+                config.bridge_jar = path.to_string_lossy().into_owned()
+            }
+            (ConnectionKind::Jdbc(config), ProfileFile::JdbcDriver) => {
+                config.driver_jar = path.to_string_lossy().into_owned()
+            }
+            (ConnectionKind::SqlServer(config), ProfileFile::Ca) => {
+                config.root_certificate = Some(path);
             }
             (ConnectionKind::Postgres(config), ProfileFile::SshKey) => {
-                if let Some(ssh) = &mut config.ssh { ssh.identity_file = Some(path); }
+                if let Some(ssh) = &mut config.ssh {
+                    ssh.identity_file = Some(path);
+                }
             }
             (ConnectionKind::Redis(config), field) => match field {
                 ProfileFile::Ca => config.root_certificate = Some(path),
                 ProfileFile::ClientCertificate => config.client_certificate = Some(path),
                 ProfileFile::ClientKey => config.client_key = Some(path),
-                ProfileFile::SshKey => if let Some(ssh) = &mut config.ssh { ssh.identity_file = Some(path); },
-                ProfileFile::SentinelCa | ProfileFile::SentinelCertificate | ProfileFile::SentinelKey => {
+                ProfileFile::SshKey => {
+                    if let Some(ssh) = &mut config.ssh {
+                        ssh.identity_file = Some(path);
+                    }
+                }
+                ProfileFile::SentinelCa
+                | ProfileFile::SentinelCertificate
+                | ProfileFile::SentinelKey => {
                     if let Some(sentinel) = &mut config.sentinel {
                         match field {
                             ProfileFile::SentinelCa => sentinel.root_certificate = Some(path),
-                            ProfileFile::SentinelCertificate => sentinel.client_certificate = Some(path),
+                            ProfileFile::SentinelCertificate => {
+                                sentinel.client_certificate = Some(path)
+                            }
                             ProfileFile::SentinelKey => sentinel.client_key = Some(path),
                             _ => unreachable!(),
                         }
                     }
                 }
-                ProfileFile::Sqlite => {}
+                ProfileFile::Sqlite
+                | ProfileFile::DuckDb
+                | ProfileFile::JavaExecutable
+                | ProfileFile::JdbcBridge
+                | ProfileFile::JdbcDriver => {}
             },
             _ => {}
         }
         self.invalidate_probe();
     }
     fn dirty(&self, profiles: &crate::connection_profiles::ConnectionProfiles) -> bool {
-        self.draft
-            .as_ref()
-            .is_some_and(|draft| profiles.profile(draft.id) != Some(draft)
+        self.draft.as_ref().is_some_and(|draft| {
+            profiles.profile(draft.id) != Some(draft)
                 || self.saved_password_revision != Some(self.password_revision)
-                || self.sentinel_saved_password_revision != Some(self.sentinel_password_revision))
+                || self.sentinel_saved_password_revision != Some(self.sentinel_password_revision)
+        })
     }
 }
 
@@ -310,7 +416,19 @@ enum Drag {
 }
 enum Action {
     NewMysql(bool),
+    NewSingleStore,
     NewRedis,
+    NewAthena,
+    NewCassandra,
+    NewInfluxDb,
+    NewWarehouse(crate::cloud_warehouse_connection::Engine),
+    NewPgCompatible(crate::pg_compatible::Engine),
+    NewDuckDb,
+    NewDynamoDb,
+    NewSqlServer,
+    NewJdbc(crate::jdbc_connection::Engine),
+    NewService(crate::service_connection::Engine),
+    NewDocument(crate::document_connection::Engine),
     Select(ProfileId),
     SelectAndOpen(ProfileId),
     New(bool),
@@ -358,14 +476,23 @@ fn form_section(ui: &mut egui::Ui, title: &str) {
 fn form_row(ui: &mut egui::Ui, label: &str, content: impl FnOnce(&mut egui::Ui)) -> egui::Response {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
-        ui.allocate_ui_with_layout(egui::vec2(104.0, 28.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add(egui::Label::new(RichText::new(label).weak()).wrap_mode(egui::TextWrapMode::Extend));
-        });
+        ui.allocate_ui_with_layout(
+            egui::vec2(104.0, 28.0),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                ui.add(
+                    egui::Label::new(RichText::new(label).weak())
+                        .wrap_mode(egui::TextWrapMode::Extend),
+                );
+            },
+        );
         ui.scope(|ui| {
             ui.set_min_width(ui.available_width());
             content(ui);
-        }).response
-    }).inner
+        })
+        .response
+    })
+    .inner
 }
 
 fn status_row(
@@ -391,18 +518,26 @@ fn status_row(
     let fill = match &status {
         Some(FieldStatus::Success) => Some(if ui.visuals().dark_mode {
             Color32::from_rgb(31, 55, 41)
-        } else { Color32::from_rgb(231, 245, 235) }),
+        } else {
+            Color32::from_rgb(231, 245, 235)
+        }),
         Some(FieldStatus::Failed(_)) => Some(if ui.visuals().dark_mode {
             Color32::from_rgb(65, 35, 39)
-        } else { Color32::from_rgb(253, 234, 234) }),
+        } else {
+            Color32::from_rgb(253, 234, 234)
+        }),
         _ => None,
     };
     let response = form_row(ui, label, |ui| {
         if let Some(fill) = fill {
             let visuals = ui.visuals_mut();
             visuals.extreme_bg_color = fill;
-            for widget in [&mut visuals.widgets.inactive, &mut visuals.widgets.hovered,
-                &mut visuals.widgets.active, &mut visuals.widgets.open] {
+            for widget in [
+                &mut visuals.widgets.inactive,
+                &mut visuals.widgets.hovered,
+                &mut visuals.widgets.active,
+                &mut visuals.widgets.open,
+            ] {
                 widget.bg_fill = fill;
                 widget.weak_bg_fill = fill;
             }
@@ -457,65 +592,152 @@ fn form_text(
 }
 
 /// A path field and its Browse action share one outline and one height.
-fn form_path(ui: &mut egui::Ui, label: &str, path: &mut Option<PathBuf>, field: ProfileFile, pick: &mut Option<ProfileFile>) {
-    let mut text = path.as_ref().map(|path| path.display().to_string()).unwrap_or_default();
+fn form_path(
+    ui: &mut egui::Ui,
+    label: &str,
+    path: &mut Option<PathBuf>,
+    field: ProfileFile,
+    pick: &mut Option<ProfileFile>,
+) {
+    let mut text = path
+        .as_ref()
+        .map(|path| path.display().to_string())
+        .unwrap_or_default();
     status_row(ui, label, Some(ProbeField::Tls), |ui| {
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::hover());
+        let (rect, _) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 28.0), egui::Sense::hover());
         let split = rect.right() - 84.0_f32.min(rect.width() * 0.45);
         let input_rect = egui::Rect::from_min_max(rect.min, egui::pos2(split, rect.bottom()));
         let button_rect = egui::Rect::from_min_max(egui::pos2(split, rect.top()), rect.max);
-        ui.painter().rect_filled(rect, 6.0, ui.visuals().extreme_bg_color);
-        let input = ui.put(input_rect.shrink2(egui::vec2(8.0, 4.0)), TextEdit::singleline(&mut text)
-            .desired_width(input_rect.width() - 16.0).frame(false).margin(egui::Margin::ZERO)
-            .vertical_align(egui::Align::Center));
-        if input.changed() { *path = (!text.is_empty()).then(|| PathBuf::from(text)); }
-        let button = ui.scope(|ui| {
-            ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
-            let widgets = &mut ui.visuals_mut().widgets;
-            for widget in [&mut widgets.inactive, &mut widgets.hovered, &mut widgets.active] {
-                widget.expansion = 0.0;
-            }
-            ui.put(button_rect, egui::Button::new("Browse…").wrap_mode(egui::TextWrapMode::Extend)
-                .corner_radius(egui::CornerRadius { nw: 0, sw: 0, ne: 6, se: 6 })
-                .stroke(egui::Stroke::NONE).min_size(button_rect.size()))
-        }).inner.on_hover_text(format!("Choose {label}"));
-        if button.clicked() { *pick = Some(field); }
+        ui.painter()
+            .rect_filled(rect, 6.0, ui.visuals().extreme_bg_color);
+        let input = ui.put(
+            input_rect.shrink2(egui::vec2(8.0, 4.0)),
+            TextEdit::singleline(&mut text)
+                .desired_width(input_rect.width() - 16.0)
+                .frame(false)
+                .margin(egui::Margin::ZERO)
+                .vertical_align(egui::Align::Center),
+        );
+        if input.changed() {
+            *path = (!text.is_empty()).then(|| PathBuf::from(text));
+        }
+        let button = ui
+            .scope(|ui| {
+                ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
+                let widgets = &mut ui.visuals_mut().widgets;
+                for widget in [
+                    &mut widgets.inactive,
+                    &mut widgets.hovered,
+                    &mut widgets.active,
+                ] {
+                    widget.expansion = 0.0;
+                }
+                ui.put(
+                    button_rect,
+                    egui::Button::new("Browse…")
+                        .wrap_mode(egui::TextWrapMode::Extend)
+                        .corner_radius(egui::CornerRadius {
+                            nw: 0,
+                            sw: 0,
+                            ne: 6,
+                            se: 6,
+                        })
+                        .stroke(egui::Stroke::NONE)
+                        .min_size(button_rect.size()),
+                )
+            })
+            .inner
+            .on_hover_text(format!("Choose {label}"));
+        if button.clicked() {
+            *pick = Some(field);
+        }
         let border = ui.visuals().widgets.noninteractive.bg_stroke;
-        ui.painter().line_segment([egui::pos2(split, rect.top() + 1.0), egui::pos2(split, rect.bottom() - 1.0)], border);
-        ui.painter().rect_stroke(rect, 6.0, if input.has_focus() || button.has_focus() {
-            ui.visuals().selection.stroke
-        } else { border }, egui::StrokeKind::Inside);
+        ui.painter().line_segment(
+            [
+                egui::pos2(split, rect.top() + 1.0),
+                egui::pos2(split, rect.bottom() - 1.0),
+            ],
+            border,
+        );
+        ui.painter().rect_stroke(
+            rect,
+            6.0,
+            if input.has_focus() || button.has_focus() {
+                ui.visuals().selection.stroke
+            } else {
+                border
+            },
+            egui::StrokeKind::Inside,
+        );
     });
 }
 
-fn cluster_seeds_form(ui: &mut egui::Ui, seeds: &mut Vec<crate::redis_settings::SentinelSeed>, generation: u64) -> bool {
+fn cluster_seeds_form(
+    ui: &mut egui::Ui,
+    seeds: &mut Vec<crate::redis_settings::SentinelSeed>,
+    generation: u64,
+) -> bool {
     let mut valid = true;
     let mut remove = None;
     let row_id = ui.make_persistent_id(("cluster-seed-ids", generation));
-    let (mut ids, mut next) = ui.ctx().data_mut(|data| data.get_temp::<(Vec<u64>, u64)>(row_id)).unwrap_or_default();
+    let (mut ids, mut next) = ui
+        .ctx()
+        .data_mut(|data| data.get_temp::<(Vec<u64>, u64)>(row_id))
+        .unwrap_or_default();
     ids.truncate(seeds.len());
-    while ids.len() < seeds.len() { ids.push(next); next += 1; }
+    while ids.len() < seeds.len() {
+        ids.push(next);
+        next += 1;
+    }
     for (index, seed) in seeds.iter_mut().enumerate() {
         ui.push_id(("cluster-seed", ids[index]), |ui| {
-            form_text(ui, &format!("Alternate {}", index + 1), &mut seed.host, false, None);
+            form_text(
+                ui,
+                &format!("Alternate {}", index + 1),
+                &mut seed.host,
+                false,
+                None,
+            );
             ui.horizontal(|ui| {
                 valid &= form_port(ui, &mut seed.port, ProbeField::Port, generation);
-                if ui.button("Remove").clicked() { remove = Some(index); }
+                if ui.button("Remove").clicked() {
+                    remove = Some(index);
+                }
             });
         });
     }
-    if let Some(index) = remove { seeds.remove(index); ids.remove(index); }
+    if let Some(index) = remove {
+        seeds.remove(index);
+        ids.remove(index);
+    }
     form_row(ui, "", |ui| {
-        if ui.add_enabled(seeds.len() < 7, egui::Button::new("Add alternate seed")).clicked() {
-            seeds.push(crate::redis_settings::SentinelSeed { host: String::new(), port: 6379 });
+        if ui
+            .add_enabled(seeds.len() < 7, egui::Button::new("Add alternate seed"))
+            .clicked()
+        {
+            seeds.push(crate::redis_settings::SentinelSeed {
+                host: String::new(),
+                port: 6379,
+            });
         }
     });
-    if !seeds.is_empty() { ui.weak("Connect and Test use the first available seed. All seeds share the credentials and TLS settings below."); }
-    ui.ctx().data_mut(|data| data.insert_temp(row_id, (ids, next)));
+    if !seeds.is_empty() {
+        ui.weak("Connect and Test use the first available seed. All seeds share the credentials and TLS settings below.");
+    }
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(row_id, (ids, next)));
     valid
 }
 
-fn sentinel_form(ui: &mut egui::Ui, config: &mut crate::redis_settings::Sentinel, password: &mut String, revision: &mut u64, generation: u64, pick: &mut Option<ProfileFile>) -> bool {
+fn sentinel_form(
+    ui: &mut egui::Ui,
+    config: &mut crate::redis_settings::Sentinel,
+    password: &mut String,
+    revision: &mut u64,
+    generation: u64,
+    pick: &mut Option<ProfileFile>,
+) -> bool {
     form_section(ui, "Sentinel discovery");
     form_text(ui, "Service", &mut config.service, false, None);
     let mut valid = true;
@@ -523,30 +745,74 @@ fn sentinel_form(ui: &mut egui::Ui, config: &mut crate::redis_settings::Sentinel
     let can_remove = config.seeds.len() > 1;
     // Stable row IDs keep partially typed ports attached to their own seed after removal.
     let row_id = ui.make_persistent_id(("sentinel-seed-ids", generation));
-    let (mut row_ids, mut next_id) = ui.ctx().data_mut(|data| data.get_temp::<(Vec<u64>, u64)>(row_id)).unwrap_or_default();
+    let (mut row_ids, mut next_id) = ui
+        .ctx()
+        .data_mut(|data| data.get_temp::<(Vec<u64>, u64)>(row_id))
+        .unwrap_or_default();
     row_ids.truncate(config.seeds.len());
-    while row_ids.len() < config.seeds.len() { row_ids.push(next_id); next_id += 1; }
+    while row_ids.len() < config.seeds.len() {
+        row_ids.push(next_id);
+        next_id += 1;
+    }
     for (index, seed) in config.seeds.iter_mut().enumerate() {
         ui.push_id(("sentinel-seed", row_ids[index]), |ui| {
-            form_text(ui, &format!("Sentinel {}", index + 1), &mut seed.host, false, None);
+            form_text(
+                ui,
+                &format!("Sentinel {}", index + 1),
+                &mut seed.host,
+                false,
+                None,
+            );
             ui.horizontal(|ui| {
                 valid &= form_port(ui, &mut seed.port, ProbeField::Port, generation);
-                if ui.add_enabled(can_remove, egui::Button::new("Remove")).on_hover_text("Remove this Sentinel address").clicked() { remove = Some(index); }
+                if ui
+                    .add_enabled(can_remove, egui::Button::new("Remove"))
+                    .on_hover_text("Remove this Sentinel address")
+                    .clicked()
+                {
+                    remove = Some(index);
+                }
             });
         });
     }
-    if let Some(index) = remove { config.seeds.remove(index); row_ids.remove(index); }
+    if let Some(index) = remove {
+        config.seeds.remove(index);
+        row_ids.remove(index);
+    }
     form_row(ui, "", |ui| {
-        if ui.add_enabled(config.seeds.len() < 8, egui::Button::new("Add Sentinel")).clicked() {
-            config.seeds.push(crate::redis_settings::SentinelSeed { host: String::new(), port: 26379 });
+        if ui
+            .add_enabled(config.seeds.len() < 8, egui::Button::new("Add Sentinel"))
+            .clicked()
+        {
+            config.seeds.push(crate::redis_settings::SentinelSeed {
+                host: String::new(),
+                port: 26379,
+            });
         }
     });
-    ui.ctx().data_mut(|data| data.insert_temp(row_id, (row_ids, next_id)));
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(row_id, (row_ids, next_id)));
     form_text(ui, "User", &mut config.username, false, None);
-    if form_text(ui, "Password", password, true, None) { *revision = revision.wrapping_add(1); }
-    form_row(ui, "TLS", |ui| { redis_tls_picker(ui, &mut config.tls, &mut config.verify_tls); });
-    form_path(ui, "CA file", &mut config.root_certificate, ProfileFile::SentinelCa, pick);
-    redis_identity_form(ui, &mut config.client_certificate, &mut config.client_key, true, pick);
+    if form_text(ui, "Password", password, true, None) {
+        *revision = revision.wrapping_add(1);
+    }
+    form_row(ui, "TLS", |ui| {
+        redis_tls_picker(ui, &mut config.tls, &mut config.verify_tls);
+    });
+    form_path(
+        ui,
+        "CA file",
+        &mut config.root_certificate,
+        ProfileFile::SentinelCa,
+        pick,
+    );
+    redis_identity_form(
+        ui,
+        &mut config.client_certificate,
+        &mut config.client_key,
+        true,
+        pick,
+    );
     valid
 }
 
@@ -555,23 +821,40 @@ fn redis_tls_picker(ui: &mut egui::Ui, tls: &mut bool, verify: &mut bool) {
     let mut mode = TlsMode::from_flags(*tls, *verify);
     ui.vertical(|ui| {
         #[cfg(feature = "qa")]
-        if ui.ctx().data_mut(|data| data.remove_temp::<bool>(egui::Id::new("tls-preview-open")).unwrap_or(false)) {
-            egui::Popup::open_id(ui.ctx(), ui.make_persistent_id(egui::Id::new("redis-tls-mode")).with("popup"));
+        if ui.ctx().data_mut(|data| {
+            data.remove_temp::<bool>(egui::Id::new("tls-preview-open"))
+                .unwrap_or(false)
+        }) {
+            egui::Popup::open_id(
+                ui.ctx(),
+                ui.make_persistent_id(egui::Id::new("redis-tls-mode"))
+                    .with("popup"),
+            );
         }
-        egui::ComboBox::from_id_salt("redis-tls-mode").selected_text(mode.label()).show_ui(ui, |ui| {
-            for value in [TlsMode::VerifyFull, TlsMode::Require, TlsMode::Disable] {
-                ui.selectable_value(&mut mode, value, value.label());
-            }
-        });
+        egui::ComboBox::from_id_salt("redis-tls-mode")
+            .selected_text(mode.label())
+            .show_ui(ui, |ui| {
+                for value in [TlsMode::VerifyFull, TlsMode::Require, TlsMode::Disable] {
+                    ui.selectable_value(&mut mode, value, value.label());
+                }
+            });
         *tls = mode != TlsMode::Disable;
         *verify = mode != TlsMode::Require;
         if mode == TlsMode::Require {
-            ui.label(egui::RichText::new("Encrypted; server identity is not verified.").small().color(ui.visuals().warn_fg_color));
+            ui.label(
+                egui::RichText::new("Encrypted; server identity is not verified.")
+                    .small()
+                    .color(ui.visuals().warn_fg_color),
+            );
         }
     });
 }
 
-fn redis_port_forwards_form(ui: &mut egui::Ui, forwards: &mut Vec<crate::redis_settings::PortForward>, generation: u64) -> bool {
+fn redis_port_forwards_form(
+    ui: &mut egui::Ui,
+    forwards: &mut Vec<crate::redis_settings::PortForward>,
+    generation: u64,
+) -> bool {
     let mut valid = true;
     egui::CollapsingHeader::new("Local port forwards (optional)").default_open(!forwards.is_empty()).show(ui, |ui| {
         ui.weak("Use the database hostname in Host. Map it to an existing forward on 127.0.0.1 below; TLS still uses the database hostname. Add mappings for discovered Cluster or Sentinel nodes as needed.");
@@ -602,7 +885,13 @@ fn redis_port_forwards_form(ui: &mut egui::Ui, forwards: &mut Vec<crate::redis_s
     valid
 }
 
-fn redis_identity_form(ui: &mut egui::Ui, certificate: &mut Option<PathBuf>, key: &mut Option<PathBuf>, sentinel: bool, pick: &mut Option<ProfileFile>) {
+fn redis_identity_form(
+    ui: &mut egui::Ui,
+    certificate: &mut Option<PathBuf>,
+    key: &mut Option<PathBuf>,
+    sentinel: bool,
+    pick: &mut Option<ProfileFile>,
+) {
     egui::CollapsingHeader::new("Client certificate (optional)")
         .default_open(certificate.is_some() || key.is_some())
         .show(ui, |ui| {
@@ -620,7 +909,13 @@ struct PortEdit {
 fn form_port(ui: &mut egui::Ui, port: &mut u16, field: ProbeField, generation: u64) -> bool {
     form_port_label(ui, "Port", port, field, generation)
 }
-fn form_port_label(ui: &mut egui::Ui, label: &str, port: &mut u16, field: ProbeField, generation: u64) -> bool {
+fn form_port_label(
+    ui: &mut egui::Ui,
+    label: &str,
+    port: &mut u16,
+    field: ProbeField,
+    generation: u64,
+) -> bool {
     let id = ui.make_persistent_id(("connection-port-text", format!("{field:?}"), generation));
     let mut edit = ui
         .ctx()
@@ -665,7 +960,10 @@ impl Rustable {
             };
             let pending = self.connection_manager.credential_pending.remove(index);
             let manager = &mut self.connection_manager;
-            let credential_label = match pending.purpose { CredentialPurpose::Database => "password", CredentialPurpose::RedisSentinel => "Sentinel password" };
+            let credential_label = match pending.purpose {
+                CredentialPurpose::Database => "password",
+                CredentialPurpose::RedisSentinel => "Sentinel password",
+            };
             match pending.kind {
                 CredentialKind::Read(revision) => {
                     if pending.generation != manager.generation
@@ -677,23 +975,26 @@ impl Rustable {
                         continue;
                     }
                     match response.result {
-                        Ok(Some(password)) => {
-                            match pending.purpose {
-                                CredentialPurpose::Database => {
-                                    manager.password = password;
-                                    manager.password_revision = manager.password_revision.wrapping_add(1);
-                                    manager.saved_password_revision = Some(manager.password_revision);
-                                }
-                                CredentialPurpose::RedisSentinel => {
-                                    manager.sentinel_password = password;
-                                    manager.sentinel_password_revision = manager.sentinel_password_revision.wrapping_add(1);
-                                    manager.sentinel_saved_password_revision = Some(manager.sentinel_password_revision);
-                                }
+                        Ok(Some(password)) => match pending.purpose {
+                            CredentialPurpose::Database => {
+                                manager.password = password;
+                                manager.password_revision =
+                                    manager.password_revision.wrapping_add(1);
+                                manager.saved_password_revision = Some(manager.password_revision);
                             }
+                            CredentialPurpose::RedisSentinel => {
+                                manager.sentinel_password = password;
+                                manager.sentinel_password_revision =
+                                    manager.sentinel_password_revision.wrapping_add(1);
+                                manager.sentinel_saved_password_revision =
+                                    Some(manager.sentinel_password_revision);
+                            }
+                        },
+                        Ok(None) => {
+                            manager.error = Some(format!(
+                                "Saved {credential_label} was not found. Enter it again to use this connection."
+                            ))
                         }
-                        Ok(None) => manager.error = Some(
-                            format!("Saved {credential_label} was not found. Enter it again to use this connection."),
-                        ),
                         Err(error) => {
                             manager.error = Some(format!(
                                 "Cannot read the secure credential store: {error}. Enter the {credential_label} for this session."
@@ -702,7 +1003,11 @@ impl Rustable {
                     }
                 }
                 CredentialKind::Write | CredentialKind::Delete => {
-                    if manager.credential_latest.get(&(pending.id, pending.purpose)) != Some(&pending.token) {
+                    if manager
+                        .credential_latest
+                        .get(&(pending.id, pending.purpose))
+                        != Some(&pending.token)
+                    {
                         continue;
                     }
                     if let Err(error) = response.result {
@@ -723,19 +1028,30 @@ impl Rustable {
                                 && pending.generation == manager.generation
                             {
                                 set_remember(draft, pending.purpose, false);
-                                match pending.purpose { CredentialPurpose::Database => manager.saved_password_revision = None, CredentialPurpose::RedisSentinel => manager.sentinel_saved_password_revision = None }
+                                match pending.purpose {
+                                    CredentialPurpose::Database => {
+                                        manager.saved_password_revision = None
+                                    }
+                                    CredentialPurpose::RedisSentinel => {
+                                        manager.sentinel_saved_password_revision = None
+                                    }
+                                }
                             }
                             manager.error = Some(format!(
                                 "The {credential_label} remains session-only; the secure store could not save it: {error}"
                             ));
                         } else {
-                            manager.credential_delete_retry.insert((pending.id, pending.purpose));
+                            manager
+                                .credential_delete_retry
+                                .insert((pending.id, pending.purpose));
                             manager.error = Some(format!(
                                 "The secure store could not remove the saved {credential_label}: {error}. The credential may still remain in the system credential store."
                             ));
                         }
                     } else if matches!(pending.kind, CredentialKind::Delete) {
-                        manager.credential_delete_retry.remove(&(pending.id, pending.purpose));
+                        manager
+                            .credential_delete_retry
+                            .remove(&(pending.id, pending.purpose));
                     }
                 }
             }
@@ -749,6 +1065,7 @@ impl Rustable {
         if !self.connections {
             return;
         }
+        egui_extras::install_image_loaders(ctx);
         if self.child_window {
             self.connections = false;
             self.manager_requested = true;
@@ -757,9 +1074,12 @@ impl Rustable {
         // Browser workspaces share their canvas with the manager. Returning must
         // preserve the live database, tabs, and any connection form draft.
         let can_return = cfg!(target_arch = "wasm32") && self.has_connection();
-        if can_return && self.connection_manager.new_connection.is_none()
-            && !egui::Popup::is_any_open(ctx) && !ctx.wants_keyboard_input()
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        if can_return
+            && self.connection_manager.new_connection.is_none()
+            && !egui::Popup::is_any_open(ctx)
+            && !ctx.wants_keyboard_input()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
             self.connections = false;
             return;
         }
@@ -775,9 +1095,14 @@ impl Rustable {
                     match dialog.apply(&mut self.prefs.saved_connections) {
                         Ok((credentials, count)) => {
                             self.profiles_changed();
-                            self.connection_manager.import_notice = Some(format!("Imported {count} connections. Review their settings before connecting."));
+                            self.connection_manager.import_notice = Some(format!(
+                                "Imported {count} connections. Review their settings before connecting."
+                            ));
                             for (id, password) in credentials {
-                                self.connection_manager.queue_credential(id, CredentialOperation::Write(password.to_string()));
+                                self.connection_manager.queue_credential(
+                                    id,
+                                    CredentialOperation::Write(password.to_string()),
+                                );
                             }
                         }
                         Err(error) => self.connection_manager.error = Some(error),
@@ -881,6 +1206,8 @@ impl Rustable {
                                 }
                             });
                         });
+                        ui.add_space(12.0);
+                        if ui.button("More databases…").clicked() { self.connection_manager.new_connection = Some(crate::connector_picker::Picker::default()); }
                         ui.add_space(24.0);
                         #[cfg(not(target_arch = "wasm32"))]
                         ui.menu_button("Import existing connections…", |ui| {
@@ -1068,7 +1395,7 @@ impl Rustable {
                         if self.connection_manager.dirty(&self.prefs.saved_connections) {
                             self.connection_manager.error = Some("Save or discard the connection form before adding another.".into());
                         } else {
-                            self.connection_manager.new_connection = Some(crate::icons::DatabaseEngine::Postgres);
+                            self.connection_manager.new_connection = Some(crate::connector_picker::Picker::default());
                         }
                     }
                     #[cfg(not(target_arch = "wasm32"))]
@@ -1097,7 +1424,7 @@ impl Rustable {
                             ui.weak("Choose a connection on the left to view its settings.");
                             ui.add_space(16.0);
                             if ui.button("New connection").clicked() {
-                                self.connection_manager.new_connection = Some(crate::icons::DatabaseEngine::Postgres);
+                                self.connection_manager.new_connection = Some(crate::connector_picker::Picker::default());
                             }
                         });
                         return;
@@ -1110,16 +1437,13 @@ impl Rustable {
                     ui.visuals_mut().widgets.hovered.corner_radius = egui::CornerRadius::same(6);
                     let form_height = (ui.available_height() - 86.0).max(120.0);
                     let form = egui::ScrollArea::vertical().id_salt("connection-form").max_height(form_height).auto_shrink([false, true]).show(ui, |ui| {
-                        let title = match draft.connection { ConnectionKind::SQLite { .. } => "SQLite Connection", ConnectionKind::Postgres(_) => "PostgreSQL Connection", ConnectionKind::Mysql(_) => "MySQL Connection", ConnectionKind::MariaDb(_) => "MariaDB Connection", ConnectionKind::Redis(_) => "Redis Connection" };
+                        let single_store = matches!(draft.connection, ConnectionKind::SingleStore(_));
+                        let title = format!("{} Connection", draft.connection.engine_name());
                         ui.horizontal(|ui| {
-                            use crate::icons::DatabaseEngine;
-                            let engine = match draft.connection {
-                                ConnectionKind::SQLite { .. } => DatabaseEngine::Sqlite, ConnectionKind::Postgres(_) => DatabaseEngine::Postgres,
-                                ConnectionKind::Redis(_) => DatabaseEngine::Redis,
-                                ConnectionKind::Mysql(_) => DatabaseEngine::Mysql, ConnectionKind::MariaDb(_) => DatabaseEngine::MariaDb,
-                            };
+                            let engine = crate::connector_catalog::Connector::for_connection(&draft.connection);
                             egui::Frame::new().fill(Color32::from_rgb(244, 241, 234)).corner_radius(7).inner_margin(4).show(ui, |ui| {
-                                ui.add(engine.image().fit_to_exact_size(egui::vec2(24.0, 24.0)));
+                                let (rect, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
+                                engine.paint_logo(ui, rect);
                             });
                             ui.heading(title);
                         });
@@ -1142,7 +1466,162 @@ impl Rustable {
                         ui.add_space(8.0);
                         form_card(ui).show(ui, |ui| {
                         form_section(ui, "Database");
+                        if let Some(note) = connection_preview_note(&draft.connection) { ui.weak(note); }
                         match &mut draft.connection {
+                            ConnectionKind::Cassandra(config) => {
+                                ui.weak("Partition-key explorer · bounded, read-only CQL");
+                                form_text(ui, "Host", &mut config.host, false, Some(ProbeField::Host));
+                                ports_valid &= form_port(ui, &mut config.port, ProbeField::Port, self.connection_manager.generation);
+                                form_text(ui, "Keyspace", &mut config.keyspace, false, Some(ProbeField::Database));
+                                form_text(ui, "User", &mut config.username, false, Some(ProbeField::User));
+                                if form_text(ui, "Password", &mut self.connection_manager.password, true, Some(ProbeField::Password)) { self.connection_manager.password_revision = self.connection_manager.password_revision.wrapping_add(1); }
+                                form_row(ui, "TLS", |ui| { ui.checkbox(&mut config.tls, "Verify certificate and node identity"); });
+                                if config.tls {
+                                    let mut ca = (!config.ca_file.is_empty()).then(|| PathBuf::from(&config.ca_file));
+                                    form_path(ui, "CA file", &mut ca, ProfileFile::Ca, &mut pick);
+                                    config.ca_file = ca.map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
+                                    ui.weak("Certificates must include each cluster node's IP address in its subject alternative names. Custom CA replaces public roots.");
+                                }
+                                ui.weak("Every partition-key component is required. Selecting a table never scans it.");
+                            }
+
+                            ConnectionKind::InfluxDb(config) => {
+                                use crate::influx_connection::Version;
+                                ui.weak("Measurement browser, time ranges and charts · generated read-only queries");
+                                form_row(ui, "Protocol", |ui| { egui::ComboBox::from_id_salt("influx-version").selected_text(config.version.label()).show_ui(ui, |ui| { for version in Version::ALL { ui.selectable_value(&mut config.version, version, version.label()); } }); });
+                                form_text(ui, "Endpoint", &mut config.endpoint, false, Some(ProbeField::Host));
+                                form_text(ui, if config.version == Version::V2Flux { "Bucket" } else { "Database" }, &mut config.database, false, Some(ProbeField::Database));
+                                if config.version == Version::V2Flux { form_text(ui, "Organization", &mut config.organization, false, None); }
+                                if config.version == Version::V1InfluxQl { form_text(ui, "User", &mut config.username, false, Some(ProbeField::User)); }
+                                if form_text(ui, if config.version == Version::V1InfluxQl { "Password" } else { "Token" }, &mut self.connection_manager.password, true, Some(ProbeField::Password)) { self.connection_manager.password_revision = self.connection_manager.password_revision.wrapping_add(1); }
+                                ui.weak("Choose the protocol your deployment exposes. Arbitrary Flux scripts are not executed by the explorer.");
+                            }
+
+                            ConnectionKind::DuckDb(config) => {
+                                ui.weak("Embedded analytical SQL · local database file");
+                                let mut path = config.path.to_string_lossy().into_owned();
+                                if form_text(ui, "File", &mut path, false, Some(ProbeField::File)) { config.path = path.into(); }
+                                form_row(ui, "", |ui| { if ui.button("Choose file…").clicked() { pick = Some(ProfileFile::DuckDb); } });
+                                ui.checkbox(&mut config.read_only, "Open database read-only");
+                                ui.checkbox(&mut config.external_access, "Allow queries to read external files and URLs");
+                                ui.weak("Extensions are not installed automatically. External access is disabled by default. Use :memory: for a temporary database.");
+                            }
+                            ConnectionKind::Warehouse(config) => {
+                                use crate::cloud_warehouse_connection::{Engine, TokenKind};
+                                form_text(ui, "Endpoint", &mut config.endpoint, false, Some(ProbeField::Host));
+                                if config.engine == Engine::BigQuery {
+                                    form_text(ui, "Project", &mut config.project, false, None);
+                                    form_text(ui, "Dataset", &mut config.database, false, Some(ProbeField::Database));
+                                    form_text(ui, "Location", &mut config.location, false, None);
+                                    ui.weak("Queries and table browsing can incur charges. Browsing requires a billed-byte limit; LIMIT does not cap bytes scanned.");
+                                    let mut bounded = config.maximum_bytes_billed.is_some();
+                                    if ui.checkbox(&mut bounded, "Limit billed bytes per query").changed() { config.maximum_bytes_billed = bounded.then_some(1_073_741_824); }
+                                    if let Some(bytes) = &mut config.maximum_bytes_billed { form_row(ui, "Maximum bytes", |ui| { ui.add(egui::DragValue::new(&mut *bytes).range(1..=u64::MAX).speed(1048576.0)); let mut value = *bytes as f64; let mut unit = "B"; for next in ["KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] { if value < 1024.0 { break; } value /= 1024.0; unit = next; } ui.weak(format!("{value:.2} {unit}")); }); }
+                                } else {
+                                    form_text(ui, "Database", &mut config.database, false, Some(ProbeField::Database));
+                                    form_text(ui, "Schema", &mut config.schema, false, None);
+                                    form_text(ui, "Warehouse", &mut config.warehouse, false, None);
+                                    form_text(ui, "Role", &mut config.role, false, None);
+                                    form_row(ui, "Token type", |ui| { egui::ComboBox::from_id_salt("warehouse-token").selected_text(match config.token_kind { TokenKind::OAuth => "OAuth access token", TokenKind::PersonalAccessToken => "Personal access token" }).show_ui(ui, |ui| { ui.selectable_value(&mut config.token_kind, TokenKind::OAuth, "OAuth access token"); ui.selectable_value(&mut config.token_kind, TokenKind::PersonalAccessToken, "Personal access token"); }); });
+                                }
+                                if form_text(ui, "Access token", &mut self.connection_manager.password, true, Some(ProbeField::Password)) { self.connection_manager.password_revision = self.connection_manager.password_revision.wrapping_add(1); }
+                                ui.weak("Tokens are stored in your system keychain. Replace expired tokens here; automatic sign-in refresh is not yet available.");
+                            }
+
+                            ConnectionKind::DynamoDb(config) => {
+                                ui.weak("Key queries and item browser · reviewed create, edit and delete · explicit Query and Scan modes");
+                                form_text(ui, "Region", &mut config.region, false, Some(ProbeField::Host));
+                                if aws_auth_form(ui, &mut config.authentication, &mut self.connection_manager.password) { self.connection_manager.password_revision = self.connection_manager.password_revision.wrapping_add(1); }
+                                ui.collapsing("Advanced", |ui| { form_text(ui, "Endpoint", &mut config.endpoint, false, None); ui.weak("Leave empty for the regional AWS endpoint. Local emulator endpoints can use HTTP."); });
+                            }
+
+                            ConnectionKind::Jdbc(config) => {
+                                use crate::jdbc_connection::Engine;
+                                ui.weak("SQL editor and table browser · JDBC connection");
+                                form_text(ui, "Host", &mut config.host, false, Some(ProbeField::Host));
+                                ports_valid &= form_port(ui, &mut config.port, ProbeField::Port, self.connection_manager.generation);
+                                form_text(ui, if config.engine == Engine::Oracle { "Service name" } else { "Database" }, &mut config.database, false, Some(ProbeField::Database));
+                                form_text(ui, "Schema", &mut config.schema, false, None);
+                                form_text(ui, "User", &mut config.username, false, Some(ProbeField::User));
+                                if form_text(ui, "Password", &mut self.connection_manager.password, true, Some(ProbeField::Password)) { self.connection_manager.password_revision = self.connection_manager.password_revision.wrapping_add(1); }
+                                ui.checkbox(&mut config.tls, "Verify server TLS identity");
+                                ui.weak("TLS is required for remote servers. Plaintext is limited to local test databases.");
+                                ui.collapsing("JDBC runtime", |ui| {
+                                    ui.weak("Bundled Java and drivers are used when available. Set absolute paths to use your own Java 21 runtime or JDBC drivers.");
+                                    jdbc_runtime_path(ui, "Java executable", &mut config.java_path, ProfileFile::JavaExecutable, &mut pick);
+                                    jdbc_runtime_path(ui, "Bridge JAR", &mut config.bridge_jar, ProfileFile::JdbcBridge, &mut pick);
+                                    jdbc_runtime_path(ui, "Driver JAR", &mut config.driver_jar, ProfileFile::JdbcDriver, &mut pick);
+                                });
+                                ui.weak("Safe mode uses server read-only transactions. Grid editing and explicit transaction sessions are not available yet.");
+                            }
+
+                            ConnectionKind::SqlServer(config) => {
+                                ui.weak("T-SQL editor and tables · SQL Server authentication");
+                                form_text(ui, "Host", &mut config.host, false, Some(ProbeField::Host));
+                                ports_valid &= form_port(ui, &mut config.port, ProbeField::Port, self.connection_manager.generation);
+                                form_text(ui, "Database", &mut config.database, false, Some(ProbeField::Database));
+                                form_text(ui, "User", &mut config.username, false, Some(ProbeField::User));
+                                if form_text(ui, "Password", &mut self.connection_manager.password, true, Some(ProbeField::Password)) { self.connection_manager.password_revision = self.connection_manager.password_revision.wrapping_add(1); }
+                                form_path(ui, "CA file", &mut config.root_certificate, ProfileFile::Ca, &mut pick);
+                                ui.weak("TLS is required and verifies server identity. Windows integrated authentication is not available yet.");
+                                ui.weak("Grid editing is not yet available. Use the T-SQL editor for changes.");
+                            }
+
+                            ConnectionKind::Athena(config) => {
+                                ui.weak("SQL queries run as Athena jobs. Scanned data can incur AWS charges; LIMIT does not cap bytes scanned.");
+                                form_text(ui, "Region", &mut config.aws.region, false, Some(ProbeField::Host));
+                                form_text(ui, "Catalog", &mut config.catalog, false, None);
+                                form_text(ui, "Database", &mut config.database, false, Some(ProbeField::Database));
+                                form_text(ui, "Workgroup", &mut config.workgroup, false, None);
+                                form_text(ui, "Results S3 URL", &mut config.output_location, false, None);
+                                ui.weak("Leave results URL empty to use the workgroup's storage and encryption settings.");
+                                if aws_auth_form(ui, &mut config.aws.authentication, &mut self.connection_manager.password) { self.connection_manager.password_revision = self.connection_manager.password_revision.wrapping_add(1); }
+                                ui.collapsing("Advanced", |ui| {
+                                    form_text(ui, "Endpoint", &mut config.aws.endpoint, false, None);
+                                    ui.weak("Leave empty for the regional AWS endpoint.");
+                                    let mut reuse = config.reuse_minutes.is_some();
+                                    if ui.checkbox(&mut reuse, "Reuse previous results").changed() { config.reuse_minutes = reuse.then_some(60); }
+                                    if let Some(minutes) = &mut config.reuse_minutes { form_row(ui, "Maximum age", |ui| { ui.add(egui::DragValue::new(minutes).range(1..=10080).suffix(" min")); }); ui.weak("Reused results may not reflect recent data changes."); }
+                                });
+                            }
+
+                            ConnectionKind::Service(config) => {
+                                use crate::service_connection::Engine;
+                                ui.weak("SQL editor and tables · desktop only");
+                                ui.weak("One statement per request. Grid editing and explicit transactions are not available yet.");
+                                form_text(ui, "Endpoint", &mut config.endpoint, false, Some(ProbeField::Host));
+                                if config.engine == Engine::CloudflareD1 {
+                                    form_text(ui, "Account ID", &mut config.account_id, false, None);
+                                    form_text(ui, "Database ID", &mut config.database, false, Some(ProbeField::Database));
+                                } else if config.engine == Engine::ClickHouse {
+                                    form_text(ui, "Database", &mut config.database, false, Some(ProbeField::Database));
+                                    form_text(ui, "User", &mut config.username, false, Some(ProbeField::User));
+                                }
+                                let label = if config.engine == Engine::ClickHouse { "Password" } else { "API token" };
+                                if form_text(ui, label, &mut self.connection_manager.password, true, Some(ProbeField::Password)) { self.connection_manager.password_revision = self.connection_manager.password_revision.wrapping_add(1); }
+                                ui.weak("HTTPS verifies the server identity. Credentials are stored in your system keychain.");
+                            }
+                            ConnectionKind::Document(config) => {
+                                use crate::document_connection::{Engine, Authentication};
+                                ui.weak("Document browser and JSON queries · desktop only");
+                                form_text(ui, "Endpoint", &mut config.endpoint, false, Some(ProbeField::Host));
+                                if config.engine == Engine::MongoDb {
+                                    form_text(ui, "Database", &mut config.database, false, Some(ProbeField::Database));
+                                }
+                                form_row(ui, "Authentication", |ui| {
+                                    egui::ComboBox::from_id_salt("document-auth").selected_text(match config.authentication { Authentication::None => "None", Authentication::Password => "Username and password", Authentication::ApiKey => "API key" }).show_ui(ui, |ui| {
+                                        ui.selectable_value(&mut config.authentication, Authentication::None, "None");
+                                        ui.selectable_value(&mut config.authentication, Authentication::Password, "Username and password");
+                                        if config.engine == Engine::Elasticsearch { ui.selectable_value(&mut config.authentication, Authentication::ApiKey, "API key"); }
+                                    });
+                                });
+                                if config.authentication == Authentication::Password {
+                                    form_text(ui, "User", &mut config.username, false, Some(ProbeField::User));
+                                    if config.engine == Engine::MongoDb { form_text(ui, "Auth database", &mut config.auth_database, false, None); }
+                                }
+                                if config.authentication != Authentication::None && form_text(ui, if config.authentication == Authentication::ApiKey { "API key" } else { "Password" }, &mut self.connection_manager.password, true, Some(ProbeField::Password)) { self.connection_manager.password_revision = self.connection_manager.password_revision.wrapping_add(1); }
+                                ui.weak("Use the authentication fields for credentials; do not include them in the endpoint.");
+                            }
                             ConnectionKind::Redis(config) => {
                                 ui.weak("Redis · key browser and command editor · desktop only");
                                 let mut deployment = if config.sentinel.is_some() { 2 } else { u8::from(config.cluster) };
@@ -1184,8 +1663,8 @@ impl Rustable {
                                 });
                                 form_row(ui, "", |ui| { if ui.button("Choose file…").clicked() { pick = Some(ProfileFile::Sqlite); } });
                             }
-                            ConnectionKind::Mysql(config) | ConnectionKind::MariaDb(config) => {
-                                ui.weak("Experimental · SQL, browsing, exports, CSV import and reviewed table editing available.");
+                            ConnectionKind::Mysql(config) | ConnectionKind::MariaDb(config) | ConnectionKind::SingleStore(config) => {
+                                ui.weak(if single_store { "Experimental · SQL and read-only table browsing. Safe mode permits known read-only functions; use a read-only database account for server enforcement." } else { "Experimental · SQL, browsing, exports, CSV import and reviewed table editing available." });
                                 form_text(ui, "Host", &mut config.host, false, Some(ProbeField::Host));
                                 ports_valid &= form_port(ui, &mut config.port, ProbeField::Port, self.connection_manager.generation);
                                 form_text(ui, "Database", &mut config.database, false, Some(ProbeField::Database));
@@ -1208,7 +1687,7 @@ impl Rustable {
                                 }
                                 ports_valid &= ssh_form(ui, &mut config.ssh, self.connection_manager.generation, &mut pick);
                             }
-                            ConnectionKind::Postgres(config) => {
+                            ConnectionKind::Postgres(config) | ConnectionKind::PgCompatible(crate::pg_compatible::Settings { connection: config, .. }) => {
                                 if ui.available_width() >= 500.0 {
                                     ui.horizontal(|ui| {
                                         let host_width = ui.available_width() - 252.0;
@@ -1270,7 +1749,13 @@ impl Rustable {
                     let has_changes = self.prefs.saved_connections.profile(draft.id) != Some(draft)
                         || self.connection_manager.saved_password_revision != Some(self.connection_manager.password_revision)
                         || self.connection_manager.sentinel_saved_password_revision != Some(self.connection_manager.sentinel_password_revision);
-                    let valid = draft.validate().is_ok() && ports_valid;
+                    let requires_manual_aws = match &draft.connection {
+                        ConnectionKind::Athena(settings) => settings.aws.authentication == crate::aws_connection::Authentication::Manual,
+                        ConnectionKind::DynamoDb(settings) => settings.authentication == crate::aws_connection::Authentication::Manual,
+                        _ => false,
+                    };
+                    let credentials_valid = !requires_manual_aws || crate::aws_credentials::decode(&self.connection_manager.password).and_then(|credentials| credentials.validate()).is_ok();
+                    let valid = draft.validate().is_ok() && ports_valid && credentials_valid;
                     if !ports_valid { ui.colored_label(ui.visuals().error_fg_color, "Port must be between 1 and 65535."); }
                     let password_loading = self.connection_manager.credential_pending.iter().any(|pending| pending.generation == self.connection_manager.generation && matches!(pending.kind, CredentialKind::Read(revision) if revision == match pending.purpose { CredentialPurpose::Database => self.connection_manager.password_revision, CredentialPurpose::RedisSentinel => self.connection_manager.sentinel_password_revision }));
                     if password_loading { ui.weak("Reading saved password…"); }
@@ -1304,40 +1789,13 @@ impl Rustable {
         });
         #[cfg(not(test))]
         let _ = panel;
-        if let Some(mut engine) = self.connection_manager.new_connection {
-            let mut create = false;
-            let mut cancel = false;
-            let picker = egui::Modal::new(egui::Id::new("new-connection-picker")).show(ctx, |ui| {
-                ui.set_width(572.0);
-                ui.heading("New connection");
-                ui.weak("Choose your database");
-                ui.add_space(16.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    for candidate in crate::icons::DatabaseEngine::ALL {
-                        let tile = candidate.tile(ui, engine == candidate);
-                        if tile.clicked() || tile.double_clicked() { engine = candidate; }
-                        create |= tile.double_clicked();
-                    }
-                });
-                ui.add_space(12.0);
-                ui.label(engine.description());
-                ui.add_space(16.0);
-                ui.horizontal(|ui| {
-                    cancel = ui.button("Cancel").clicked();
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        create |= ui.button("Create connection").clicked();
-                    });
-                });
-            });
-            self.connection_manager.new_connection = if cancel || create || picker.should_close() { None } else { Some(engine) };
-            if create {
-                use crate::icons::DatabaseEngine;
-                action = Some(match engine {
-                    DatabaseEngine::Postgres => Action::New(true), DatabaseEngine::Sqlite => Action::New(false),
-                    DatabaseEngine::Redis => Action::NewRedis,
-                    DatabaseEngine::Mysql => Action::NewMysql(false), DatabaseEngine::MariaDb => Action::NewMysql(true),
-                });
+        if let Some(picker) = &mut self.connection_manager.new_connection {
+            let result = picker.show(ctx, connector_unavailable);
+            if let Some(result) = result {
+                self.connection_manager.new_connection = None;
+                if let crate::connector_picker::Action::Create(connector) = result {
+                    action = connector_action(connector);
+                }
             }
         }
         // Typing or changing transport invalidates highlights immediately and cancels the old worker.
@@ -1352,7 +1810,9 @@ impl Rustable {
             self.connection_manager.start_probe(ctx);
         }
         #[cfg(target_arch = "wasm32")]
-        if pick.is_some() { self.error = Some("Connection file selection requires the desktop app.".into()); }
+        if pick.is_some() {
+            self.error = Some("Connection file selection requires the desktop app.".into());
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(field) = pick {
             let generation = self.connection_manager.generation;
@@ -1361,11 +1821,23 @@ impl Rustable {
             std::thread::spawn(move || {
                 let dialog = rfd::FileDialog::new();
                 let dialog = match field {
-                    ProfileFile::Sqlite => dialog.add_filter("SQLite database", &["db", "sqlite", "sqlite3"]),
+                    ProfileFile::Sqlite => {
+                        dialog.add_filter("SQLite database", &["db", "sqlite", "sqlite3"])
+                    }
+                    ProfileFile::JavaExecutable => dialog.set_title("Choose Java 21 executable"),
+                    ProfileFile::JdbcBridge | ProfileFile::JdbcDriver => dialog
+                        .set_title("Choose JDBC JAR")
+                        .add_filter("Java archive", &["jar"]),
+                    ProfileFile::DuckDb => dialog.add_filter("DuckDB database", &["duckdb", "db"]),
                     ProfileFile::SshKey => dialog,
-                    ProfileFile::ClientKey | ProfileFile::SentinelKey => dialog.set_title("Choose private key").add_filter("Private key", &["pem", "key"]),
-                    _ => dialog.set_title("Choose certificate").add_filter("Certificate", &["pem", "crt", "cer", "der"]),
-                }.add_filter("All files", &["*"]);
+                    ProfileFile::ClientKey | ProfileFile::SentinelKey => dialog
+                        .set_title("Choose private key")
+                        .add_filter("Private key", &["pem", "key"]),
+                    _ => dialog
+                        .set_title("Choose certificate")
+                        .add_filter("Certificate", &["pem", "crt", "cer", "der"]),
+                }
+                .add_filter("All files", &["*"]);
                 if let Some(path) = dialog.pick_file() {
                     let _ = tx.send(FileAction::ProfilePath(generation, field, path));
                     ctx.request_repaint();
@@ -1374,8 +1846,11 @@ impl Rustable {
         }
         if let Some(action) = action {
             let result = self.connection_action(action);
-            if result.is_ok() && keyboard_selection.is_some()
-                && self.connection_manager.draft.as_ref().map(|draft| draft.id) == keyboard_selection {
+            if result.is_ok()
+                && keyboard_selection.is_some()
+                && self.connection_manager.draft.as_ref().map(|draft| draft.id)
+                    == keyboard_selection
+            {
                 self.connection_manager.scroll_to_profile = keyboard_selection;
             }
             if let Err(error) = result {
@@ -1383,21 +1858,33 @@ impl Rustable {
             }
         }
         self.connection_delete_confirmation(ctx);
-        if let Some(error) = self.connection_manager.error.as_ref().or(self.error.as_ref())
-            && super::error_toast(ctx, error, |_| {}) {
-            if self.connection_manager.error.is_some() { self.connection_manager.error = None; }
-            else { self.error = None; }
+        if let Some(error) = self
+            .connection_manager
+            .error
+            .as_ref()
+            .or(self.error.as_ref())
+            && super::error_toast(ctx, error, |_| {})
+        {
+            if self.connection_manager.error.is_some() {
+                self.connection_manager.error = None;
+            } else {
+                self.error = None;
+            }
         }
     }
 
     fn connection_delete_confirmation(&mut self, ctx: &egui::Context) {
-        let Some(id) = self.connection_manager.pending_delete else { return; };
+        let Some(id) = self.connection_manager.pending_delete else {
+            return;
+        };
         let Some(profile) = self.prefs.saved_connections.profile(id) else {
             self.connection_manager.pending_delete = None;
             return;
         };
         let mut answer = None;
-        let frame = egui::Frame::popup(&ctx.style()).inner_margin(16).corner_radius(16);
+        let frame = egui::Frame::popup(&ctx.style())
+            .inner_margin(16)
+            .corner_radius(16);
         let modal = egui::Modal::new(egui::Id::new("delete-saved-connection"))
             .frame(frame).show(ctx, |ui| {
                 ui.push_id("delete-connection-content", |ui| {
@@ -1418,12 +1905,18 @@ impl Rustable {
                     });
                 });
             });
-        if modal.should_close() { answer = Some(false); }
-        if let Some(delete) = answer { self.resolve_connection_delete(delete); }
+        if modal.should_close() {
+            answer = Some(false);
+        }
+        if let Some(delete) = answer {
+            self.resolve_connection_delete(delete);
+        }
     }
 
     fn resolve_connection_delete(&mut self, delete: bool) {
-        let Some(id) = self.connection_manager.pending_delete.take() else { return; };
+        let Some(id) = self.connection_manager.pending_delete.take() else {
+            return;
+        };
         if delete && let Err(error) = self.connection_action(Action::Delete(id)) {
             self.connection_manager.error = Some(error);
         }
@@ -1432,24 +1925,40 @@ impl Rustable {
     fn connection_search_navigation(&self, ctx: &egui::Context) -> Option<ProfileId> {
         if self.connection_manager.pending_delete.is_some()
             || !ctx.memory(|m| m.has_focus(egui::Id::new("connection-search")))
-            || egui::Popup::is_any_open(ctx) { return None; }
+            || egui::Popup::is_any_open(ctx)
+        {
+            return None;
+        }
         let forward = ctx.input_mut(|input| {
-            if !input.modifiers.is_none() { return None; }
-            if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) { Some(true) }
-            else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) { Some(false) }
-            else { None }
+            if !input.modifiers.is_none() {
+                return None;
+            }
+            if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
+                Some(true)
+            } else if input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
+                Some(false)
+            } else {
+                None
+            }
         })?;
         let manager = &self.connection_manager;
         let store = &self.prefs.saved_connections;
         let filtering = !manager.search.trim().is_empty();
-        let matches: std::collections::HashSet<_> = store.matching_profiles(&manager.search).into_iter().collect();
+        let matches: std::collections::HashSet<_> = store
+            .matching_profiles(&manager.search)
+            .into_iter()
+            .collect();
         let ordered: Vec<_> = std::iter::once(None)
             .chain(store.groups.iter().map(|group| Some(group.id)))
             .filter(|group| filtering || !manager.collapsed_groups.contains(group))
             .flat_map(|group| store.in_group(group))
             .filter(|profile| matches.contains(&profile.id))
-            .map(|profile| profile.id).collect();
-        let current = manager.draft.as_ref().and_then(|draft| ordered.iter().position(|id| *id == draft.id));
+            .map(|profile| profile.id)
+            .collect();
+        let current = manager
+            .draft
+            .as_ref()
+            .and_then(|draft| ordered.iter().position(|id| *id == draft.id));
         let index = match current {
             Some(index) if forward => index.saturating_add(1).min(ordered.len().saturating_sub(1)),
             Some(index) => index.saturating_sub(1),
@@ -1489,14 +1998,138 @@ impl Rustable {
                     return self.connection_action(Action::OpenWindow);
                 }
             }
+            Action::NewJdbc(engine) => {
+                if self.connection_manager.dirty(&self.prefs.saved_connections) {
+                    return Err("Save or discard the connection form before adding another.".into());
+                }
+                self.connection_manager.new_connection = None;
+                self.connection_manager.select(Profile::draft(
+                    String::new(),
+                    ConnectionKind::Jdbc(crate::jdbc_connection::Settings::new(engine)),
+                ));
+            }
+            Action::NewSqlServer => {
+                if self.connection_manager.dirty(&self.prefs.saved_connections) {
+                    return Err("Save or discard the connection form before adding another.".into());
+                }
+                self.connection_manager.select(Profile::draft(
+                    String::new(),
+                    ConnectionKind::SqlServer(Default::default()),
+                ));
+            }
+            Action::NewDynamoDb => {
+                if self.connection_manager.dirty(&self.prefs.saved_connections) {
+                    return Err("Save or discard the connection form before adding another.".into());
+                }
+                self.connection_manager.select(Profile::draft(
+                    String::new(),
+                    ConnectionKind::DynamoDb(Default::default()),
+                ));
+            }
+            Action::NewDuckDb => {
+                if self.connection_manager.dirty(&self.prefs.saved_connections) {
+                    return Err("Save or discard the connection form before adding another.".into());
+                }
+                self.connection_manager.select(Profile::draft(
+                    String::new(),
+                    ConnectionKind::DuckDb(Default::default()),
+                ));
+            }
+            Action::NewWarehouse(engine) => {
+                if self.connection_manager.dirty(&self.prefs.saved_connections) {
+                    return Err("Save or discard the connection form before adding another.".into());
+                }
+                self.connection_manager.select(Profile::draft(
+                    String::new(),
+                    ConnectionKind::Warehouse(crate::cloud_warehouse_connection::Settings::new(
+                        engine,
+                    )),
+                ));
+            }
+            Action::NewPgCompatible(engine) => {
+                if self.connection_manager.dirty(&self.prefs.saved_connections) {
+                    return Err("Save or discard the connection form before adding another.".into());
+                }
+                self.connection_manager.select(Profile::draft(
+                    String::new(),
+                    ConnectionKind::PgCompatible(crate::pg_compatible::Settings::new(engine)),
+                ));
+            }
+            Action::NewCassandra => {
+                if self.connection_manager.dirty(&self.prefs.saved_connections) {
+                    return Err("Save or discard the connection form before adding another.".into());
+                }
+                self.connection_manager.select(Profile::draft(
+                    String::new(),
+                    ConnectionKind::Cassandra(Default::default()),
+                ));
+            }
+            Action::NewInfluxDb => {
+                if self.connection_manager.dirty(&self.prefs.saved_connections) {
+                    return Err("Save or discard the connection form before adding another.".into());
+                }
+                self.connection_manager.select(Profile::draft(
+                    String::new(),
+                    ConnectionKind::InfluxDb(Default::default()),
+                ));
+            }
+            Action::NewAthena => {
+                if self.connection_manager.dirty(&self.prefs.saved_connections) {
+                    return Err("Save or discard the connection form before adding another.".into());
+                }
+                self.connection_manager.select(Profile::draft(
+                    String::new(),
+                    ConnectionKind::Athena(Default::default()),
+                ));
+            }
+            Action::NewService(engine) => {
+                if self.connection_manager.dirty(&self.prefs.saved_connections) {
+                    return Err("Save or discard the connection form before adding another.".into());
+                }
+                self.connection_manager.select(Profile::draft(
+                    String::new(),
+                    ConnectionKind::Service(crate::service_connection::Settings::new(engine)),
+                ));
+            }
+            Action::NewDocument(engine) => {
+                if self.connection_manager.dirty(&self.prefs.saved_connections) {
+                    return Err("Save or discard the connection form before adding another.".into());
+                }
+                self.connection_manager.select(Profile::draft(
+                    String::new(),
+                    ConnectionKind::Document(crate::document_connection::Settings::for_engine(
+                        engine,
+                    )),
+                ));
+            }
             Action::NewRedis => {
-                if self.connection_manager.dirty(&self.prefs.saved_connections) { return Err("Save or discard the connection form before adding another.".into()); }
-                self.connection_manager.select(Profile::draft(String::new(), ConnectionKind::Redis(Default::default())));
+                if self.connection_manager.dirty(&self.prefs.saved_connections) {
+                    return Err("Save or discard the connection form before adding another.".into());
+                }
+                self.connection_manager.select(Profile::draft(
+                    String::new(),
+                    ConnectionKind::Redis(Default::default()),
+                ));
+            }
+            Action::NewSingleStore => {
+                if self.connection_manager.dirty(&self.prefs.saved_connections) {
+                    return Err("Save or discard the connection form before adding another.".into());
+                }
+                self.connection_manager.select(Profile::draft(String::new(), ConnectionKind::SingleStore(crate::connection_profiles::MysqlProfile::default())));
             }
             Action::NewMysql(maria) => {
-                if self.connection_manager.dirty(&self.prefs.saved_connections) { return Err("Save or discard the connection form before adding another.".into()); }
+                if self.connection_manager.dirty(&self.prefs.saved_connections) {
+                    return Err("Save or discard the connection form before adding another.".into());
+                }
                 let config = crate::connection_profiles::MysqlProfile::default();
-                self.connection_manager.select(Profile::draft(String::new(), if maria { ConnectionKind::MariaDb(config) } else { ConnectionKind::Mysql(config) }));
+                self.connection_manager.select(Profile::draft(
+                    String::new(),
+                    if maria {
+                        ConnectionKind::MariaDb(config)
+                    } else {
+                        ConnectionKind::Mysql(config)
+                    },
+                ));
             }
             Action::New(postgres) => {
                 if self.connection_manager.dirty(&self.prefs.saved_connections) {
@@ -1515,7 +2148,12 @@ impl Rustable {
             }
             Action::OpenWindow => {
                 #[cfg(target_arch = "wasm32")]
-                if self.connection_manager.draft.as_ref().is_some_and(|draft| matches!(draft.connection, ConnectionKind::Redis(_))) {
+                if self
+                    .connection_manager
+                    .draft
+                    .as_ref()
+                    .is_some_and(|draft| matches!(draft.connection, ConnectionKind::Redis(_)))
+                {
                     return Err("Redis server connections require the desktop app. Use Back to database to return to the demo.".into());
                 }
                 self.connection_action(Action::Save(false))?;
@@ -1525,12 +2163,97 @@ impl Rustable {
                     .as_ref()
                     .ok_or("Choose a connection first.")?;
                 let connection = match &profile.connection {
-                    ConnectionKind::Redis(settings) => crate::session_windows::WindowConnection::Redis { settings: settings.clone(), password: self.connection_manager.password.clone(), sentinel_password: self.connection_manager.sentinel_password.clone() },
+                    ConnectionKind::Cassandra(settings) => {
+                        crate::session_windows::WindowConnection::Cassandra {
+                            settings: settings.clone(),
+                            credentials: crate::cassandra_connection::Credentials {
+                                secret: self.connection_manager.password.clone(),
+                            },
+                        }
+                    }
+                    ConnectionKind::InfluxDb(settings) => {
+                        crate::session_windows::WindowConnection::InfluxDb {
+                            settings: settings.clone(),
+                            credentials: crate::influx_connection::Credentials {
+                                secret: self.connection_manager.password.clone(),
+                            },
+                        }
+                    }
+                    ConnectionKind::Warehouse(settings) => {
+                        crate::session_windows::WindowConnection::Warehouse(Box::new(
+                            settings.with_token(self.connection_manager.password.clone()),
+                        ))
+                    }
+                    ConnectionKind::PgCompatible(settings) => {
+                        crate::session_windows::WindowConnection::PgCompatible(Box::new(
+                            settings.with_password(self.connection_manager.password.clone()),
+                        ))
+                    }
+                    ConnectionKind::DuckDb(settings) => {
+                        crate::session_windows::WindowConnection::DuckDb(settings.clone())
+                    }
+                    ConnectionKind::DynamoDb(settings) => {
+                        crate::session_windows::WindowConnection::DynamoDb {
+                            settings: settings.clone(),
+                            credentials: crate::aws_credentials::for_settings(
+                                settings,
+                                &self.connection_manager.password,
+                            )?,
+                        }
+                    }
+                    ConnectionKind::Jdbc(settings) => {
+                        crate::session_windows::WindowConnection::Jdbc(Box::new(
+                            settings.with_password(self.connection_manager.password.clone()),
+                        ))
+                    }
+                    ConnectionKind::SqlServer(settings) => {
+                        crate::session_windows::WindowConnection::SqlServer(Box::new(
+                            settings.with_password(self.connection_manager.password.clone()),
+                        ))
+                    }
+                    ConnectionKind::Athena(settings) => {
+                        crate::session_windows::WindowConnection::Athena(Box::new(
+                            crate::aws_connection::AthenaConfig {
+                                settings: settings.clone(),
+                                credentials: crate::aws_credentials::for_settings(
+                                    &settings.aws,
+                                    &self.connection_manager.password,
+                                )?,
+                            },
+                        ))
+                    }
+                    ConnectionKind::Service(settings) => {
+                        crate::session_windows::WindowConnection::Service(Box::new(
+                            settings.with_secret(self.connection_manager.password.clone()),
+                        ))
+                    }
+                    ConnectionKind::Document(settings) => {
+                        crate::session_windows::WindowConnection::Document {
+                            settings: settings.clone(),
+                            credentials: crate::document_connection::Credentials {
+                                secret: self.connection_manager.password.clone(),
+                            },
+                        }
+                    }
+                    ConnectionKind::Redis(settings) => {
+                        crate::session_windows::WindowConnection::Redis {
+                            settings: settings.clone(),
+                            password: self.connection_manager.password.clone(),
+                            sentinel_password: self.connection_manager.sentinel_password.clone(),
+                        }
+                    }
                     ConnectionKind::SQLite { path } => {
                         crate::session_windows::WindowConnection::Sqlite(path.clone())
                     }
+                    ConnectionKind::SingleStore(config) => {
+                        crate::session_windows::WindowConnection::SingleStore(Box::new(
+                            config.with_password(self.connection_manager.password.clone()),
+                        ))
+                    }
                     ConnectionKind::Mysql(config) | ConnectionKind::MariaDb(config) => {
-                        crate::session_windows::WindowConnection::Mysql(Box::new(config.with_password(self.connection_manager.password.clone())))
+                        crate::session_windows::WindowConnection::Mysql(Box::new(
+                            config.with_password(self.connection_manager.password.clone()),
+                        ))
                     }
                     ConnectionKind::Postgres(config) => {
                         crate::session_windows::WindowConnection::Postgres(Box::new(
@@ -1561,8 +2284,15 @@ impl Rustable {
                     .clone()
                     .ok_or("Choose a connection first.")?;
                 // This persisted flag tracks secure-store lookup, not a user preference.
-                let had_sentinel = self.prefs.saved_connections.profile(profile.id).is_some_and(|saved| remembers(saved, CredentialPurpose::RedisSentinel));
-                profile.remember_password = !matches!(profile.connection, ConnectionKind::SQLite { .. });
+                let had_sentinel = self
+                    .prefs
+                    .saved_connections
+                    .profile(profile.id)
+                    .is_some_and(|saved| remembers(saved, CredentialPurpose::RedisSentinel));
+                profile.remember_password = !matches!(
+                    profile.connection,
+                    ConnectionKind::SQLite { .. } | ConnectionKind::DuckDb(_)
+                );
                 set_remember(&mut profile, CredentialPurpose::RedisSentinel, true);
                 if profile.id.0 == 0 {
                     profile.id = self.prefs.saved_connections.add_profile(profile.clone())?;
@@ -1576,13 +2306,28 @@ impl Rustable {
                     self.prefs.saved_connections.profile(profile.id).cloned();
                 self.profiles_changed();
                 self.connection_manager.error = None;
-                self.connection_manager.saved_password_revision = Some(self.connection_manager.password_revision);
-                self.connection_manager.sentinel_saved_password_revision = Some(self.connection_manager.sentinel_password_revision);
-                self.connection_manager.sentinel_saved_feedback_revision = Some(self.connection_manager.sentinel_password_revision);
-                self.connection_manager.saved_feedback = self.connection_manager.draft.clone().map(|saved| (saved, self.connection_manager.password_revision));
-                if matches!(profile.connection, ConnectionKind::Postgres(_) | ConnectionKind::Mysql(_) | ConnectionKind::MariaDb(_) | ConnectionKind::Redis(_)) {
-                    if self.connection_manager.credential_delete_retry.contains(&(profile.id, CredentialPurpose::Database)) {
-                        self.connection_manager.queue_credential(profile.id, CredentialOperation::Delete);
+                self.connection_manager.saved_password_revision =
+                    Some(self.connection_manager.password_revision);
+                self.connection_manager.sentinel_saved_password_revision =
+                    Some(self.connection_manager.sentinel_password_revision);
+                self.connection_manager.sentinel_saved_feedback_revision =
+                    Some(self.connection_manager.sentinel_password_revision);
+                self.connection_manager.saved_feedback = self
+                    .connection_manager
+                    .draft
+                    .clone()
+                    .map(|saved| (saved, self.connection_manager.password_revision));
+                if !matches!(
+                    profile.connection,
+                    ConnectionKind::SQLite { .. } | ConnectionKind::DuckDb(_)
+                ) {
+                    if self
+                        .connection_manager
+                        .credential_delete_retry
+                        .contains(&(profile.id, CredentialPurpose::Database))
+                    {
+                        self.connection_manager
+                            .queue_credential(profile.id, CredentialOperation::Delete);
                     }
                     self.connection_manager.queue_credential(
                         profile.id,
@@ -1590,12 +2335,30 @@ impl Rustable {
                     );
                 }
                 if remembers(&profile, CredentialPurpose::RedisSentinel) {
-                    if self.connection_manager.credential_delete_retry.contains(&(profile.id, CredentialPurpose::RedisSentinel)) {
-                        self.connection_manager.queue_credential_for(profile.id, CredentialPurpose::RedisSentinel, CredentialOperation::Delete);
+                    if self
+                        .connection_manager
+                        .credential_delete_retry
+                        .contains(&(profile.id, CredentialPurpose::RedisSentinel))
+                    {
+                        self.connection_manager.queue_credential_for(
+                            profile.id,
+                            CredentialPurpose::RedisSentinel,
+                            CredentialOperation::Delete,
+                        );
                     }
-                    self.connection_manager.queue_credential_for(profile.id, CredentialPurpose::RedisSentinel, CredentialOperation::Write(self.connection_manager.sentinel_password.clone()));
+                    self.connection_manager.queue_credential_for(
+                        profile.id,
+                        CredentialPurpose::RedisSentinel,
+                        CredentialOperation::Write(
+                            self.connection_manager.sentinel_password.clone(),
+                        ),
+                    );
                 } else if had_sentinel {
-                    self.connection_manager.queue_credential_for(profile.id, CredentialPurpose::RedisSentinel, CredentialOperation::Delete);
+                    self.connection_manager.queue_credential_for(
+                        profile.id,
+                        CredentialPurpose::RedisSentinel,
+                        CredentialOperation::Delete,
+                    );
                 }
             }
             Action::Discard => {
@@ -1630,19 +2393,34 @@ impl Rustable {
                 self.profiles_changed();
             }
             Action::RequestDelete(id) => {
-                self.prefs.saved_connections.profile(id).ok_or("Connection no longer exists.")?;
+                self.prefs
+                    .saved_connections
+                    .profile(id)
+                    .ok_or("Connection no longer exists.")?;
                 self.connection_manager.pending_delete = Some(id);
             }
             Action::Delete(id) => {
                 let removed = self.prefs.saved_connections.remove_profile(id)?;
                 if removed.remember_password
-                    || self.connection_manager.credential_latest.contains_key(&(id, CredentialPurpose::Database))
+                    || self
+                        .connection_manager
+                        .credential_latest
+                        .contains_key(&(id, CredentialPurpose::Database))
                 {
                     self.connection_manager
                         .queue_credential(id, CredentialOperation::Delete);
                 }
-                if remembers(&removed, CredentialPurpose::RedisSentinel) || self.connection_manager.credential_latest.contains_key(&(id, CredentialPurpose::RedisSentinel)) {
-                    self.connection_manager.queue_credential_for(id, CredentialPurpose::RedisSentinel, CredentialOperation::Delete);
+                if remembers(&removed, CredentialPurpose::RedisSentinel)
+                    || self
+                        .connection_manager
+                        .credential_latest
+                        .contains_key(&(id, CredentialPurpose::RedisSentinel))
+                {
+                    self.connection_manager.queue_credential_for(
+                        id,
+                        CredentialPurpose::RedisSentinel,
+                        CredentialOperation::Delete,
+                    );
                 }
                 self.profiles_changed();
                 if self.connection_manager.selection == Some(ListSelection::Profile(id)) {
@@ -1662,8 +2440,15 @@ impl Rustable {
             Action::AddGroup => {
                 let mut name = "New group".to_owned();
                 let mut suffix = 2;
-                while self.prefs.saved_connections.groups.iter().any(|group| group.name == name) {
-                    name = format!("New group {suffix}"); suffix += 1;
+                while self
+                    .prefs
+                    .saved_connections
+                    .groups
+                    .iter()
+                    .any(|group| group.name == name)
+                {
+                    name = format!("New group {suffix}");
+                    suffix += 1;
                 }
                 let id = self.prefs.saved_connections.add_group(name.clone())?;
                 self.connection_manager.search.clear();
@@ -1714,7 +2499,8 @@ impl Rustable {
 fn connection_menu(response: &egui::Response, keyboard_eligible: bool) -> egui::Popup<'_> {
     let ctx = &response.ctx;
     let key = response.id.with("keyboard-context-menu");
-    let requested = keyboard_eligible && !egui::Popup::is_any_open(ctx)
+    let requested = keyboard_eligible
+        && !egui::Popup::is_any_open(ctx)
         && ctx.input_mut(|input| input.consume_key(egui::Modifiers::SHIFT, egui::Key::F10));
     if requested || response.secondary_clicked() {
         ctx.data_mut(|data| data.insert_temp(key, requested));
@@ -1732,7 +2518,12 @@ fn connection_menu(response: &egui::Response, keyboard_eligible: bool) -> egui::
 
 fn connection_menu_action(ui: &mut egui::Ui, enabled: bool, label: &str) -> egui::Response {
     let response = ui.add_enabled(enabled, egui::Button::new(label));
-    if response.enabled() && ui.ctx().data_mut(|data| data.remove_temp::<bool>(egui::Id::new("connection-menu-needs-focus")).unwrap_or(false)) {
+    if response.enabled()
+        && ui.ctx().data_mut(|data| {
+            data.remove_temp::<bool>(egui::Id::new("connection-menu-needs-focus"))
+                .unwrap_or(false)
+        })
+    {
         response.request_focus();
     }
     response
@@ -1742,7 +2533,12 @@ fn connection_destination_action(ui: &mut egui::Ui, enabled: bool, label: &str) 
     let response = ui.add_enabled(enabled, egui::Button::new(label));
     // A submenu's first sizing pass is disabled. Keep this request separate from
     // its parent's focus request so later parent actions cannot consume it.
-    if response.enabled() && ui.ctx().data_mut(|data| data.remove_temp::<bool>(egui::Id::new("connection-destination-needs-focus")).unwrap_or(false)) {
+    if response.enabled()
+        && ui.ctx().data_mut(|data| {
+            data.remove_temp::<bool>(egui::Id::new("connection-destination-needs-focus"))
+                .unwrap_or(false)
+        })
+    {
         response.request_focus();
     }
     response
@@ -1754,7 +2550,11 @@ fn network_endpoint(host: &str, database: &str, ssh: Option<&SshOptions>) -> Str
         Some(ssh) => format!("SSH: {}", ssh.host),
         None => host.to_owned(),
     };
-    if database.is_empty() { endpoint } else { format!("{endpoint} · {database}") }
+    if database.is_empty() {
+        endpoint
+    } else {
+        format!("{endpoint} · {database}")
+    }
 }
 
 fn connection_title_color(ui: &egui::Ui, selected: bool) -> Color32 {
@@ -1765,6 +2565,190 @@ fn connection_title_color(ui: &egui::Ui, selected: bool) -> Color32 {
     } else {
         ui.visuals().text_color()
     }
+}
+
+fn aws_auth_form(
+    ui: &mut egui::Ui,
+    authentication: &mut crate::aws_connection::Authentication,
+    envelope: &mut String,
+) -> bool {
+    use crate::aws_connection::Authentication;
+    form_section(ui, "AWS authentication");
+    let mut source = match authentication {
+        Authentication::Manual => 0,
+        Authentication::Profile { .. } => 1,
+        Authentication::DefaultChain => 2,
+    };
+    let old_source = source;
+    form_row(ui, "Source", |ui| {
+        egui::ComboBox::from_id_salt("aws-auth-source")
+            .selected_text(
+                [
+                    "Manual credentials",
+                    "Named profile",
+                    "Default credential chain",
+                ][source],
+            )
+            .show_ui(ui, |ui| {
+                for (index, label) in [
+                    "Manual credentials",
+                    "Named profile",
+                    "Default credential chain",
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    ui.selectable_value(&mut source, index, label);
+                }
+            });
+    });
+    if source != old_source {
+        *authentication = match source {
+            1 => Authentication::Profile {
+                name: "default".into(),
+            },
+            2 => Authentication::DefaultChain,
+            _ => Authentication::Manual,
+        };
+    }
+    if let Authentication::Profile { name } = authentication {
+        form_text(ui, "Profile", name, false, None);
+        ui.weak("Uses this profile from your AWS config and credentials files. Refreshable credentials renew automatically. Reconnect after changing profile files.");
+        ui.weak("Complete SSO login outside Rustable when required. Configured credential helpers run with bounded output and a 20-second deadline.");
+        return false;
+    }
+    if *authentication == Authentication::DefaultChain {
+        ui.weak("Uses the AWS SDK chain: environment, shared profile, web identity, container and instance credentials. Refreshable credentials renew automatically.");
+        ui.weak("Complete SSO login outside Rustable when required. Configured credential helpers run with bounded output and a 20-second deadline. Reconnect after changing AWS configuration.");
+        return false;
+    }
+    let mut credentials = match crate::aws_credentials::decode(envelope) {
+        Ok(credentials) => credentials,
+        Err(error) => {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+            Default::default()
+        }
+    };
+    let mut changed = form_text(
+        ui,
+        "Access key ID",
+        &mut credentials.access_key_id,
+        false,
+        Some(ProbeField::User),
+    );
+    changed |= form_text(
+        ui,
+        "Secret key",
+        &mut credentials.secret_access_key,
+        true,
+        Some(ProbeField::Password),
+    );
+    changed |= form_text(
+        ui,
+        "Session token",
+        &mut credentials.session_token,
+        true,
+        None,
+    );
+    ui.weak("Session token is optional. Credentials are kept in your system keychain. Replace expired temporary credentials here; automatic renewal is not available.");
+    if changed {
+        *envelope = crate::aws_credentials::encode(&credentials);
+    }
+    changed
+}
+
+fn connection_preview_note(connection: &ConnectionKind) -> Option<&'static str> {
+    use crate::connector_catalog::Connector as C;
+    let connector = match connection {
+        ConnectionKind::Warehouse(settings) => match settings.engine {
+            crate::cloud_warehouse_connection::Engine::BigQuery => C::BigQuery,
+            crate::cloud_warehouse_connection::Engine::Snowflake => C::Snowflake,
+        },
+        ConnectionKind::Athena(_) => C::Athena,
+        ConnectionKind::Service(settings)
+            if settings.engine == crate::service_connection::Engine::CloudflareD1 =>
+        {
+            C::CloudflareD1
+        }
+        ConnectionKind::PgCompatible(settings) => match settings.engine {
+            crate::pg_compatible::Engine::Redshift => C::Redshift,
+            crate::pg_compatible::Engine::Greenplum => C::Greenplum,
+            _ => return None,
+        },
+        ConnectionKind::Jdbc(settings)
+            if settings.engine == crate::jdbc_connection::Engine::Vertica =>
+        {
+            C::Vertica
+        }
+        _ => return None,
+    };
+    connector.preview_note()
+}
+
+pub(crate) fn connector_unavailable(
+    connector: crate::connector_catalog::Connector,
+) -> Option<&'static str> {
+    use crate::connector_catalog::Connector as C;
+    if cfg!(target_arch = "wasm32") && connector != C::Sqlite {
+        return Some("Server connections require the desktop app.");
+    }
+    match connector {
+        C::Postgres
+        | C::Mysql
+        | C::MariaDb
+        | C::SingleStore
+        | C::Sqlite
+        | C::Redis
+        | C::ClickHouse
+        | C::LibSql
+        | C::CloudflareD1
+        | C::Elasticsearch
+        | C::MongoDb
+        | C::Athena
+        | C::SqlServer
+        | C::DynamoDb
+        | C::BigQuery
+        | C::Snowflake
+        | C::Redshift
+        | C::CockroachDb
+        | C::Greenplum
+        | C::DuckDb
+        | C::InfluxDb
+        | C::Cassandra
+        | C::Oracle
+        | C::Vertica => None,
+    }
+}
+fn connector_action(connector: crate::connector_catalog::Connector) -> Option<Action> {
+    use crate::connector_catalog::Connector as C;
+    use crate::document_connection::Engine as D;
+    use crate::service_connection::Engine as S;
+    Some(match connector {
+        C::SingleStore => Action::NewSingleStore,
+        C::SqlServer => Action::NewSqlServer,
+        C::Oracle => Action::NewJdbc(crate::jdbc_connection::Engine::Oracle),
+        C::Vertica => Action::NewJdbc(crate::jdbc_connection::Engine::Vertica),
+        C::DynamoDb => Action::NewDynamoDb,
+        C::BigQuery => Action::NewWarehouse(crate::cloud_warehouse_connection::Engine::BigQuery),
+        C::Snowflake => Action::NewWarehouse(crate::cloud_warehouse_connection::Engine::Snowflake),
+        C::Redshift => Action::NewPgCompatible(crate::pg_compatible::Engine::Redshift),
+        C::CockroachDb => Action::NewPgCompatible(crate::pg_compatible::Engine::Cockroach),
+        C::Greenplum => Action::NewPgCompatible(crate::pg_compatible::Engine::Greenplum),
+        C::DuckDb => Action::NewDuckDb,
+        C::Cassandra => Action::NewCassandra,
+        C::InfluxDb => Action::NewInfluxDb,
+        C::Athena => Action::NewAthena,
+        C::Postgres => Action::New(true),
+        C::Sqlite => Action::New(false),
+        C::Mysql => Action::NewMysql(false),
+        C::MariaDb => Action::NewMysql(true),
+        C::Redis => Action::NewRedis,
+        C::ClickHouse => Action::NewService(S::ClickHouse),
+        C::LibSql => Action::NewService(S::Libsql),
+        C::CloudflareD1 => Action::NewService(S::CloudflareD1),
+        C::Elasticsearch => Action::NewDocument(D::Elasticsearch),
+        C::MongoDb => Action::NewDocument(D::MongoDb),
+    })
 }
 
 fn connection_row(ui: &mut egui::Ui, profile: &Profile, selected: bool) -> egui::Response {
@@ -1781,15 +2765,93 @@ fn connection_row(ui: &mut egui::Ui, profile: &Profile, selected: bool) -> egui:
             },
         );
     }
-    let (_badge, color, endpoint) = match &profile.connection {
-        ConnectionKind::Redis(config) => ("Re", Color32::from_rgb(210, 60, 50), format!("{}:{}/{}", config.host, config.port, config.database)),
+    let (_badge, _color, endpoint) = match &profile.connection {
+        ConnectionKind::Cassandra(config) => (
+            "Cs",
+            Color32::from_rgb(60, 135, 170),
+            format!("Cassandra · {}", config.keyspace),
+        ),
+        ConnectionKind::InfluxDb(config) => (
+            "In",
+            Color32::from_rgb(130, 80, 170),
+            format!("InfluxDB · {}", config.database),
+        ),
+        ConnectionKind::Warehouse(config) => (
+            "Wh",
+            Color32::from_rgb(50, 130, 170),
+            format!("{} · {}", config.engine.label(), config.database),
+        ),
+        ConnectionKind::PgCompatible(config) => {
+            ("Pg", Color32::from_rgb(50, 130, 170), config.label())
+        }
+        ConnectionKind::DuckDb(config) => (
+            "Du",
+            Color32::from_rgb(140, 125, 50),
+            config.path.display().to_string(),
+        ),
+        ConnectionKind::DynamoDb(config) => (
+            "Dy",
+            Color32::from_rgb(40, 120, 190),
+            format!("DynamoDB · {}", config.region),
+        ),
+        ConnectionKind::Jdbc(config) => (
+            if config.engine == crate::jdbc_connection::Engine::Oracle {
+                "Or"
+            } else {
+                "Ve"
+            },
+            Color32::from_rgb(130, 115, 145),
+            format!(
+                "{} · {}:{}/{}",
+                config.engine.label(),
+                config.host,
+                config.port,
+                config.database
+            ),
+        ),
+        ConnectionKind::SqlServer(config) => {
+            ("Ms", Color32::from_rgb(130, 140, 150), config.label())
+        }
+        ConnectionKind::Athena(config) => (
+            "At",
+            Color32::from_rgb(190, 120, 40),
+            format!("Athena · {} · {}", config.aws.region, config.database),
+        ),
+        ConnectionKind::Service(config) => (
+            "Db",
+            Color32::from_rgb(40, 140, 170),
+            format!("{} · {}", config.engine.label(), config.endpoint),
+        ),
+        ConnectionKind::Document(config) => (
+            "Dc",
+            Color32::from_rgb(40, 150, 100),
+            format!("{} · {}", config.engine.label(), config.endpoint),
+        ),
+        ConnectionKind::Redis(config) => (
+            "Re",
+            Color32::from_rgb(210, 60, 50),
+            format!("{}:{}/{}", config.host, config.port, config.database),
+        ),
         ConnectionKind::SQLite { path } => (
             "Sl",
             Color32::from_rgb(137, 72, 224),
             path.display().to_string(),
         ),
-        ConnectionKind::Mysql(config) => ("My", Color32::from_rgb(216, 140, 48), network_endpoint(&config.host, &config.database, config.ssh.as_ref())),
-        ConnectionKind::MariaDb(config) => ("Ma", Color32::from_rgb(45, 156, 167), network_endpoint(&config.host, &config.database, config.ssh.as_ref())),
+        ConnectionKind::Mysql(config) => (
+            "My",
+            Color32::from_rgb(216, 140, 48),
+            network_endpoint(&config.host, &config.database, config.ssh.as_ref()),
+        ),
+        ConnectionKind::SingleStore(config) => (
+            "Ss",
+            Color32::from_rgb(186, 96, 205),
+            network_endpoint(&config.host, &config.database, config.ssh.as_ref()),
+        ),
+        ConnectionKind::MariaDb(config) => (
+            "Ma",
+            Color32::from_rgb(45, 156, 167),
+            network_endpoint(&config.host, &config.database, config.ssh.as_ref()),
+        ),
         ConnectionKind::Postgres(config) => (
             "Pg",
             Color32::from_rgb(0, 141, 204),
@@ -1797,7 +2859,12 @@ fn connection_row(ui: &mut egui::Ui, profile: &Profile, selected: bool) -> egui:
         ),
     };
     let center = egui::pos2(rect.left() + 23.0, rect.center().y);
-    crate::icons::paint(ui.painter(), center, "database", 24.0, color);
+    ui.painter()
+        .circle_filled(center, 17.0, Color32::from_rgb(244, 241, 234));
+    crate::connector_catalog::Connector::for_connection(&profile.connection).paint_logo(
+        ui,
+        egui::Rect::from_center_size(center, egui::vec2(24.0, 24.0)),
+    );
     let left = rect.left() + 47.0;
     let width = (rect.right() - left - 8.0).max(1.0);
     let foreground = connection_title_color(ui, selected);
@@ -1861,7 +2928,13 @@ fn connection_search(ui: &mut egui::Ui, text: &mut String) {
                 let editor_width = (ui.available_width() - 14.0 - 18.0 - 8.0).max(0.0);
                 let (rect, _) =
                     ui.allocate_exact_size(egui::vec2(14.0, 20.0), egui::Sense::hover());
-                crate::icons::paint(ui.painter(), rect.center(), "search", 14.0, ui.visuals().weak_text_color());
+                crate::icons::paint(
+                    ui.painter(),
+                    rect.center(),
+                    "search",
+                    14.0,
+                    ui.visuals().weak_text_color(),
+                );
                 let search_response = ui.add_sized(
                     [editor_width, 20.0],
                     TextEdit::singleline(text)
@@ -1873,8 +2946,16 @@ fn connection_search(ui: &mut egui::Ui, text: &mut String) {
                         .desired_width(editor_width),
                 );
                 if search_response.has_focus() {
-                    ui.ctx().memory_mut(|memory| memory.set_focus_lock_filter(search_response.id,
-                        egui::EventFilter { vertical_arrows: true, horizontal_arrows: true, ..Default::default() }));
+                    ui.ctx().memory_mut(|memory| {
+                        memory.set_focus_lock_filter(
+                            search_response.id,
+                            egui::EventFilter {
+                                vertical_arrows: true,
+                                horizontal_arrows: true,
+                                ..Default::default()
+                            },
+                        )
+                    });
                 }
                 // Reserve this slot even while empty. Neither text-edit margins nor
                 // button padding may grow a column/window during repeated layout.
@@ -1887,7 +2968,13 @@ fn connection_search(ui: &mut egui::Ui, text: &mut String) {
                     },
                 );
                 if !text.is_empty() {
-                    crate::icons::paint(ui.painter(), clear_rect.center(), "x", 12.0, ui.visuals().weak_text_color());
+                    crate::icons::paint(
+                        ui.painter(),
+                        clear_rect.center(),
+                        "x",
+                        12.0,
+                        ui.visuals().weak_text_color(),
+                    );
                     if response.on_hover_text("Clear search").clicked() {
                         text.clear();
                     }
@@ -1896,11 +2983,19 @@ fn connection_search(ui: &mut egui::Ui, text: &mut String) {
         });
 }
 
-
-fn ssh_form(ui: &mut egui::Ui, options: &mut Option<SshOptions>, generation: u64, pick: &mut Option<ProfileFile>) -> bool {
+fn ssh_form(
+    ui: &mut egui::Ui,
+    options: &mut Option<SshOptions>,
+    generation: u64,
+    pick: &mut Option<ProfileFile>,
+) -> bool {
     let mut ports_valid = true;
     let mut ssh = options.is_some();
-    form_row(ui, "SSH tunnel", |ui| { if form_checkbox(ui, &mut ssh, "Enabled").changed() { *options = ssh.then(SshOptions::default); } });
+    form_row(ui, "SSH tunnel", |ui| {
+        if form_checkbox(ui, &mut ssh, "Enabled").changed() {
+            *options = ssh.then(SshOptions::default);
+        }
+    });
     if let Some(ssh) = options {
         form_section(ui, "SSH gateway");
         form_text(ui, "Host", &mut ssh.host, false, Some(ProbeField::SshHost));
@@ -1911,31 +3006,70 @@ fn ssh_form(ui: &mut egui::Ui, options: &mut Option<SshOptions>, generation: u64
             }
         });
         let port_id = egui::Id::new(("ssh-optional-port", generation));
-        let mut port = ui.data(|data| data.get_temp::<String>(port_id))
-            .unwrap_or_else(|| if ssh.port == 0 { String::new() } else { ssh.port.to_string() });
+        let mut port = ui
+            .data(|data| data.get_temp::<String>(port_id))
+            .unwrap_or_else(|| {
+                if ssh.port == 0 {
+                    String::new()
+                } else {
+                    ssh.port.to_string()
+                }
+            });
         status_row(ui, "Port", Some(ProbeField::SshPort), |ui| {
-            ui.add_sized([120.0, 28.0], TextEdit::singleline(&mut port)
-                .vertical_align(egui::Align::Center)
-                .hint_text(if use_config { "From config" } else { "22" }));
+            ui.add_sized(
+                [120.0, 28.0],
+                TextEdit::singleline(&mut port)
+                    .vertical_align(egui::Align::Center)
+                    .hint_text(if use_config { "From config" } else { "22" }),
+            );
         });
-        if port.trim().is_empty() { ssh.port = 0; }
-        else if let Ok(value) = port.parse::<u16>() && value != 0 { ssh.port = value; }
-        else { ports_valid = false; }
+        if port.trim().is_empty() {
+            ssh.port = 0;
+        } else if let Ok(value) = port.parse::<u16>()
+            && value != 0
+        {
+            ssh.port = value;
+        } else {
+            ports_valid = false;
+        }
         ui.data_mut(|data| data.insert_temp(port_id, port));
         form_text(ui, "User", &mut ssh.user, false, Some(ProbeField::SshUser));
-            status_row(ui, "Key", Some(ProbeField::SshIdentity), |ui| {
-                ui.horizontal(|ui| {
-                    if ui.button("Choose key…").clicked() { *pick = Some(ProfileFile::SshKey); }
-                    if let Some(path) = &ssh.identity_file {
-                        ui.add(egui::Label::new(path.file_name().unwrap_or_default().to_string_lossy()).truncate()).on_hover_text(path.display().to_string());
-                        if ui.small_button("Clear").clicked() { ssh.identity_file = None; }
-                    } else { ui.weak(if use_config { "SSH agent / configured keys" } else { "SSH agent / default keys" }); }
-                });
+        status_row(ui, "Key", Some(ProbeField::SshIdentity), |ui| {
+            ui.horizontal(|ui| {
+                if ui.button("Choose key…").clicked() {
+                    *pick = Some(ProfileFile::SshKey);
+                }
+                if let Some(path) = &ssh.identity_file {
+                    ui.add(
+                        egui::Label::new(path.file_name().unwrap_or_default().to_string_lossy())
+                            .truncate(),
+                    )
+                    .on_hover_text(path.display().to_string());
+                    if ui.small_button("Clear").clicked() {
+                        ssh.identity_file = None;
+                    }
+                } else {
+                    ui.weak(if use_config {
+                        "SSH agent / configured keys"
+                    } else {
+                        "SSH agent / default keys"
+                    });
+                }
             });
+        });
         form_row(ui, "", |ui| {
-            ui.add(egui::Label::new(RichText::new(if use_config {
-                "Blank fields use SSH config defaults. Values entered here override them."
-            } else { "Blank fields use the default port, local username and SSH agent." }).weak().small()).wrap());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(if use_config {
+                        "Blank fields use SSH config defaults. Values entered here override them."
+                    } else {
+                        "Blank fields use the default port, local username and SSH agent."
+                    })
+                    .weak()
+                    .small(),
+                )
+                .wrap(),
+            );
         });
     }
     ports_valid
@@ -1944,7 +3078,11 @@ fn ssh_form(ui: &mut egui::Ui, options: &mut Option<SshOptions>, generation: u64
 #[cfg(all(feature = "qa", not(target_arch = "wasm32")))]
 impl Rustable {
     pub(crate) fn run_sentinel_preview() -> eframe::Result {
-        struct Preview { app: Rustable, frames: u32, requested: bool }
+        struct Preview {
+            app: Rustable,
+            frames: u32,
+            requested: bool,
+        }
         impl eframe::App for Preview {
             fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
                 self.app.connections_window(ctx);
@@ -1953,8 +3091,12 @@ impl Rustable {
                     if let egui::Event::Screenshot { image, .. } = event {
                         let path = std::env::var_os("RUSTABLE_SENTINEL_CAPTURE").unwrap();
                         std::thread::spawn(move || {
-                            let mut bytes = format!("P6\n{} {}\n255\n", image.width(), image.height()).into_bytes();
-                            for pixel in &image.pixels { bytes.extend_from_slice(&pixel.to_array()[..3]); }
+                            let mut bytes =
+                                format!("P6\n{} {}\n255\n", image.width(), image.height())
+                                    .into_bytes();
+                            for pixel in &image.pixels {
+                                bytes.extend_from_slice(&pixel.to_array()[..3]);
+                            }
                             std::fs::write(path, bytes).unwrap();
                         });
                     }
@@ -1963,44 +3105,88 @@ impl Rustable {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
                     self.requested = true;
                 }
-                if self.frames < 20 { ctx.request_repaint_after(std::time::Duration::from_millis(50)); }
-            }
-        }
-        eframe::run_native("Rustable Sentinel Preview", eframe::NativeOptions {
-            viewport: egui::ViewportBuilder::default().with_inner_size(if std::env::var_os("RUSTABLE_SENTINEL_COMPACT").is_some() { [1000.0, 760.0] } else { [1200.0, 1080.0] }), ..Default::default()
-        }, Box::new(|cc| {
-            crate::fonts::install(&cc.egui_ctx);
-            let mut app = Rustable::with_launcher_preferences(&cc.egui_ctx, Preferences::default());
-            crate::app::apply_preview_theme(&cc.egui_ctx);
-            app.connection_action(Action::NewRedis).unwrap();
-            app.connections = true;
-            app.child_window = false;
-            let draft = app.connection_manager.draft.as_mut().unwrap();
-            draft.name = "Production cache".into();
-            if let ConnectionKind::Redis(settings) = &mut draft.connection {
-                if std::env::var_os("RUSTABLE_REDIS_SECURITY_CAPTURE").is_some() {
-                    settings.host = "cache.internal.example.test".into();
-                    settings.client_certificate = Some("/certificates/redis-client.pem".into());
-                    settings.client_key = Some("/certificates/redis-client-key.pem".into());
-                    settings.ssh = Some(SshOptions {
-                        host: "gateway.example.test".into(), user: "database".into(), ..Default::default()
-                    });
-                } else if std::env::var_os("RUSTABLE_CLUSTER_SEEDS_CAPTURE").is_some() {
-                    settings.cluster = true;
-                    settings.host = "cache-1.example.test".into();
-                    settings.cluster_seeds = vec![crate::redis_settings::SentinelSeed { host: "cache-2.example.test".into(), port: 6379 }];
-                } else {
-                settings.sentinel = Some(crate::redis_settings::Sentinel { service: "primary-cache".into(), seeds: vec![crate::redis_settings::SentinelSeed { host: "sentinel-1.example.test".into(), port: 26379 }], ..Default::default() });
+                if self.frames < 20 {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(50));
                 }
             }
-            if std::env::var_os("RUSTABLE_DELETE_CONNECTION_PREVIEW").is_some() {
-                app.connection_action(Action::Save(false)).unwrap();
-                let id = app.connection_manager.draft.as_ref().unwrap().id;
-                app.connection_action(Action::RequestDelete(id)).unwrap();
-            }
-            Ok(Box::new(Preview { app, frames: 0, requested: false }))
-        }))
+        }
+        eframe::run_native(
+            "Rustable Sentinel Preview",
+            eframe::NativeOptions {
+                viewport: egui::ViewportBuilder::default().with_inner_size(
+                    if std::env::var_os("RUSTABLE_SENTINEL_COMPACT").is_some() {
+                        [1000.0, 760.0]
+                    } else {
+                        [1200.0, 1080.0]
+                    },
+                ),
+                ..Default::default()
+            },
+            Box::new(|cc| {
+                crate::fonts::install(&cc.egui_ctx);
+                let mut app =
+                    Rustable::with_launcher_preferences(&cc.egui_ctx, Preferences::default());
+                crate::app::apply_preview_theme(&cc.egui_ctx);
+                app.connection_action(Action::NewRedis).unwrap();
+                app.connections = true;
+                app.child_window = false;
+                let draft = app.connection_manager.draft.as_mut().unwrap();
+                draft.name = "Production cache".into();
+                if let ConnectionKind::Redis(settings) = &mut draft.connection {
+                    if std::env::var_os("RUSTABLE_REDIS_SECURITY_CAPTURE").is_some() {
+                        settings.host = "cache.internal.example.test".into();
+                        settings.client_certificate = Some("/certificates/redis-client.pem".into());
+                        settings.client_key = Some("/certificates/redis-client-key.pem".into());
+                        settings.ssh = Some(SshOptions {
+                            host: "gateway.example.test".into(),
+                            user: "database".into(),
+                            ..Default::default()
+                        });
+                    } else if std::env::var_os("RUSTABLE_CLUSTER_SEEDS_CAPTURE").is_some() {
+                        settings.cluster = true;
+                        settings.host = "cache-1.example.test".into();
+                        settings.cluster_seeds = vec![crate::redis_settings::SentinelSeed {
+                            host: "cache-2.example.test".into(),
+                            port: 6379,
+                        }];
+                    } else {
+                        settings.sentinel = Some(crate::redis_settings::Sentinel {
+                            service: "primary-cache".into(),
+                            seeds: vec![crate::redis_settings::SentinelSeed {
+                                host: "sentinel-1.example.test".into(),
+                                port: 26379,
+                            }],
+                            ..Default::default()
+                        });
+                    }
+                }
+                if std::env::var_os("RUSTABLE_DELETE_CONNECTION_PREVIEW").is_some() {
+                    app.connection_action(Action::Save(false)).unwrap();
+                    let id = app.connection_manager.draft.as_ref().unwrap().id;
+                    app.connection_action(Action::RequestDelete(id)).unwrap();
+                }
+                Ok(Box::new(Preview {
+                    app,
+                    frames: 0,
+                    requested: false,
+                }))
+            }),
+        )
     }
+}
+
+fn jdbc_runtime_path(
+    ui: &mut egui::Ui,
+    label: &str,
+    path: &mut String,
+    field: ProfileFile,
+    pick: &mut Option<ProfileFile>,
+) {
+    let mut selected = (!path.is_empty()).then(|| PathBuf::from(&*path));
+    form_path(ui, label, &mut selected, field, pick);
+    *path = selected
+        .map(|value| value.display().to_string())
+        .unwrap_or_default();
 }
 
 #[cfg(test)]
@@ -2018,10 +3204,52 @@ mod tests {
         fn flush(&mut self) {}
     }
     #[test]
+    fn every_catalog_factory_roundtrips_profile_without_session_credentials() {
+        let ctx = egui::Context::default();
+        let mut seen = std::collections::BTreeSet::new();
+        for connector in crate::connector_catalog::Connector::ALL {
+            let mut app = Rustable::with_launcher_preferences(&ctx, Preferences::default());
+            app.connection_action(
+                connector_action(connector).expect("Every listed connector needs a factory"),
+            )
+            .unwrap();
+            app.connection_manager.password = "session-secret-must-not-enter-profiles".into();
+            app.connection_manager.sentinel_password =
+                "sentinel-secret-must-not-enter-profiles".into();
+            let profile = app.connection_manager.draft.as_mut().unwrap();
+            profile.name = connector.metadata().name.into();
+            profile.environment = "Production audit".into();
+            profile.color = [12, 34, 56];
+            profile.remember_password = true;
+            assert_eq!(
+                connection_preview_note(&profile.connection),
+                connector.preview_note()
+            );
+            assert_eq!(
+                crate::connector_catalog::Connector::for_connection(&profile.connection),
+                connector
+            );
+            let encoded = serde_json::to_string(profile).unwrap();
+            assert!(!encoded.contains("secret-must-not-enter-profiles"));
+            let restored: Profile = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(&restored, profile, "{connector:?}");
+            assert!(
+                seen.insert(profile.connection.engine_name()),
+                "Distinct picker products must remain distinct profiles: {connector:?}"
+            );
+        }
+        assert_eq!(seen.len(), 24);
+    }
+    #[test]
     fn successful_save_reports_exact_saved_draft_and_revision() {
         let ctx = egui::Context::default();
         let mut app = Rustable::with_launcher_preferences(&ctx, Preferences::default());
-        app.connection_manager.select(Profile::draft("Saved feedback".into(), ConnectionKind::SQLite { path: PathBuf::from("/tmp/feedback.sqlite") }));
+        app.connection_manager.select(Profile::draft(
+            "Saved feedback".into(),
+            ConnectionKind::SQLite {
+                path: PathBuf::from("/tmp/feedback.sqlite"),
+            },
+        ));
         app.connection_action(Action::Save(false)).unwrap();
         assert!(!app.connection_manager.dirty(&app.prefs.saved_connections));
         let (saved, revision) = app.connection_manager.saved_feedback.as_ref().unwrap();
@@ -2034,7 +3262,13 @@ mod tests {
         assert!(!app.connection_manager.dirty(&app.prefs.saved_connections));
         app.connection_manager.draft.as_mut().unwrap().name = "Unsaved change".into();
         assert!(app.connection_manager.dirty(&app.prefs.saved_connections));
-        assert_ne!(app.connection_manager.saved_feedback.as_ref().map(|(saved, _)| saved), app.connection_manager.draft.as_ref());
+        assert_ne!(
+            app.connection_manager
+                .saved_feedback
+                .as_ref()
+                .map(|(saved, _)| saved),
+            app.connection_manager.draft.as_ref()
+        );
     }
 
     #[test]
@@ -2044,23 +3278,53 @@ mod tests {
         let mut app = app();
         app.connections = true;
         app.connection_action(Action::NewRedis).unwrap();
-        for _ in 0..3 { manager_frame(&ctx, &mut app, vec![]); }
+        for _ in 0..3 {
+            manager_frame(&ctx, &mut app, vec![]);
+        }
         let output = manager_frame(&ctx, &mut app, vec![]);
-        manager_click(&ctx, &mut app, painted_text(&output, "Verify full").unwrap(), egui::PointerButton::Primary);
+        manager_click(
+            &ctx,
+            &mut app,
+            painted_text(&output, "Verify full").unwrap(),
+            egui::PointerButton::Primary,
+        );
         let output = manager_frame(&ctx, &mut app, vec![]);
-        manager_click(&ctx, &mut app, painted_text(&output, TlsMode::Require.label()).unwrap(), egui::PointerButton::Primary);
+        manager_click(
+            &ctx,
+            &mut app,
+            painted_text(&output, TlsMode::Require.label()).unwrap(),
+            egui::PointerButton::Primary,
+        );
         let output = manager_frame(&ctx, &mut app, vec![]);
         assert!(painted_text(&output, "Encrypted; server identity is not verified.").is_some());
-        let ConnectionKind::Redis(profile) = &app.connection_manager.draft.as_ref().unwrap().connection else { panic!() };
+        let ConnectionKind::Redis(profile) =
+            &app.connection_manager.draft.as_ref().unwrap().connection
+        else {
+            panic!()
+        };
         assert!(profile.tls);
         assert!(!profile.verify_tls);
         for (tls, verify) in [(true, true), (true, false), (false, true)] {
-            let ConnectionKind::Redis(profile) = &mut app.connection_manager.draft.as_mut().unwrap().connection else { panic!() };
+            let ConnectionKind::Redis(profile) =
+                &mut app.connection_manager.draft.as_mut().unwrap().connection
+            else {
+                panic!()
+            };
             profile.tls = tls;
             profile.verify_tls = verify;
             app.connection_manager.probe_message = None;
-            app.connection_manager.apply_probe_event(ProbeEvent::Finished);
-            assert_eq!(app.connection_manager.probe_message.as_deref(), Some(format!("Connection test succeeded · TLS mode: {}", TlsMode::from_flags(tls, verify).label()).as_str()));
+            app.connection_manager
+                .apply_probe_event(ProbeEvent::Finished);
+            assert_eq!(
+                app.connection_manager.probe_message.as_deref(),
+                Some(
+                    format!(
+                        "Connection test succeeded · TLS mode: {}",
+                        TlsMode::from_flags(tls, verify).label()
+                    )
+                    .as_str()
+                )
+            );
         }
     }
 
@@ -2070,19 +3334,45 @@ mod tests {
         let mut app = app();
         app.connections = true;
         app.connection_action(Action::NewRedis).unwrap();
-        let ConnectionKind::Redis(profile) = &mut app.connection_manager.draft.as_mut().unwrap().connection else { panic!() };
+        let ConnectionKind::Redis(profile) =
+            &mut app.connection_manager.draft.as_mut().unwrap().connection
+        else {
+            panic!()
+        };
         profile.sentinel = Some(Default::default());
-        for _ in 0..3 { manager_frame(&ctx, &mut app, vec![]); }
+        for _ in 0..3 {
+            manager_frame(&ctx, &mut app, vec![]);
+        }
         let output = manager_frame(&ctx, &mut app, vec![]);
-        manager_click(&ctx, &mut app, painted_text(&output, "Verify full").unwrap(), egui::PointerButton::Primary);
+        manager_click(
+            &ctx,
+            &mut app,
+            painted_text(&output, "Verify full").unwrap(),
+            egui::PointerButton::Primary,
+        );
         let output = manager_frame(&ctx, &mut app, vec![]);
-        manager_click(&ctx, &mut app, painted_text(&output, "Require TLS (unverified)").unwrap(), egui::PointerButton::Primary);
-        let ConnectionKind::Redis(profile) = &app.connection_manager.draft.as_ref().unwrap().connection else { panic!() };
+        manager_click(
+            &ctx,
+            &mut app,
+            painted_text(&output, "Require TLS (unverified)").unwrap(),
+            egui::PointerButton::Primary,
+        );
+        let ConnectionKind::Redis(profile) =
+            &app.connection_manager.draft.as_ref().unwrap().connection
+        else {
+            panic!()
+        };
         assert!(profile.verify_tls);
         assert!(profile.sentinel.as_ref().unwrap().tls);
         assert!(!profile.sentinel.as_ref().unwrap().verify_tls);
-        app.connection_manager.apply_probe_event(ProbeEvent::Finished);
-        assert_eq!(app.connection_manager.probe_message.as_deref(), Some("Connection test succeeded · Primary TLS: Verify full · Sentinel TLS: Require TLS (unverified)"));
+        app.connection_manager
+            .apply_probe_event(ProbeEvent::Finished);
+        assert_eq!(
+            app.connection_manager.probe_message.as_deref(),
+            Some(
+                "Connection test succeeded · Primary TLS: Verify full · Sentinel TLS: Require TLS (unverified)"
+            )
+        );
     }
 
     #[test]
@@ -2091,25 +3381,54 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = app();
         app.connections = true;
-        app.connection_manager.draft = Some(Profile::draft("PostgreSQL".into(), ConnectionKind::Postgres(PostgresProfile::default())));
-        for _ in 0..3 { manager_frame(&ctx, &mut app, vec![]); }
+        app.connection_manager.draft = Some(Profile::draft(
+            "PostgreSQL".into(),
+            ConnectionKind::Postgres(PostgresProfile::default()),
+        ));
+        for _ in 0..3 {
+            manager_frame(&ctx, &mut app, vec![]);
+        }
         let output = manager_frame(&ctx, &mut app, vec![]);
         let position = painted_text(&output, "Verify full").unwrap();
         manager_click(&ctx, &mut app, position, egui::PointerButton::Primary);
         let output = manager_frame(&ctx, &mut app, vec![]);
-        for mode in PostgresTlsMode::ALL { assert!(painted_text(&output, &format!("{}\n{}", mode.label(), mode.description())).is_some()); }
-        let position = painted_text(&output, &format!("Require\n{}", PostgresTlsMode::Require.description())).unwrap();
+        for mode in PostgresTlsMode::ALL {
+            assert!(
+                painted_text(
+                    &output,
+                    &format!("{}\n{}", mode.label(), mode.description())
+                )
+                .is_some()
+            );
+        }
+        let position = painted_text(
+            &output,
+            &format!("Require\n{}", PostgresTlsMode::Require.description()),
+        )
+        .unwrap();
         manager_click(&ctx, &mut app, position, egui::PointerButton::Primary);
         let output = manager_frame(&ctx, &mut app, vec![]);
         assert!(painted_text(&output, PostgresTlsMode::Require.description()).is_some());
-        let ConnectionKind::Postgres(profile) = &app.connection_manager.draft.as_ref().unwrap().connection else { panic!() };
+        let ConnectionKind::Postgres(profile) =
+            &app.connection_manager.draft.as_ref().unwrap().connection
+        else {
+            panic!()
+        };
         assert_eq!(profile.tls, PostgresTlsMode::Require);
         for mode in PostgresTlsMode::ALL {
-            let ConnectionKind::Postgres(profile) = &mut app.connection_manager.draft.as_mut().unwrap().connection else { panic!() };
+            let ConnectionKind::Postgres(profile) =
+                &mut app.connection_manager.draft.as_mut().unwrap().connection
+            else {
+                panic!()
+            };
             profile.tls = mode;
             app.connection_manager.probe_message = None;
-            app.connection_manager.apply_probe_event(ProbeEvent::Finished);
-            assert_eq!(app.connection_manager.probe_message.as_deref(), Some(format!("Connection test succeeded · TLS mode: {}", mode.label()).as_str()));
+            app.connection_manager
+                .apply_probe_event(ProbeEvent::Finished);
+            assert_eq!(
+                app.connection_manager.probe_message.as_deref(),
+                Some(format!("Connection test succeeded · TLS mode: {}", mode.label()).as_str())
+            );
         }
     }
 
@@ -2117,18 +3436,39 @@ mod tests {
     fn connection_test_summary_distinguishes_tls_and_preserves_failures() {
         for tls in [false, true] {
             for kind in [
-                ConnectionKind::Mysql(crate::connection_profiles::MysqlProfile { tls, ..Default::default() }),
-                ConnectionKind::MariaDb(crate::connection_profiles::MysqlProfile { tls, ..Default::default() }),
-
+                ConnectionKind::Mysql(crate::connection_profiles::MysqlProfile {
+                    tls,
+                    ..Default::default()
+                }),
+                ConnectionKind::MariaDb(crate::connection_profiles::MysqlProfile {
+                    tls,
+                    ..Default::default()
+                }),
             ] {
-                let mut manager = Manager { draft: Some(Profile::draft("Test".into(), kind)), ..Default::default() };
+                let mut manager = Manager {
+                    draft: Some(Profile::draft("Test".into(), kind)),
+                    ..Default::default()
+                };
                 manager.apply_probe_event(ProbeEvent::Success(vec![ProbeField::Host]));
                 manager.apply_probe_event(ProbeEvent::Finished);
-                assert_eq!(manager.probe_message.as_deref(), Some(if tls { "Connection test succeeded · TLS verified" } else { "Connection test succeeded · Database TLS disabled" }));
+                assert_eq!(
+                    manager.probe_message.as_deref(),
+                    Some(if tls {
+                        "Connection test succeeded · TLS verified"
+                    } else {
+                        "Connection test succeeded · Database TLS disabled"
+                    })
+                );
                 manager.probe_message = None;
-                manager.apply_probe_event(ProbeEvent::Failed(vec![ProbeField::Tls], "Certificate rejected".into()));
+                manager.apply_probe_event(ProbeEvent::Failed(
+                    vec![ProbeField::Tls],
+                    "Certificate rejected".into(),
+                ));
                 manager.apply_probe_event(ProbeEvent::Finished);
-                assert_eq!(manager.probe_message.as_deref(), Some("Certificate rejected"));
+                assert_eq!(
+                    manager.probe_message.as_deref(),
+                    Some("Certificate rejected")
+                );
             }
         }
     }
@@ -2139,9 +3479,16 @@ mod tests {
             let mut app = app();
             app.connection_action(Action::NewMysql(maria)).unwrap();
             let draft = app.connection_manager.draft.as_mut().unwrap();
-            draft.name = if maria { "MariaDB fixture" } else { "MySQL fixture" }.into();
+            draft.name = if maria {
+                "MariaDB fixture"
+            } else {
+                "MySQL fixture"
+            }
+            .into();
             let config = match &mut draft.connection {
-                ConnectionKind::Mysql(config) | ConnectionKind::MariaDb(config) => config,
+                ConnectionKind::Mysql(config)
+                | ConnectionKind::MariaDb(config)
+                | ConnectionKind::SingleStore(config) => config,
                 _ => panic!("MySQL-compatible profile expected"),
             };
             config.host = "127.0.0.1".into();
@@ -2151,13 +3498,19 @@ mod tests {
             app.connection_action(Action::Save(true)).unwrap();
             let requests = app.take_window_requests();
             assert_eq!(requests.len(), 1);
-            assert!(matches!(&requests[0].connection, crate::session_windows::WindowConnection::Mysql(config)
-                if config.password == "MYSQL_WINDOW_SECRET" && config.database == "rustable_test"));
+            assert!(
+                matches!(&requests[0].connection, crate::session_windows::WindowConnection::Mysql(config)
+                if config.password == "MYSQL_WINDOW_SECRET" && config.database == "rustable_test")
+            );
             let json = serde_json::to_string(&app.prefs.saved_connections).unwrap();
             assert!(!json.contains("MYSQL_WINDOW_SECRET"));
-            let restored: crate::connection_profiles::ConnectionProfiles = serde_json::from_str(&json).unwrap();
+            let restored: crate::connection_profiles::ConnectionProfiles =
+                serde_json::from_str(&json).unwrap();
             assert_eq!(restored.profiles.len(), 1);
-            assert_eq!(restored.profiles[0].connection, app.prefs.saved_connections.profiles[0].connection);
+            assert_eq!(
+                restored.profiles[0].connection,
+                app.prefs.saved_connections.profiles[0].connection
+            );
             assert!(app.pending.is_none());
         }
     }
@@ -2188,13 +3541,21 @@ mod tests {
             let mut samples = Vec::new();
             for frame in 0..180 {
                 let start = std::time::Instant::now();
-                let output = ctx.run(egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 760.0))),
-                    time: Some(frame as f64 / 120.0 + if frame >= 100 { 30.0 } else { 0.0 }),
-                    ..Default::default()
-                }, |ctx| app.connection_delete_confirmation(ctx));
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 760.0),
+                        )),
+                        time: Some(frame as f64 / 120.0 + if frame >= 100 { 30.0 } else { 0.0 }),
+                        ..Default::default()
+                    },
+                    |ctx| app.connection_delete_confirmation(ctx),
+                );
                 let _ = ctx.tessellate(output.shapes, output.pixels_per_point);
-                if frame >= 20 { samples.push(start.elapsed().as_secs_f64() * 1000.0); }
+                if frame >= 20 {
+                    samples.push(start.elapsed().as_secs_f64() * 1000.0);
+                }
             }
             assert!(app.prefs.saved_connections.profile(id).is_some());
             samples.sort_by(f64::total_cmp);
@@ -2212,20 +3573,38 @@ mod tests {
         app.connection_manager.draft.as_mut().unwrap().name = "Unsaved name".into();
         app.connection_action(Action::RequestDelete(id)).unwrap();
         assert!(app.prefs.saved_connections.profile(id).is_some());
-        assert!(!app.connection_manager.credential_pending.iter().any(|pending| matches!(pending.kind, CredentialKind::Delete)));
+        assert!(
+            !app.connection_manager
+                .credential_pending
+                .iter()
+                .any(|pending| matches!(pending.kind, CredentialKind::Delete))
+        );
         let ctx = egui::Context::default();
         for frame in 0..3 {
-            let _ = ctx.run(egui::RawInput {
-                events: if frame == 2 { vec![egui::Event::Key {
-                    key: egui::Key::Escape, physical_key: None, pressed: true,
-                    repeat: false, modifiers: egui::Modifiers::NONE,
-                }] } else { vec![] },
-                ..Default::default()
-            }, |ctx| app.connection_delete_confirmation(ctx));
+            let _ = ctx.run(
+                egui::RawInput {
+                    events: if frame == 2 {
+                        vec![egui::Event::Key {
+                            key: egui::Key::Escape,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        }]
+                    } else {
+                        vec![]
+                    },
+                    ..Default::default()
+                },
+                |ctx| app.connection_delete_confirmation(ctx),
+            );
         }
         assert!(app.connection_manager.pending_delete.is_none());
         assert!(app.prefs.saved_connections.profile(id).is_some());
-        assert_eq!(app.connection_manager.draft.as_ref().unwrap().name, "Unsaved name");
+        assert_eq!(
+            app.connection_manager.draft.as_ref().unwrap().name,
+            "Unsaved name"
+        );
         app.resolve_connection_delete(true);
         assert!(app.prefs.saved_connections.profile(id).is_some());
         app.connection_action(Action::RequestDelete(id)).unwrap();
@@ -2239,25 +3618,62 @@ mod tests {
         for width in [300.0, 700.0] {
             let ctx = egui::Context::default();
             let render = |status: Option<FieldStatus>| {
-                ctx.data_mut(|data| data.insert_temp(egui::Id::new("connection-probe-status"),
-                    status.map(|status| vec![(ProbeField::Host, status)]).unwrap_or_default()));
+                ctx.data_mut(|data| {
+                    data.insert_temp(
+                        egui::Id::new("connection-probe-status"),
+                        status
+                            .map(|status| vec![(ProbeField::Host, status)])
+                            .unwrap_or_default(),
+                    )
+                });
                 ctx.run(egui::RawInput::default(), |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         ui.set_max_width(width);
-                        form_text(ui, "Host", &mut "localhost".to_owned(), false, Some(ProbeField::Host));
+                        form_text(
+                            ui,
+                            "Host",
+                            &mut "localhost".to_owned(),
+                            false,
+                            Some(ProbeField::Host),
+                        );
                     });
                 })
             };
-            let input_rect = |output: &egui::FullOutput, fill| output.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Rect(rect) if rect.fill == fill => Some(rect.rect), _ => None,
-            }).unwrap();
+            let input_rect = |output: &egui::FullOutput, fill| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Rect(rect) if rect.fill == fill => Some(rect.rect),
+                        _ => None,
+                    })
+                    .unwrap()
+            };
             for dark in [false, true] {
-                ctx.set_visuals(if dark { egui::Visuals::dark() } else { egui::Visuals::light() });
+                ctx.set_visuals(if dark {
+                    egui::Visuals::dark()
+                } else {
+                    egui::Visuals::light()
+                });
                 let plain = render(None);
                 let rect = input_rect(&plain, ctx.style().visuals.extreme_bg_color);
                 for (status, fill) in [
-                    (FieldStatus::Success, if dark { Color32::from_rgb(31, 55, 41) } else { Color32::from_rgb(231, 245, 235) }),
-                    (FieldStatus::Failed("Connection refused".into()), if dark { Color32::from_rgb(65, 35, 39) } else { Color32::from_rgb(253, 234, 234) }),
+                    (
+                        FieldStatus::Success,
+                        if dark {
+                            Color32::from_rgb(31, 55, 41)
+                        } else {
+                            Color32::from_rgb(231, 245, 235)
+                        },
+                    ),
+                    (
+                        FieldStatus::Failed("Connection refused".into()),
+                        if dark {
+                            Color32::from_rgb(65, 35, 39)
+                        } else {
+                            Color32::from_rgb(253, 234, 234)
+                        },
+                    ),
                 ] {
                     assert_eq!(input_rect(&render(Some(status)), fill), rect);
                 }
@@ -2346,34 +3762,72 @@ mod tests {
     #[test]
     fn sentinel_keychain_failures_only_disable_the_failed_credential_scope() {
         use crate::credential_store::{Backend, MemoryBackend};
-        struct SelectiveFailure { inner: MemoryBackend, fail_sentinel: bool }
+        struct SelectiveFailure {
+            inner: MemoryBackend,
+            fail_sentinel: bool,
+        }
         impl Backend for SelectiveFailure {
-            fn read(&self, account: &str) -> Result<Option<String>, String> { self.inner.read(account) }
-            fn write(&self, account: &str, password: &str) -> Result<(), String> {
-                if account.contains("-redis-sentinel-") == self.fail_sentinel { Err("simulated secure-store failure".into()) }
-                else { self.inner.write(account, password) }
+            fn read(&self, account: &str) -> Result<Option<String>, String> {
+                self.inner.read(account)
             }
-            fn delete(&self, account: &str) -> Result<(), String> { self.inner.delete(account) }
+            fn write(&self, account: &str, password: &str) -> Result<(), String> {
+                if account.contains("-redis-sentinel-") == self.fail_sentinel {
+                    Err("simulated secure-store failure".into())
+                } else {
+                    self.inner.write(account, password)
+                }
+            }
+            fn delete(&self, account: &str) -> Result<(), String> {
+                self.inner.delete(account)
+            }
         }
         for fail_sentinel in [false, true] {
             let mut app = app();
-            app.connection_manager.credentials = Some(CredentialWorker::with_backend(std::sync::Arc::new(SelectiveFailure { inner: MemoryBackend::default(), fail_sentinel })));
+            app.connection_manager.credentials = Some(CredentialWorker::with_backend(
+                std::sync::Arc::new(SelectiveFailure {
+                    inner: MemoryBackend::default(),
+                    fail_sentinel,
+                }),
+            ));
             app.connection_action(Action::NewRedis).unwrap();
             let profile = app.connection_manager.draft.as_mut().unwrap();
             profile.name = "Scoped failure".into();
-            let ConnectionKind::Redis(settings) = &mut profile.connection else { panic!() };
+            let ConnectionKind::Redis(settings) = &mut profile.connection else {
+                panic!()
+            };
             settings.sentinel = Some(Default::default());
             app.connection_manager.password = "DATA_ONLY_IN_MEMORY_ON_FAILURE".into();
             app.connection_manager.sentinel_password = "SENTINEL_ONLY_IN_MEMORY_ON_FAILURE".into();
             app.connection_action(Action::Save(false)).unwrap();
             settle_credentials(&mut app);
             let profile = app.connection_manager.draft.as_ref().unwrap();
-            assert_eq!(remembers(profile, CredentialPurpose::Database), fail_sentinel);
-            assert_eq!(remembers(profile, CredentialPurpose::RedisSentinel), !fail_sentinel);
-            assert_eq!(app.prefs.saved_connections.profile(profile.id), Some(profile));
-            assert_eq!(app.connection_manager.password, "DATA_ONLY_IN_MEMORY_ON_FAILURE");
-            assert_eq!(app.connection_manager.sentinel_password, "SENTINEL_ONLY_IN_MEMORY_ON_FAILURE");
-            assert!(app.connection_manager.error.as_ref().unwrap().contains("session-only"));
+            assert_eq!(
+                remembers(profile, CredentialPurpose::Database),
+                fail_sentinel
+            );
+            assert_eq!(
+                remembers(profile, CredentialPurpose::RedisSentinel),
+                !fail_sentinel
+            );
+            assert_eq!(
+                app.prefs.saved_connections.profile(profile.id),
+                Some(profile)
+            );
+            assert_eq!(
+                app.connection_manager.password,
+                "DATA_ONLY_IN_MEMORY_ON_FAILURE"
+            );
+            assert_eq!(
+                app.connection_manager.sentinel_password,
+                "SENTINEL_ONLY_IN_MEMORY_ON_FAILURE"
+            );
+            assert!(
+                app.connection_manager
+                    .error
+                    .as_ref()
+                    .unwrap()
+                    .contains("session-only")
+            );
             assert!(app.connection_manager.saved_feedback.is_none());
         }
     }
@@ -2386,7 +3840,9 @@ mod tests {
         app.connection_action(Action::NewRedis).unwrap();
         let profile = app.connection_manager.draft.as_mut().unwrap();
         profile.name = "Sentinel profile".into();
-        let ConnectionKind::Redis(settings) = &mut profile.connection else { panic!() };
+        let ConnectionKind::Redis(settings) = &mut profile.connection else {
+            panic!()
+        };
         settings.sentinel = Some(Default::default());
         app.connection_manager.password = "REDIS_DATA_SECRET_A".into();
         app.connection_manager.sentinel_password = "SENTINEL_SECRET_A".into();
@@ -2402,10 +3858,20 @@ mod tests {
         app.connection_manager.sentinel_password_revision += 1;
         settle_credentials(&mut app);
         assert_eq!(app.connection_manager.password, "REDIS_DATA_SECRET_A");
-        assert_eq!(app.connection_manager.sentinel_password, "SENTINEL_TYPED_SECRET");
+        assert_eq!(
+            app.connection_manager.sentinel_password,
+            "SENTINEL_TYPED_SECRET"
+        );
         app.connection_action(Action::OpenWindow).unwrap();
         settle_credentials(&mut app);
-        let crate::session_windows::WindowConnection::Redis { password, sentinel_password, .. } = &app.window_requests.last().unwrap().connection else { panic!() };
+        let crate::session_windows::WindowConnection::Redis {
+            password,
+            sentinel_password,
+            ..
+        } = &app.window_requests.last().unwrap().connection
+        else {
+            panic!()
+        };
         assert_eq!(password, "REDIS_DATA_SECRET_A");
         assert_eq!(sentinel_password, "SENTINEL_TYPED_SECRET");
         let mut storage = Storage::default();
@@ -2417,14 +3883,29 @@ mod tests {
         assert!(!remembers(copied, CredentialPurpose::RedisSentinel));
         app.connection_action(Action::Delete(id)).unwrap();
         settle_credentials(&mut app);
-        assert!(backend.read(&format!("connection-{}-password", id.0)).unwrap().is_none());
-        assert!(backend.read(&format!("connection-{}-redis-sentinel-password", id.0)).unwrap().is_none());
+        assert!(
+            backend
+                .read(&format!("connection-{}-password", id.0))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            backend
+                .read(&format!("connection-{}-redis-sentinel-password", id.0))
+                .unwrap()
+                .is_none()
+        );
         assert!(app.connection_manager.password.is_empty());
         assert!(app.connection_manager.sentinel_password.is_empty());
     }
     #[test]
     fn saving_automatically_remembers_and_updates_password_without_serializing_it() {
-        for action in [Action::New(true), Action::NewMysql(false), Action::NewMysql(true), Action::NewRedis] {
+        for action in [
+            Action::New(true),
+            Action::NewMysql(false),
+            Action::NewMysql(true),
+            Action::NewRedis,
+        ] {
             let mut app = app();
             app.connection_action(action).unwrap();
             app.connection_manager.draft.as_mut().unwrap().name = "Secure profile".into();
@@ -2517,7 +3998,11 @@ mod tests {
         app.connection_manager
             .queue_credential(id, CredentialOperation::Delete);
         settle_credentials(&mut app);
-        assert!(app.connection_manager.credential_delete_retry.contains(&(id, CredentialPurpose::Database)));
+        assert!(
+            app.connection_manager
+                .credential_delete_retry
+                .contains(&(id, CredentialPurpose::Database))
+        );
         app.connection_action(Action::Save(false)).unwrap();
         assert!(
             app.connection_manager
@@ -2585,7 +4070,11 @@ mod tests {
             "Test".into(),
             ConnectionKind::Postgres(PostgresProfile::default()),
         ));
-        manager.probe_snapshot = Some((manager.draft.clone().unwrap(), manager.password.clone(), manager.sentinel_password.clone()));
+        manager.probe_snapshot = Some((
+            manager.draft.clone().unwrap(),
+            manager.password.clone(),
+            manager.sentinel_password.clone(),
+        ));
         manager.apply_probe_event(ProbeEvent::Success(vec![
             ProbeField::SshHost,
             ProbeField::SshIdentity,
@@ -2730,11 +4219,15 @@ mod tests {
             app.connection_action(Action::New(false)).unwrap();
             let draft = app.connection_manager.draft.as_mut().unwrap();
             draft.name = "Double click fixture".into();
-            draft.connection = ConnectionKind::SQLite { path: PathBuf::from(":memory:") };
+            draft.connection = ConnectionKind::SQLite {
+                path: PathBuf::from(":memory:"),
+            };
             app.connection_action(Action::Save(false)).unwrap();
             let id = app.connection_manager.draft.as_ref().unwrap().id;
             app.connections = true;
-            if filtering { app.connection_manager.search = "Double click".into(); }
+            if filtering {
+                app.connection_manager.search = "Double click".into();
+            }
             manager_frame(&ctx, &mut app, vec![]);
             let output = manager_frame(&ctx, &mut app, vec![]);
             let pos = painted_text(&output, "Double click fixture").unwrap();
@@ -2757,13 +4250,19 @@ mod tests {
                     app.connection_action(Action::New(false)).unwrap();
                     let draft = app.connection_manager.draft.as_mut().unwrap();
                     draft.name = name.into();
-                    draft.connection = ConnectionKind::SQLite { path: PathBuf::from(":memory:") };
+                    draft.connection = ConnectionKind::SQLite {
+                        path: PathBuf::from(":memory:"),
+                    };
                     app.connection_action(Action::Save(false)).unwrap();
                     ids.push(app.connection_manager.draft.as_ref().unwrap().id);
                 }
                 app.connections = true;
-                if filtering { app.connection_manager.search = "Native".into(); }
-                if dirty { app.connection_manager.draft.as_mut().unwrap().name = "Unsaved changes".into(); }
+                if filtering {
+                    app.connection_manager.search = "Native".into();
+                }
+                if dirty {
+                    app.connection_manager.draft.as_mut().unwrap().name = "Unsaved changes".into();
+                }
                 manager_frame(&ctx, &mut app, vec![]);
                 let output = manager_frame(&ctx, &mut app, vec![]);
                 let pos = painted_text(&output, "Native first").unwrap();
@@ -2771,14 +4270,22 @@ mod tests {
                 for count in [1, 2] {
                     for pressed in [true, false] {
                         events.push(egui::Event::PointerClickCount(count));
-                        events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+                        events.push(egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        });
                     }
                 }
                 manager_frame(&ctx, &mut app, events);
                 if dirty {
                     assert!(app.window_requests.is_empty());
                     assert_eq!(app.connection_manager.draft.as_ref().unwrap().id, ids[1]);
-                    assert_eq!(app.connection_manager.draft.as_ref().unwrap().name, "Unsaved changes");
+                    assert_eq!(
+                        app.connection_manager.draft.as_ref().unwrap().name,
+                        "Unsaved changes"
+                    );
                 } else {
                     assert_eq!(app.window_requests.len(), 1);
                     assert_eq!(app.window_requests[0].identity.as_ref().unwrap().id, ids[0]);
@@ -2798,7 +4305,10 @@ mod tests {
         assert!(painted_text(&output, "Ungrouped").is_none());
         let sqlite = painted_text(&output, "SQLite").unwrap();
         manager_click(&ctx, &mut app, sqlite, egui::PointerButton::Primary);
-        assert!(matches!(app.connection_manager.draft.as_ref().unwrap().connection, ConnectionKind::SQLite { .. }));
+        assert!(matches!(
+            app.connection_manager.draft.as_ref().unwrap().connection,
+            ConnectionKind::SQLite { .. }
+        ));
         let output = manager_frame(&ctx, &mut app, vec![]);
         assert!(painted_text(&output, "Welcome to Rustable").is_none());
     }
@@ -2815,15 +4325,41 @@ mod tests {
         assert_eq!(app.prefs.saved_connections.groups.len(), 1);
         let id = app.prefs.saved_connections.groups[0].id;
         manager_frame(&ctx, &mut app, vec![]);
-        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new(("rename-connection-group", id.0)))));
+        assert!(
+            ctx.memory(|memory| memory.has_focus(egui::Id::new(("rename-connection-group", id.0))))
+        );
         manager_frame(&ctx, &mut app, vec![egui::Event::Text("Production".into())]);
-        manager_frame(&ctx, &mut app, vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }]);
+        manager_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
         assert_eq!(app.prefs.saved_connections.groups[0].name, "Production");
         assert!(app.connection_manager.rename_group.is_none());
         app.connection_action(Action::AddGroup).unwrap();
         manager_frame(&ctx, &mut app, vec![]);
-        manager_frame(&ctx, &mut app, vec![egui::Event::Text("Discard this name".into())]);
-        manager_frame(&ctx, &mut app, vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }]);
+        manager_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Text("Discard this name".into())],
+        );
+        manager_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
         assert_eq!(app.prefs.saved_connections.groups[1].name, "New group");
         assert!(app.connection_manager.rename_group.is_none());
     }
@@ -2839,10 +4375,17 @@ mod tests {
         manager_frame(&ctx, &mut app, vec![]);
         let enter = |app: &mut Rustable| {
             ctx.memory_mut(|m| m.request_focus(egui::Id::new("connection-search")));
-            manager_frame(&ctx, app, vec![egui::Event::Key {
-                key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            }]);
+            manager_frame(
+                &ctx,
+                app,
+                vec![egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
         };
         app.connection_manager.search = "no matching profile".into();
         enter(&mut app);
@@ -2854,15 +4397,26 @@ mod tests {
         app.connection_manager.collapsed_groups.clear();
         app.connection_manager.draft.as_mut().unwrap().name.clear();
         enter(&mut app);
-        assert!(app.window_requests.is_empty(), "invalid forms cannot connect");
+        assert!(
+            app.window_requests.is_empty(),
+            "invalid forms cannot connect"
+        );
         app.connection_manager.draft.as_mut().unwrap().name = "Keyboard connect".into();
         app.connection_manager.search = "Keyboard".into();
-        app.connection_manager.credential_pending.push(CredentialPending {
-            token: 0, id, purpose: CredentialPurpose::Database, generation: app.connection_manager.generation,
-            kind: CredentialKind::Read(app.connection_manager.password_revision),
-        });
+        app.connection_manager
+            .credential_pending
+            .push(CredentialPending {
+                token: 0,
+                id,
+                purpose: CredentialPurpose::Database,
+                generation: app.connection_manager.generation,
+                kind: CredentialKind::Read(app.connection_manager.password_revision),
+            });
         enter(&mut app);
-        assert!(app.window_requests.is_empty(), "wait for pending saved password");
+        assert!(
+            app.window_requests.is_empty(),
+            "wait for pending saved password"
+        );
         app.connection_manager.credential_pending.clear();
         enter(&mut app);
         assert_eq!(app.window_requests.len(), 1);
@@ -2873,23 +4427,42 @@ mod tests {
     fn restored_connection_keyboard_order_respects_groups_collapse_and_search() {
         let ctx = egui::Context::default();
         let mut app = app();
-        let a = app.prefs.saved_connections.add_group("First group".into()).unwrap();
-        let b = app.prefs.saved_connections.add_group("Second group".into()).unwrap();
+        let a = app
+            .prefs
+            .saved_connections
+            .add_group("First group".into())
+            .unwrap();
+        let b = app
+            .prefs
+            .saved_connections
+            .add_group("Second group".into())
+            .unwrap();
         let mut ids = Vec::new();
         // Storage insertion order deliberately differs from display group order.
         for group in [Some(b), None, Some(a)] {
-            let mut profile = Profile::draft("Same name".into(), ConnectionKind::Postgres(PostgresProfile::default()));
+            let mut profile = Profile::draft(
+                "Same name".into(),
+                ConnectionKind::Postgres(PostgresProfile::default()),
+            );
             profile.group = group;
             ids.push(app.prefs.saved_connections.add_profile(profile).unwrap());
         }
-        app.prefs.saved_connections = serde_json::from_str(
-            &serde_json::to_string(&app.prefs.saved_connections).unwrap()).unwrap();
+        app.prefs.saved_connections =
+            serde_json::from_str(&serde_json::to_string(&app.prefs.saved_connections).unwrap())
+                .unwrap();
         app.connections = true;
         manager_frame(&ctx, &mut app, vec![]);
         ctx.memory_mut(|m| m.request_focus(egui::Id::new("connection-search")));
         manager_frame(&ctx, &mut app, vec![]);
-        let down = || vec![egui::Event::Key { key: egui::Key::ArrowDown, physical_key: None,
-            pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }];
+        let down = || {
+            vec![egui::Event::Key {
+                key: egui::Key::ArrowDown,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]
+        };
         for expected in [ids[1], ids[2], ids[0]] {
             manager_frame(&ctx, &mut app, down());
             assert_eq!(app.connection_manager.draft.as_ref().unwrap().id, expected);
@@ -2927,10 +4500,13 @@ mod tests {
             output.shapes.iter().any(|clipped| {
                 if let egui::Shape::Text(text) = &clipped.shape {
                     let center = text.pos + text.galley.size() * 0.5;
-                    text.galley.text() == label && center.x < 400.0
+                    text.galley.text() == label
+                        && center.x < 400.0
                         && clipped.clip_rect.contains(center)
                         && (0.0..900.0).contains(&center.y)
-                } else { false }
+                } else {
+                    false
+                }
             })
         };
         let initial = manager_frame(&ctx, &mut app, vec![]);
@@ -2938,16 +4514,28 @@ mod tests {
         ctx.memory_mut(|m| m.request_focus(egui::Id::new("connection-search")));
         manager_frame(&ctx, &mut app, vec![]);
         for id in &ids {
-            manager_frame(&ctx, &mut app, vec![egui::Event::Key {
-                key: egui::Key::ArrowDown, physical_key: None, pressed: true,
-                repeat: false, modifiers: egui::Modifiers::NONE,
-            }]);
+            manager_frame(
+                &ctx,
+                &mut app,
+                vec![egui::Event::Key {
+                    key: egui::Key::ArrowDown,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
             assert_eq!(app.connection_manager.draft.as_ref().unwrap().id, *id);
         }
         // Scroll animation is advanced by rendered frames, not wall-clock sleeps.
         let mut output = manager_frame(&ctx, &mut app, vec![]);
-        for _ in 0..60 { output = manager_frame(&ctx, &mut app, vec![]); }
-        assert!(visible(&output, "Last connection"), "selected list row must be inside its clipped viewport");
+        for _ in 0..60 {
+            output = manager_frame(&ctx, &mut app, vec![]);
+        }
+        assert!(
+            visible(&output, "Last connection"),
+            "selected list row must be inside its clipped viewport"
+        );
         assert!(ctx.memory(|m| m.has_focus(egui::Id::new("connection-search"))));
         assert!(app.window_requests.is_empty());
     }
@@ -2967,7 +4555,15 @@ mod tests {
         manager_frame(&ctx, &mut app, vec![]);
         ctx.memory_mut(|m| m.request_focus(egui::Id::new("connection-search")));
         manager_frame(&ctx, &mut app, vec![]);
-        let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }];
+        let key = |key| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]
+        };
         manager_frame(&ctx, &mut app, key(egui::Key::ArrowDown));
         assert_eq!(app.connection_manager.draft.as_ref().unwrap().id, ids[0]);
         manager_frame(&ctx, &mut app, key(egui::Key::ArrowDown));
@@ -2981,8 +4577,17 @@ mod tests {
         app.connection_manager.search.clear();
         manager_frame(&ctx, &mut app, key(egui::Key::ArrowUp));
         assert_eq!(app.connection_manager.draft.as_ref().unwrap().id, ids[2]);
-        assert_eq!(app.connection_manager.draft.as_ref().unwrap().name, "Unsaved");
-        assert!(app.connection_manager.error.as_ref().unwrap().contains("Save or discard"));
+        assert_eq!(
+            app.connection_manager.draft.as_ref().unwrap().name,
+            "Unsaved"
+        );
+        assert!(
+            app.connection_manager
+                .error
+                .as_ref()
+                .unwrap()
+                .contains("Save or discard")
+        );
         assert!(app.window_requests.is_empty());
         assert!(ctx.memory(|m| m.has_focus(egui::Id::new("connection-search"))));
     }
@@ -2996,31 +4601,63 @@ mod tests {
         app.connections = true;
         manager_frame(&ctx, &mut app, vec![]);
         ctx.memory_mut(|m| m.request_focus(egui::Id::new("connection-search")));
-        manager_frame(&ctx, &mut app, vec![egui::Event::Key {
-            key: egui::Key::F10, physical_key: None, pressed: true,
-            repeat: false, modifiers: egui::Modifiers::SHIFT,
-        }]);
+        manager_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::F10,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::SHIFT,
+            }],
+        );
         let output = manager_frame(&ctx, &mut app, vec![]);
         assert!(painted_text(&output, "Move to group ⏵").is_some());
         assert!(painted_text(&output, "Duplicate").is_some());
         assert!(egui::Popup::is_any_open(&ctx));
         assert!(app.take_window_requests().is_empty());
-        manager_frame(&ctx, &mut app, vec![egui::Event::Key {
-            key: egui::Key::Escape, physical_key: None, pressed: true,
-            repeat: false, modifiers: egui::Modifiers::NONE,
-        }]);
+        manager_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
         assert!(!egui::Popup::is_any_open(&ctx));
         ctx.memory_mut(|m| m.request_focus(egui::Id::new("connection-search")));
-        manager_frame(&ctx, &mut app, vec![egui::Event::Key {
-            key: egui::Key::F10, physical_key: None, pressed: true,
-            repeat: false, modifiers: egui::Modifiers::SHIFT,
-        }]);
+        manager_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::F10,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::SHIFT,
+            }],
+        );
         manager_frame(&ctx, &mut app, vec![]);
-        manager_frame(&ctx, &mut app, vec![egui::Event::Key {
-            key: egui::Key::Enter, physical_key: None, pressed: true,
-            repeat: false, modifiers: egui::Modifiers::NONE,
-        }]);
-        assert_eq!(app.prefs.saved_connections.profiles.len(), 2, "Enter must activate the focused Duplicate action");
+        manager_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert_eq!(
+            app.prefs.saved_connections.profiles.len(),
+            2,
+            "Enter must activate the focused Duplicate action"
+        );
         assert!(app.take_window_requests().is_empty());
     }
 
@@ -3028,8 +4665,15 @@ mod tests {
     fn keyboard_menu_can_move_profile_to_another_group() {
         let ctx = egui::Context::default();
         let mut app = app();
-        app.prefs.saved_connections.add_group("First destination".into()).unwrap();
-        let group = app.prefs.saved_connections.add_group("Destination".into()).unwrap();
+        app.prefs
+            .saved_connections
+            .add_group("First destination".into())
+            .unwrap();
+        let group = app
+            .prefs
+            .saved_connections
+            .add_group("Destination".into())
+            .unwrap();
         app.connection_action(Action::New(true)).unwrap();
         app.connection_manager.draft.as_mut().unwrap().name = "Keyboard move".into();
         app.connection_action(Action::Save(false)).unwrap();
@@ -3037,14 +4681,29 @@ mod tests {
         app.connections = true;
         manager_frame(&ctx, &mut app, vec![]);
         ctx.memory_mut(|m| m.request_focus(egui::Id::new("connection-search")));
-        let key = |key, modifiers| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }];
+        let key = |key, modifiers| {
+            vec![egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }]
+        };
         manager_frame(&ctx, &mut app, key(egui::Key::F10, egui::Modifiers::SHIFT));
         manager_frame(&ctx, &mut app, vec![]);
         manager_frame(&ctx, &mut app, key(egui::Key::Enter, egui::Modifiers::NONE));
         manager_frame(&ctx, &mut app, vec![]);
-        manager_frame(&ctx, &mut app, key(egui::Key::ArrowDown, egui::Modifiers::NONE));
+        manager_frame(
+            &ctx,
+            &mut app,
+            key(egui::Key::ArrowDown, egui::Modifiers::NONE),
+        );
         manager_frame(&ctx, &mut app, key(egui::Key::Enter, egui::Modifiers::NONE));
-        assert_eq!(app.prefs.saved_connections.profile(id).unwrap().group, Some(group));
+        assert_eq!(
+            app.prefs.saved_connections.profile(id).unwrap().group,
+            Some(group)
+        );
         assert_eq!(app.prefs.saved_connections.profiles.len(), 1);
         assert!(app.take_window_requests().is_empty());
     }
@@ -3053,8 +4712,16 @@ mod tests {
     fn context_menu_moves_preserve_profiles_without_connecting() {
         let ctx = egui::Context::default();
         let mut app = app();
-        let first = app.prefs.saved_connections.add_group("First group".into()).unwrap();
-        let second = app.prefs.saved_connections.add_group("Second group".into()).unwrap();
+        let first = app
+            .prefs
+            .saved_connections
+            .add_group("First group".into())
+            .unwrap();
+        let second = app
+            .prefs
+            .saved_connections
+            .add_group("Second group".into())
+            .unwrap();
         let mut ids = Vec::new();
         for name in ["First profile", "Second profile"] {
             app.connection_action(Action::New(true)).unwrap();
@@ -3076,7 +4743,14 @@ mod tests {
             manager_click(&ctx, &mut app, down, egui::PointerButton::Primary);
         }
         assert_eq!(app.prefs.saved_connections.groups[0].id, second);
-        assert_eq!(app.prefs.saved_connections.in_group(Some(first)).map(|p| p.id).collect::<Vec<_>>(), [ids[1], ids[0]]);
+        assert_eq!(
+            app.prefs
+                .saved_connections
+                .in_group(Some(first))
+                .map(|p| p.id)
+                .collect::<Vec<_>>(),
+            [ids[1], ids[0]]
+        );
         let output = manager_frame(&ctx, &mut app, vec![]);
         let target = painted_text(&output, "First profile").unwrap();
         manager_click(&ctx, &mut app, target, egui::PointerButton::Secondary);
@@ -3088,10 +4762,15 @@ mod tests {
         output.shapes.reverse();
         let destination = painted_text(&output, "Ungrouped").unwrap();
         manager_click(&ctx, &mut app, destination, egui::PointerButton::Primary);
-        assert_eq!(app.prefs.saved_connections.profile(ids[0]).unwrap().group, None);
+        assert_eq!(
+            app.prefs.saved_connections.profile(ids[0]).unwrap().group,
+            None
+        );
         assert_eq!(app.prefs.saved_connections.profiles.len(), 2);
         assert!(app.take_window_requests().is_empty());
-        let restored: crate::connection_profiles::ConnectionProfiles = serde_json::from_str(&serde_json::to_string(&app.prefs.saved_connections).unwrap()).unwrap();
+        let restored: crate::connection_profiles::ConnectionProfiles =
+            serde_json::from_str(&serde_json::to_string(&app.prefs.saved_connections).unwrap())
+                .unwrap();
         assert_eq!(restored.groups[0].id, second);
         assert_eq!(restored.profile(ids[0]).unwrap().group, None);
     }
@@ -3118,7 +4797,10 @@ mod tests {
             let row = painted_text(&output, "Menu profile").unwrap();
             manager_click(&ctx, &mut app, row, egui::PointerButton::Secondary);
             let original_id = app.prefs.saved_connections.profiles[0].id;
-            assert_eq!(app.connection_manager.selection, Some(ListSelection::Profile(original_id)));
+            assert_eq!(
+                app.connection_manager.selection,
+                Some(ListSelection::Profile(original_id))
+            );
             let output = manager_frame(&ctx, &mut app, vec![]);
             let duplicate = painted_text(&output, "Duplicate")
                 .expect("secondary row click must expose Duplicate");
@@ -3131,10 +4813,20 @@ mod tests {
             let output = manager_frame(&ctx, &mut app, vec![]);
             let header = painted_text(&output, "Menu group").unwrap();
             manager_click(&ctx, &mut app, header, egui::PointerButton::Primary);
-            assert_eq!(app.connection_manager.selection, Some(ListSelection::Group(Some(group))));
-            assert!(!app.connection_manager.collapsed_groups.contains(&Some(group)));
+            assert_eq!(
+                app.connection_manager.selection,
+                Some(ListSelection::Group(Some(group)))
+            );
+            assert!(
+                !app.connection_manager
+                    .collapsed_groups
+                    .contains(&Some(group))
+            );
             manager_click(&ctx, &mut app, header, egui::PointerButton::Secondary);
-            assert_eq!(app.connection_manager.selection, Some(ListSelection::Group(Some(group))));
+            assert_eq!(
+                app.connection_manager.selection,
+                Some(ListSelection::Group(Some(group)))
+            );
             let output = manager_frame(&ctx, &mut app, vec![]);
             let rename = painted_text(&output, "Rename group")
                 .expect("secondary header click must expose Rename group");
@@ -3155,17 +4847,40 @@ mod tests {
             let mut app = app();
             app.connection_action(Action::NewRedis).unwrap();
             app.connections = true;
-            if let ConnectionKind::Redis(settings) = &mut app.connection_manager.draft.as_mut().unwrap().connection {
+            if let ConnectionKind::Redis(settings) =
+                &mut app.connection_manager.draft.as_mut().unwrap().connection
+            {
                 settings.cluster = true;
-                settings.cluster_seeds = (0..count).map(|index| crate::redis_settings::SentinelSeed { host: format!("seed-{index}.example.test"), port: 6379 + index as u16 }).collect();
+                settings.cluster_seeds = (0..count)
+                    .map(|index| crate::redis_settings::SentinelSeed {
+                        host: format!("seed-{index}.example.test"),
+                        port: 6379 + index as u16,
+                    })
+                    .collect();
             }
-            for _ in 0..5 { let _ = manager_frame(&ctx, &mut app, vec![]); }
+            for _ in 0..5 {
+                let _ = manager_frame(&ctx, &mut app, vec![]);
+            }
             let output = manager_frame(&ctx, &mut app, vec![]);
-            for label in ["Cluster", "Test", "Connect"] { assert!(painted_text(&output, label).is_some(), "missing {label}"); }
-            let (content, rect) = ctx.data(|data| data.get_temp::<(egui::Vec2, egui::Rect)>(egui::Id::new("connection-form-geometry"))).unwrap();
+            for label in ["Cluster", "Test", "Connect"] {
+                assert!(painted_text(&output, label).is_some(), "missing {label}");
+            }
+            let (content, rect) = ctx
+                .data(|data| {
+                    data.get_temp::<(egui::Vec2, egui::Rect)>(egui::Id::new(
+                        "connection-form-geometry",
+                    ))
+                })
+                .unwrap();
             assert!(content.x <= rect.width() + 1.0);
-            let ConnectionKind::Redis(settings) = &app.connection_manager.draft.as_ref().unwrap().connection else { panic!() };
-            for (index, seed) in settings.cluster_seeds.iter().enumerate() { assert_eq!(seed.port, 6379 + index as u16); }
+            let ConnectionKind::Redis(settings) =
+                &app.connection_manager.draft.as_ref().unwrap().connection
+            else {
+                panic!()
+            };
+            for (index, seed) in settings.cluster_seeds.iter().enumerate() {
+                assert_eq!(seed.port, 6379 + index as u16);
+            }
         }
     }
     #[test]
@@ -3175,18 +4890,45 @@ mod tests {
             let mut app = app();
             app.connection_action(Action::NewRedis).unwrap();
             app.connections = true;
-            if let ConnectionKind::Redis(settings) = &mut app.connection_manager.draft.as_mut().unwrap().connection {
-                settings.sentinel = Some(crate::redis_settings::Sentinel { seeds: (0..count).map(|index| crate::redis_settings::SentinelSeed { host: format!("sentinel-{index}.example.test"), port: 26379 + index as u16 }).collect(), ..Default::default() });
+            if let ConnectionKind::Redis(settings) =
+                &mut app.connection_manager.draft.as_mut().unwrap().connection
+            {
+                settings.sentinel = Some(crate::redis_settings::Sentinel {
+                    seeds: (0..count)
+                        .map(|index| crate::redis_settings::SentinelSeed {
+                            host: format!("sentinel-{index}.example.test"),
+                            port: 26379 + index as u16,
+                        })
+                        .collect(),
+                    ..Default::default()
+                });
             }
-            for _ in 0..5 { let _ = manager_frame(&ctx, &mut app, vec![]); }
+            for _ in 0..5 {
+                let _ = manager_frame(&ctx, &mut app, vec![]);
+            }
             let output = manager_frame(&ctx, &mut app, vec![]);
             for label in ["Sentinel discovery", "Service", "Test", "Connect"] {
                 assert!(painted_text(&output, label).is_some(), "missing {label}");
             }
-            let (content, rect) = ctx.data(|data| data.get_temp::<(egui::Vec2, egui::Rect)>(egui::Id::new("connection-form-geometry"))).unwrap();
-            assert!(content.x <= rect.width() + 1.0, "horizontal overflow: {content:?} {rect:?}");
-            let ConnectionKind::Redis(settings) = &app.connection_manager.draft.as_ref().unwrap().connection else { panic!() };
-            for (index, seed) in settings.sentinel.as_ref().unwrap().seeds.iter().enumerate() { assert_eq!(seed.port, 26379 + index as u16); }
+            let (content, rect) = ctx
+                .data(|data| {
+                    data.get_temp::<(egui::Vec2, egui::Rect)>(egui::Id::new(
+                        "connection-form-geometry",
+                    ))
+                })
+                .unwrap();
+            assert!(
+                content.x <= rect.width() + 1.0,
+                "horizontal overflow: {content:?} {rect:?}"
+            );
+            let ConnectionKind::Redis(settings) =
+                &app.connection_manager.draft.as_ref().unwrap().connection
+            else {
+                panic!()
+            };
+            for (index, seed) in settings.sentinel.as_ref().unwrap().seeds.iter().enumerate() {
+                assert_eq!(seed.port, 26379 + index as u16);
+            }
         }
     }
     #[test]
@@ -3198,18 +4940,39 @@ mod tests {
             app.connections = true;
             let mut output = None;
             for _ in 0..5 {
-                output = Some(ctx.run(egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 952.0))),
-                    ..Default::default()
-                }, |ctx| app.connections_window(ctx)));
+                output = Some(ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1440.0, 952.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| app.connections_window(ctx),
+                ));
             }
             let output = output.unwrap();
             assert!(painted_text(&output, "Remember password").is_none());
-            for label in ["CA file", "Connect timeout", "Read timeout", "Test", "Connect"] {
+            for label in [
+                "CA file",
+                "Connect timeout",
+                "Read timeout",
+                "Test",
+                "Connect",
+            ] {
                 assert!(painted_text(&output, label).is_some(), "missing {label}");
             }
-            let (content, rect) = ctx.data(|data| data.get_temp::<(egui::Vec2, egui::Rect)>(egui::Id::new("connection-form-geometry"))).unwrap();
-            assert!(content.y <= rect.height() + 1.0, "form unexpectedly overflows: {content:?} {rect:?}");
+            let (content, rect) = ctx
+                .data(|data| {
+                    data.get_temp::<(egui::Vec2, egui::Rect)>(egui::Id::new(
+                        "connection-form-geometry",
+                    ))
+                })
+                .unwrap();
+            assert!(
+                content.y <= rect.height() + 1.0,
+                "form unexpectedly overflows: {content:?} {rect:?}"
+            );
         }
     }
     #[test]
@@ -3217,37 +4980,88 @@ mod tests {
         let mut root_app = app();
         root_app.connection_action(Action::NewRedis).unwrap();
         let manager = &mut root_app.connection_manager;
-        let ConnectionKind::Redis(settings) = &mut manager.draft.as_mut().unwrap().connection else { unreachable!() };
+        let ConnectionKind::Redis(settings) = &mut manager.draft.as_mut().unwrap().connection
+        else {
+            unreachable!()
+        };
         settings.sentinel = Some(Default::default());
-        let fields = [ProfileFile::Ca, ProfileFile::ClientCertificate, ProfileFile::ClientKey,
-            ProfileFile::SentinelCa, ProfileFile::SentinelCertificate, ProfileFile::SentinelKey];
+        let fields = [
+            ProfileFile::Ca,
+            ProfileFile::ClientCertificate,
+            ProfileFile::ClientKey,
+            ProfileFile::SentinelCa,
+            ProfileFile::SentinelCertificate,
+            ProfileFile::SentinelKey,
+        ];
         for (index, field) in fields.into_iter().enumerate() {
-            manager.set_path(manager.generation, field, format!("/certificates/東京 {index}.pem").into());
+            manager.set_path(
+                manager.generation,
+                field,
+                format!("/certificates/東京 {index}.pem").into(),
+            );
         }
         let before = manager.draft.clone();
         for field in fields {
-            manager.set_path(manager.generation.wrapping_add(1), field, "/stale.pem".into());
+            manager.set_path(
+                manager.generation.wrapping_add(1),
+                field,
+                "/stale.pem".into(),
+            );
         }
         assert_eq!(manager.draft, before);
-        let ConnectionKind::Redis(settings) = &manager.draft.as_ref().unwrap().connection else { unreachable!() };
+        let ConnectionKind::Redis(settings) = &manager.draft.as_ref().unwrap().connection else {
+            unreachable!()
+        };
         let sentinel = settings.sentinel.as_ref().unwrap();
-        for (index, path) in [&settings.root_certificate, &settings.client_certificate, &settings.client_key,
-            &sentinel.root_certificate, &sentinel.client_certificate, &sentinel.client_key].into_iter().enumerate() {
-            assert_eq!(path.as_ref().unwrap(), &PathBuf::from(format!("/certificates/東京 {index}.pem")));
+        for (index, path) in [
+            &settings.root_certificate,
+            &settings.client_certificate,
+            &settings.client_key,
+            &sentinel.root_certificate,
+            &sentinel.client_certificate,
+            &sentinel.client_key,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(
+                path.as_ref().unwrap(),
+                &PathBuf::from(format!("/certificates/東京 {index}.pem"))
+            );
         }
-        let ConnectionKind::Redis(settings) = &mut manager.draft.as_mut().unwrap().connection else { unreachable!() };
+        let ConnectionKind::Redis(settings) = &mut manager.draft.as_mut().unwrap().connection
+        else {
+            unreachable!()
+        };
         settings.sentinel = None;
-        manager.set_path(manager.generation, ProfileFile::SentinelCa, "/late-sentinel.pem".into());
-        let ConnectionKind::Redis(settings) = &manager.draft.as_ref().unwrap().connection else { unreachable!() };
+        manager.set_path(
+            manager.generation,
+            ProfileFile::SentinelCa,
+            "/late-sentinel.pem".into(),
+        );
+        let ConnectionKind::Redis(settings) = &manager.draft.as_ref().unwrap().connection else {
+            unreachable!()
+        };
         assert!(settings.sentinel.is_none());
-        assert_eq!(settings.root_certificate.as_ref().unwrap(), &PathBuf::from("/certificates/東京 0.pem"));
+        assert_eq!(
+            settings.root_certificate.as_ref().unwrap(),
+            &PathBuf::from("/certificates/東京 0.pem")
+        );
         for maria in [false, true] {
             let mut app = app();
             app.connection_action(Action::NewMysql(maria)).unwrap();
             let manager = &mut app.connection_manager;
             manager.set_path(manager.generation, ProfileFile::Ca, "/mysql/ca.pem".into());
-            let (ConnectionKind::Mysql(config) | ConnectionKind::MariaDb(config)) = &manager.draft.as_ref().unwrap().connection else { unreachable!() };
-            assert_eq!(config.root_certificate.as_deref(), Some(std::path::Path::new("/mysql/ca.pem")));
+            let (ConnectionKind::Mysql(config)
+            | ConnectionKind::MariaDb(config)
+            | ConnectionKind::SingleStore(config)) = &manager.draft.as_ref().unwrap().connection
+            else {
+                unreachable!()
+            };
+            assert_eq!(
+                config.root_certificate.as_deref(),
+                Some(std::path::Path::new("/mysql/ca.pem"))
+            );
         }
     }
 
@@ -3266,32 +5080,60 @@ mod tests {
                 if let Some(pos) = button {
                     events.push(egui::Event::PointerMoved(pos));
                     if phase == 0 || phase == 1 {
-                        events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary,
-                            pressed: phase == 0, modifiers: egui::Modifiers::NONE });
+                        events.push(egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed: phase == 0,
+                            modifiers: egui::Modifiers::NONE,
+                        });
                     }
                 }
                 let mut pick = None;
                 let start = Instant::now();
-                let output = ctx.run(egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 120.0))),
-                    time: Some(frame as f64 / 120.0 + if frame >= 100 { 30.0 } else { 0.0 }),
-                    events, ..Default::default()
-                }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| {
-                    form_path(ui, "Certificate PEM", &mut path, ProfileFile::ClientCertificate, &mut pick);
-                }); });
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 120.0),
+                        )),
+                        time: Some(frame as f64 / 120.0 + if frame >= 100 { 30.0 } else { 0.0 }),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            form_path(
+                                ui,
+                                "Certificate PEM",
+                                &mut path,
+                                ProfileFile::ClientCertificate,
+                                &mut pick,
+                            );
+                        });
+                    },
+                );
                 let position = painted_text(&output, "Browse…");
                 let _ = ctx.tessellate(output.shapes, output.pixels_per_point);
-                if frame >= 20 { samples.push(start.elapsed().as_secs_f64() * 1000.0); }
-                if position.is_some() { button = position; }
+                if frame >= 20 {
+                    samples.push(start.elapsed().as_secs_f64() * 1000.0);
+                }
+                if position.is_some() {
+                    button = position;
+                }
                 if pick.is_some() {
                     requests += 1;
                     // Alternate a cancelled picker (no mutation) and a selected file.
-                    if requests % 2 == 0 { path = Some(format!("/certificates/client {requests}.pem").into()); }
+                    if requests % 2 == 0 {
+                        path = Some(format!("/certificates/client {requests}.pem").into());
+                    }
                 }
             }
             assert!(requests >= 40);
             samples.sort_by(f64::total_cmp);
-            crate::ui_benchmark::report(&format!("connection/certificate-picker/{width}"), &samples);
+            crate::ui_benchmark::report(
+                &format!("connection/certificate-picker/{width}"),
+                &samples,
+            );
         }
     }
 
@@ -3299,57 +5141,118 @@ mod tests {
     fn browse_keeps_path_until_a_file_is_selected_and_fits_compact_rows() {
         for width in [360.0, 620.0] {
             let ctx = egui::Context::default();
-            let original = Some(PathBuf::from(format!("/certificates/{}/client.pem", "long folder ".repeat(20))));
+            let original = Some(PathBuf::from(format!(
+                "/certificates/{}/client.pem",
+                "long folder ".repeat(20)
+            )));
             let mut path = original.clone();
             let mut pick = None;
             let mut output = None;
             for _ in 0..3 {
-                output = Some(ctx.run(egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 120.0))),
-                    ..Default::default()
-                }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| {
-                    form_path(ui, "CA file", &mut path, ProfileFile::Ca, &mut pick);
-                    assert!(ui.min_rect().right() <= width);
-                }); }));
+                output = Some(ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 120.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            form_path(ui, "CA file", &mut path, ProfileFile::Ca, &mut pick);
+                            assert!(ui.min_rect().right() <= width);
+                        });
+                    },
+                ));
             }
             let position = painted_text(&output.unwrap(), "Browse…").unwrap();
             for pressed in [true, false] {
-                let _ = ctx.run(egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 120.0))),
-                    events: vec![egui::Event::PointerMoved(position), egui::Event::PointerButton {
-                        pos: position, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
-                    }], ..Default::default()
-                }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| {
-                    form_path(ui, "CA file", &mut path, ProfileFile::Ca, &mut pick);
-                }); });
+                let _ = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 120.0),
+                        )),
+                        events: vec![
+                            egui::Event::PointerMoved(position),
+                            egui::Event::PointerButton {
+                                pos: position,
+                                button: egui::PointerButton::Primary,
+                                pressed,
+                                modifiers: egui::Modifiers::NONE,
+                            },
+                        ],
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            form_path(ui, "CA file", &mut path, ProfileFile::Ca, &mut pick);
+                        });
+                    },
+                );
             }
             assert_eq!(pick, Some(ProfileFile::Ca));
-            assert_eq!(path, original, "opening or cancelling the picker must retain the typed path");
+            assert_eq!(
+                path, original,
+                "opening or cancelling the picker must retain the typed path"
+            );
         }
     }
 
     #[test]
     fn mysql_ssh_forms_show_gateway_and_accept_key_picker() {
-        for maria in [false,true] {
+        for maria in [false, true] {
             let ctx = egui::Context::default();
             let mut app = app();
             app.connection_action(Action::NewMysql(maria)).unwrap();
             let draft = app.connection_manager.draft.as_mut().unwrap();
-            let (ConnectionKind::Mysql(config) | ConnectionKind::MariaDb(config)) = &mut draft.connection else { unreachable!() };
-            config.ssh = Some(SshOptions { host:"gateway".into(),..Default::default() });
+            let (ConnectionKind::Mysql(config)
+            | ConnectionKind::MariaDb(config)
+            | ConnectionKind::SingleStore(config)) = &mut draft.connection
+            else {
+                unreachable!()
+            };
+            config.ssh = Some(SshOptions {
+                host: "gateway".into(),
+                ..Default::default()
+            });
             let generation = app.connection_manager.generation;
-            app.connection_manager.set_path(generation,ProfileFile::SshKey,"/keys/client".into());
+            app.connection_manager
+                .set_path(generation, ProfileFile::SshKey, "/keys/client".into());
             let draft = app.connection_manager.draft.as_ref().unwrap();
-            let (ConnectionKind::Mysql(config) | ConnectionKind::MariaDb(config)) = &draft.connection else { unreachable!() };
-            assert_eq!(config.ssh.as_ref().unwrap().identity_file.as_deref(),Some(std::path::Path::new("/keys/client")));
+            let (ConnectionKind::Mysql(config)
+            | ConnectionKind::MariaDb(config)
+            | ConnectionKind::SingleStore(config)) = &draft.connection
+            else {
+                unreachable!()
+            };
+            assert_eq!(
+                config.ssh.as_ref().unwrap().identity_file.as_deref(),
+                Some(std::path::Path::new("/keys/client"))
+            );
             app.connections = true;
             let mut output = None;
             for _ in 0..5 {
-                output = Some(ctx.run(egui::RawInput { screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1440.0,1200.0))),..Default::default() },|ctx|app.connections_window(ctx)));
+                output = Some(ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1440.0, 1200.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| app.connections_window(ctx),
+                ));
             }
             let output = output.unwrap();
-            for label in ["SSH gateway","Use SSH config","Choose key…","Connect","Test"] {
-                assert!(painted_text(&output,label).is_some(),"missing {label}");
+            for label in [
+                "SSH gateway",
+                "Use SSH config",
+                "Choose key…",
+                "Connect",
+                "Test",
+            ] {
+                assert!(painted_text(&output, label).is_some(), "missing {label}");
             }
         }
     }
@@ -3361,32 +5264,78 @@ mod tests {
         app.connection_action(Action::NewRedis).unwrap();
         app.connections = true;
         app.child_window = false;
-        let ConnectionKind::Redis(settings) = &mut app.connection_manager.draft.as_mut().unwrap().connection else { unreachable!() };
+        let ConnectionKind::Redis(settings) =
+            &mut app.connection_manager.draft.as_mut().unwrap().connection
+        else {
+            unreachable!()
+        };
         settings.client_certificate = Some("/certificates/client.pem".into());
         settings.client_key = Some("/certificates/client-key.pem".into());
-        settings.ssh = Some(SshOptions { host: "gateway.example.test".into(), ..Default::default() });
+        settings.ssh = Some(SshOptions {
+            host: "gateway.example.test".into(),
+            ..Default::default()
+        });
         let mut labels = std::collections::HashSet::new();
         for frame in 0..30 {
-            let output = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 760.0))),
-                time: Some(frame as f64 / 60.0),
-                events: if frame >= 8 { vec![
-                    egui::Event::PointerMoved(egui::pos2(800.0, 500.0)),
-                    egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -80.0), modifiers: egui::Modifiers::NONE },
-                ] } else { vec![] },
-                ..Default::default()
-            }, |ctx| app.connections_window(ctx));
-            for label in ["Certificate PEM", "Private key PEM", "SSH gateway", "Use SSH config", "Choose key…", "Save", "Test", "Connect"] {
-                if painted_text(&output, label).is_some() { labels.insert(label); }
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 760.0),
+                    )),
+                    time: Some(frame as f64 / 60.0),
+                    events: if frame >= 8 {
+                        vec![
+                            egui::Event::PointerMoved(egui::pos2(800.0, 500.0)),
+                            egui::Event::MouseWheel {
+                                unit: egui::MouseWheelUnit::Point,
+                                delta: egui::vec2(0.0, -80.0),
+                                modifiers: egui::Modifiers::NONE,
+                            },
+                        ]
+                    } else {
+                        vec![]
+                    },
+                    ..Default::default()
+                },
+                |ctx| app.connections_window(ctx),
+            );
+            for label in [
+                "Certificate PEM",
+                "Private key PEM",
+                "SSH gateway",
+                "Use SSH config",
+                "Choose key…",
+                "Save",
+                "Test",
+                "Connect",
+            ] {
+                if painted_text(&output, label).is_some() {
+                    labels.insert(label);
+                }
             }
         }
         assert_eq!(labels.len(), 8, "missing controls: {labels:?}");
         let generation = app.connection_manager.generation;
-        app.connection_manager.set_path(generation, ProfileFile::SshKey, "/keys/ssh-client".into());
-        let ConnectionKind::Redis(settings) = &app.connection_manager.draft.as_ref().unwrap().connection else { unreachable!() };
-        assert_eq!(settings.ssh.as_ref().unwrap().identity_file.as_deref(), Some(std::path::Path::new("/keys/ssh-client")));
-        assert_eq!(settings.client_certificate.as_deref(), Some(std::path::Path::new("/certificates/client.pem")));
-        assert_eq!(settings.client_key.as_deref(), Some(std::path::Path::new("/certificates/client-key.pem")));
+        app.connection_manager
+            .set_path(generation, ProfileFile::SshKey, "/keys/ssh-client".into());
+        let ConnectionKind::Redis(settings) =
+            &app.connection_manager.draft.as_ref().unwrap().connection
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            settings.ssh.as_ref().unwrap().identity_file.as_deref(),
+            Some(std::path::Path::new("/keys/ssh-client"))
+        );
+        assert_eq!(
+            settings.client_certificate.as_deref(),
+            Some(std::path::Path::new("/certificates/client.pem"))
+        );
+        assert_eq!(
+            settings.client_key.as_deref(),
+            Some(std::path::Path::new("/certificates/client-key.pem"))
+        );
     }
 
     #[test]
@@ -3444,15 +5393,25 @@ mod tests {
         else {
             panic!()
         };
-        assert_eq!(config.ssh.as_ref().unwrap().identity_file, Some(PathBuf::from("/tmp/test-key")));
+        assert_eq!(
+            config.ssh.as_ref().unwrap().identity_file,
+            Some(PathBuf::from("/tmp/test-key"))
+        );
         assert!(config.ssh.as_ref().unwrap().ignore_config);
         assert_eq!(config.ssh.as_ref().unwrap().port, 0);
         assert!(config.ssh.as_ref().unwrap().user.is_empty());
         let output = manager_frame(&ctx, &mut app, vec![]);
         let checkbox = painted_text(&output, "Use SSH config").unwrap();
         manager_click(&ctx, &mut app, checkbox, egui::PointerButton::Primary);
-        let ConnectionKind::Postgres(config) = &app.connection_manager.draft.as_ref().unwrap().connection else { panic!() };
-        assert_eq!(config.ssh.as_ref().unwrap().identity_file, Some(PathBuf::from("/tmp/test-key")));
+        let ConnectionKind::Postgres(config) =
+            &app.connection_manager.draft.as_ref().unwrap().connection
+        else {
+            panic!()
+        };
+        assert_eq!(
+            config.ssh.as_ref().unwrap().identity_file,
+            Some(PathBuf::from("/tmp/test-key"))
+        );
     }
 
     #[test]
@@ -3536,8 +5495,13 @@ mod tests {
             .data(|data| data.get_temp::<egui::Rect>(egui::Id::new("connection-manager-geometry")))
             .unwrap()
             .width();
-        let form_left = ctx.data(|data| data.get_temp::<(egui::Vec2, egui::Rect)>(
-            egui::Id::new("connection-form-geometry"))).unwrap().1.left();
+        let form_left = ctx
+            .data(|data| {
+                data.get_temp::<(egui::Vec2, egui::Rect)>(egui::Id::new("connection-form-geometry"))
+            })
+            .unwrap()
+            .1
+            .left();
         for search in [
             "search".to_owned(),
             "very long query ".repeat(50),
@@ -3546,19 +5510,31 @@ mod tests {
             app.connection_manager.search = search;
             for _ in 0..20 {
                 let output = manager_frame(&ctx, &mut app, vec![]);
-                let footer = painted_text(&output, "New group").expect("connection controls visible");
-                assert!(footer.y > 840.0 && footer.y < 900.0,
-                    "connection controls should stay at the bottom: {footer:?}");
+                let footer =
+                    painted_text(&output, "New group").expect("connection controls visible");
+                assert!(
+                    footer.y > 840.0 && footer.y < 900.0,
+                    "connection controls should stay at the bottom: {footer:?}"
+                );
                 let width = ctx
                     .data(|data| {
                         data.get_temp::<egui::Rect>(egui::Id::new("connection-manager-geometry"))
                     })
                     .unwrap()
                     .width();
-                let left = ctx.data(|data| data.get_temp::<(egui::Vec2, egui::Rect)>(
-                    egui::Id::new("connection-form-geometry"))).unwrap().1.left();
-                assert!((left - form_left).abs() <= 1.0,
-                    "search moved the form from {form_left} to {left}");
+                let left = ctx
+                    .data(|data| {
+                        data.get_temp::<(egui::Vec2, egui::Rect)>(egui::Id::new(
+                            "connection-form-geometry",
+                        ))
+                    })
+                    .unwrap()
+                    .1
+                    .left();
+                assert!(
+                    (left - form_left).abs() <= 1.0,
+                    "search moved the form from {form_left} to {left}"
+                );
                 assert!(
                     width <= baseline + 1.0,
                     "search grew window from {baseline} to {width}"
@@ -3659,29 +5635,57 @@ mod tests {
     #[test]
     fn active_profile_reveal_uses_identity_and_preserves_unfinished_forms() {
         let mut app = app();
-        let connection = ConnectionKind::SQLite { path: PathBuf::from("same.sqlite") };
-        let first = app.prefs.saved_connections.add_profile(Profile::draft("First".into(), connection.clone())).unwrap();
+        let connection = ConnectionKind::SQLite {
+            path: PathBuf::from("same.sqlite"),
+        };
+        let first = app
+            .prefs
+            .saved_connections
+            .add_profile(Profile::draft("First".into(), connection.clone()))
+            .unwrap();
         let mut second = Profile::draft("Second".into(), connection);
-        let group = app.prefs.saved_connections.add_group("Servers".into()).unwrap();
+        let group = app
+            .prefs
+            .saved_connections
+            .add_group("Servers".into())
+            .unwrap();
         second.group = Some(group);
         let second = app.prefs.saved_connections.add_profile(second).unwrap();
-        app.connection_manager.select(app.prefs.saved_connections.profile(first).unwrap().clone());
+        app.connection_manager
+            .select(app.prefs.saved_connections.profile(first).unwrap().clone());
         app.connection_manager.search = "hidden".into();
         app.connection_manager.collapsed_groups.insert(Some(group));
         app.select_manager_profile(Some(second));
         assert_eq!(app.connection_manager.draft.as_ref().unwrap().id, second);
         assert!(app.connection_manager.search.is_empty());
-        assert!(!app.connection_manager.collapsed_groups.contains(&Some(group)));
+        assert!(
+            !app.connection_manager
+                .collapsed_groups
+                .contains(&Some(group))
+        );
         assert_eq!(app.connection_manager.scroll_to_profile, Some(second));
         assert!(app.window_requests.is_empty());
 
         app.connection_manager.draft.as_mut().unwrap().name = "Unfinished".into();
         app.select_manager_profile(Some(first));
-        assert_eq!(app.connection_manager.draft.as_ref().unwrap().name, "Unfinished");
-        assert!(app.connection_manager.error.as_ref().unwrap().contains("Save or discard"));
+        assert_eq!(
+            app.connection_manager.draft.as_ref().unwrap().name,
+            "Unfinished"
+        );
+        assert!(
+            app.connection_manager
+                .error
+                .as_ref()
+                .unwrap()
+                .contains("Save or discard")
+        );
         app.select_manager_profile(Some(second));
-        assert_eq!(app.connection_manager.draft.as_ref().unwrap().name, "Unfinished");
-        app.connection_manager.select(app.prefs.saved_connections.profile(second).unwrap().clone());
+        assert_eq!(
+            app.connection_manager.draft.as_ref().unwrap().name,
+            "Unfinished"
+        );
+        app.connection_manager
+            .select(app.prefs.saved_connections.profile(second).unwrap().clone());
         app.connection_manager.password = "session-only".into();
         app.select_manager_profile(Some(first));
         assert_eq!(app.connection_manager.password, "session-only");
@@ -3689,7 +5693,13 @@ mod tests {
         app.select_manager_profile(None);
         assert_eq!(app.connection_manager.draft.as_ref().unwrap().id, second);
         app.select_manager_profile(Some(ProfileId(u64::MAX)));
-        assert!(app.connection_manager.error.as_ref().unwrap().contains("removed"));
+        assert!(
+            app.connection_manager
+                .error
+                .as_ref()
+                .unwrap()
+                .contains("removed")
+        );
         assert_eq!(app.connection_manager.draft.as_ref().unwrap().id, second);
         assert!(app.pending.is_none());
     }
@@ -3947,8 +5957,11 @@ mod tests {
         assert!(app.connection_action(Action::New(true)).is_err());
         app.connection_action(Action::Discard).unwrap();
         app.connection_action(Action::New(false)).unwrap();
-        app.connection_manager
-            .set_path(old_generation, ProfileFile::Sqlite, "/tmp/stale.sqlite".into());
+        app.connection_manager.set_path(
+            old_generation,
+            ProfileFile::Sqlite,
+            "/tmp/stale.sqlite".into(),
+        );
         assert!(
             matches!(&app.connection_manager.draft.as_ref().unwrap().connection, ConnectionKind::SQLite { path } if path.as_os_str().is_empty())
         );

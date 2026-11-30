@@ -70,6 +70,12 @@ fn exempt(sql: &str, dialect: crate::sql::Dialect) -> bool {
     let lexer: &dyn sqlparser::dialect::Dialect = match dialect {
         crate::sql::Dialect::Postgres => &pg,
         crate::sql::Dialect::Sqlite => &sqlite,
+        crate::sql::Dialect::SqlServer => &sqlparser::dialect::MsSqlDialect {},
+        crate::sql::Dialect::Snowflake => &sqlparser::dialect::SnowflakeDialect {},
+        crate::sql::Dialect::Redshift => &sqlparser::dialect::RedshiftSqlDialect {},
+        crate::sql::Dialect::ClickHouse => &sqlparser::dialect::ClickHouseDialect {},
+        crate::sql::Dialect::Oracle => &sqlparser::dialect::OracleDialect {},
+        crate::sql::Dialect::BigQuery => &sqlparser::dialect::BigQueryDialect {},
         _ => &mysql,
     };
     if let crate::sql::Dialect::Mysql(mode) = dialect
@@ -159,7 +165,15 @@ impl Protection {
         if command.replaces_connection() {
             self.connecting_password = Zeroizing::new(match command {
                 Command::OpenPostgres(config) => config.password.clone(),
-                Command::OpenMysql(config) => config.password.clone(),
+                Command::OpenMysql(config) | Command::OpenSingleStore(config) => {
+                    config.password.clone()
+                }
+                Command::OpenService(config) => config.secret.clone(),
+                Command::OpenWarehouse(config) => config.token.clone(),
+                Command::OpenPgCompatible(config) => config.connection.password.clone(),
+                Command::OpenJdbc(config) => config.password.clone(),
+                Command::OpenSqlServer(config) => config.password.clone(),
+                Command::OpenAthena(config) => config.credentials.secret_access_key.clone(),
                 _ => String::new(),
             });
         }
@@ -221,14 +235,33 @@ impl Rustable {
             Command::Apply(plan) => plan
                 .statements
                 .iter()
-                .map(|s| crate::review_sql::readable_dialect(&s.sql, &s.parameters, dialect))
+                .map(|s| {
+                    crate::review_sql::readable_for_engine(
+                        &s.sql,
+                        &s.parameters,
+                        dialect,
+                        &self.engine,
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join("\n\n"),
             Command::ImportCsv { request, .. } => {
-                let sql = match dialect {
-                    crate::sql::Dialect::Mysql(_) => request.mysql_sql(),
-                    crate::sql::Dialect::Postgres => request.postgres_sql(),
-                    crate::sql::Dialect::Sqlite => request.sql(),
+                let sql = if self.engine == "DuckDB" {
+                    request.duckdb_sql()
+                } else {
+                    match dialect {
+                        crate::sql::Dialect::Mysql(_) => request.mysql_sql(),
+                        crate::sql::Dialect::Postgres => request.postgres_sql(),
+                        crate::sql::Dialect::Sqlite => request.sql(),
+                        crate::sql::Dialect::SqlServer => request.sqlserver_sql(),
+                        crate::sql::Dialect::Redshift
+                        | crate::sql::Dialect::Snowflake
+                        | crate::sql::Dialect::BigQuery
+                        | crate::sql::Dialect::Oracle
+                        | crate::sql::Dialect::ClickHouse => {
+                            Err("CSV import is not yet available for this driver.".into())
+                        }
+                    }
                 };
                 let sql = match sql {
                     Ok(sql) => sql,
@@ -384,12 +417,19 @@ impl Rustable {
         }
         let ctx = egui::Context::default();
         let _ = ctx.run(Default::default(), |ctx| self.protection_confirmation(ctx));
-        let _ = ctx.run(egui::RawInput {
-            events: vec![egui::Event::Key {
-                key: egui::Key::Enter, physical_key: None, pressed: true,
-                repeat: false, modifiers: egui::Modifiers::COMMAND,
-            }], ..Default::default()
-        }, |ctx| self.protection_confirmation(ctx));
+        let _ = ctx.run(
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::COMMAND,
+                }],
+                ..Default::default()
+            },
+            |ctx| self.protection_confirmation(ctx),
+        );
     }
 
     #[cfg(test)]
@@ -406,7 +446,8 @@ impl Rustable {
         }
         let name = self.active_connection_name().to_owned();
         let password = self.protection.mode.password();
-        let can_send = !self.safe || !matches!(self.protection.pending, Some((Command::Apply(_), _)));
+        let can_send =
+            !self.safe || !matches!(self.protection.pending, Some((Command::Apply(_), _)));
         let submit_shortcut = self.protection.confirmation_armed && ctx.input(|input| {
             input.events.iter().any(|event| matches!(event,
                 egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: false, modifiers, .. }
@@ -536,12 +577,17 @@ impl Rustable {
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let button = crate::icons::primary_shortcut_button(
-                            ui, "Send", false, "Enter",
-                        );
+                        let button =
+                            crate::icons::primary_shortcut_button(ui, "Send", false, "Enter");
                         if ui
-                            .add_enabled(can_send && (!password || !self.protection.entered.is_empty()), button)
-                            .clicked() || (can_send && submit_shortcut && (!password || !self.protection.entered.is_empty()))
+                            .add_enabled(
+                                can_send && (!password || !self.protection.entered.is_empty()),
+                                button,
+                            )
+                            .clicked()
+                            || (can_send
+                                && submit_shortcut
+                                && (!password || !self.protection.entered.is_empty()))
                         {
                             if !password || self.protection.password_matches() {
                                 send = true;
@@ -825,10 +871,15 @@ mod tests {
                 settle(&mut app);
                 app.protection.mode = mode;
                 app.changes.push(Change::InsertRow {
-                    id: 999, table: "save_probe".into(),
+                    id: 999,
+                    table: "save_probe".into(),
                     fields: vec![("id".into(), Value::Integer(7))],
                 });
-                if preview { app.preview_changes(); } else { app.save_changes(false); }
+                if preview {
+                    app.preview_changes();
+                } else {
+                    app.save_changes(false);
+                }
                 settle(&mut app);
                 assert!(app.review.is_none());
                 let prompts = preview || mode != Mode::Silent;
@@ -858,19 +909,36 @@ mod tests {
         let ctx = egui::Context::default();
         let frame = |app: &mut Rustable, repeat: bool, shift: bool| {
             if !repeat {
-                let _ = ctx.run(egui::RawInput {
-                    events: vec![egui::Event::Key {
-                        key: egui::Key::Enter, physical_key: None, pressed: false,
-                        repeat: false, modifiers: egui::Modifiers::COMMAND,
-                    }], ..Default::default()
-                }, |_| {});
+                let _ = ctx.run(
+                    egui::RawInput {
+                        events: vec![egui::Event::Key {
+                            key: egui::Key::Enter,
+                            physical_key: None,
+                            pressed: false,
+                            repeat: false,
+                            modifiers: egui::Modifiers::COMMAND,
+                        }],
+                        ..Default::default()
+                    },
+                    |_| {},
+                );
             }
-            let _ = ctx.run(egui::RawInput {
-                events: vec![egui::Event::Key {
-                    key: egui::Key::Enter, physical_key: None, pressed: true, repeat,
-                    modifiers: egui::Modifiers { shift, ..egui::Modifiers::COMMAND },
-                }], ..Default::default()
-            }, |ctx| app.protection_confirmation(ctx));
+            let _ = ctx.run(
+                egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key: egui::Key::Enter,
+                        physical_key: None,
+                        pressed: true,
+                        repeat,
+                        modifiers: egui::Modifiers {
+                            shift,
+                            ..egui::Modifiers::COMMAND
+                        },
+                    }],
+                    ..Default::default()
+                },
+                |ctx| app.protection_confirmation(ctx),
+            );
         };
         app.protection.entered = Zeroizing::new("secret".into());
         frame(&mut app, false, false); // Opening chord cannot approve.
@@ -951,23 +1019,49 @@ mod rendering_tests {
     fn send_uses_theme_foreground_in_all_appearances() {
         fn send_color(shape: &egui::Shape) -> Option<Color32> {
             match shape {
-                egui::Shape::Text(text) if text.galley.text() == "Send" => Some(text.galley.job.sections[0].format.color),
+                egui::Shape::Text(text) if text.galley.text() == "Send" => {
+                    Some(text.galley.job.sections[0].format.color)
+                }
                 egui::Shape::Vec(shapes) => shapes.iter().find_map(send_color),
                 _ => None,
             }
         }
-        for appearance in [Appearance::Light, Appearance::Dark, Appearance::SolarizedLight, Appearance::SolarizedDark] {
+        for appearance in [
+            Appearance::Light,
+            Appearance::Dark,
+            Appearance::SolarizedLight,
+            Appearance::SolarizedDark,
+        ] {
             let ctx = egui::Context::default();
-            let mut app = Rustable::with_optional_connection(&ctx, Preferences::default(), None, None);
+            let mut app =
+                Rustable::with_optional_connection(&ctx, Preferences::default(), None, None);
             apply_theme(&ctx, appearance);
             app.protection.mode = Mode::AlertAll;
-            assert!(app.protect_command(Command::Query { sql: "BEGIN;".into(), safe: false }, Pending::Query(0)).is_none());
+            assert!(
+                app.protect_command(
+                    Command::Query {
+                        sql: "BEGIN;".into(),
+                        safe: false
+                    },
+                    Pending::Query(0)
+                )
+                .is_none()
+            );
             for frame in 0..3 {
-                let output = ctx.run(egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(760.0, 760.0))),
-                    ..Default::default()
-                }, |ctx| app.protection_confirmation(ctx));
-                let color = output.shapes.iter().find_map(|shape| send_color(&shape.shape));
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(760.0, 760.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| app.protection_confirmation(ctx),
+                );
+                let color = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| send_color(&shape.shape));
                 if frame == 2 {
                     assert_eq!(color, Some(ctx.style().visuals.selection.stroke.color));
                 }
@@ -1001,6 +1095,7 @@ mod rendering_tests {
             let mut app =
                 Rustable::with_optional_connection(&ctx, Preferences::default(), None, None);
             app.engine = "PostgreSQL".into();
+            app.capabilities = crate::db::ConnectorCapabilities::POSTGRES;
             app.label = "Disposable preview".into();
             app.connections = false;
             app.protection.password = Zeroizing::new("fixture-password".into());

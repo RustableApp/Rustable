@@ -107,11 +107,17 @@ impl Pages {
     /// Keep the resident viewport alive through the one-time switch to disk.
     /// Otherwise an offscreen selection would disappear before its first disk window arrives.
     pub fn promote(&mut self, previous: &mut Arc<Grid>, source: &Arc<Grid>) {
-        if !previous.is_stored() && source.is_stored() && previous.stream_id != 0 && previous.stream_id == source.stream_id {
+        if !previous.is_stored()
+            && source.is_stored()
+            && previous.stream_id != 0
+            && previous.stream_id == source.stream_id
+        {
             let page = Arc::make_mut(previous);
             page.fetching = source.fetching;
             #[cfg(not(target_arch = "wasm32"))]
-            { page.stored = source.stored.clone(); }
+            {
+                page.stored = source.stored.clone();
+            }
             self.page = Some(previous.clone());
             self.source = Arc::downgrade(source);
             self.stream_id = source.stream_id;
@@ -357,15 +363,23 @@ impl Pages {
     ) -> (Option<(usize, usize)>, bool) {
         let mut changed = false;
         let mut selected = None;
-        if !self.source.ptr_eq(&Arc::downgrade(source)) && source.stream_id != 0 && self.stream_id == source.stream_id {
+        if !self.source.ptr_eq(&Arc::downgrade(source))
+            && source.stream_id != 0
+            && self.stream_id == source.stream_id
+        {
             self.source = Arc::downgrade(source);
-            let shared_selection = self.page.as_ref().zip(self.selection.as_ref())
+            let shared_selection = self
+                .page
+                .as_ref()
+                .zip(self.selection.as_ref())
                 .is_some_and(|(page, selection)| Arc::ptr_eq(page, selection));
             if let Some(page) = &mut self.page {
                 if page.fetching != source.fetching {
                     let page = Arc::make_mut(page);
                     #[cfg(not(target_arch = "wasm32"))]
-                    { page.stored = source.stored.clone(); }
+                    {
+                        page.stored = source.stored.clone();
+                    }
                     page.fetching = source.fetching;
                 }
             } else if source.is_stored() && self.worker.is_none() {
@@ -378,7 +392,9 @@ impl Pages {
                     let selection = Arc::make_mut(selection);
                     selection.fetching = false;
                     #[cfg(not(target_arch = "wasm32"))]
-                    { selection.stored = source.stored.clone(); }
+                    {
+                        selection.stored = source.stored.clone();
+                    }
                 }
             }
         }
@@ -454,7 +470,9 @@ impl Pages {
                             let page = Arc::make_mut(&mut page);
                             page.fetching = source.fetching;
                             #[cfg(not(target_arch = "wasm32"))]
-                            { page.stored = source.stored.clone(); }
+                            {
+                                page.stored = source.stored.clone();
+                            }
                         }
                         self.offset = offset;
                         self.page = Some(page);

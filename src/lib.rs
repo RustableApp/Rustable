@@ -2,36 +2,87 @@
 //! Native and browser entry points must host this UI rather than duplicate it.
 
 mod app;
-#[cfg(unix)]
-pub mod matrix;
-#[cfg(unix)]
-mod matrix_connector;
 #[cfg(target_arch = "wasm32")]
 mod browser_jobs;
 #[cfg(target_arch = "wasm32")]
 mod browser_library;
+#[cfg(unix)]
+pub mod matrix;
+#[cfg(unix)]
+mod matrix_connector;
 pub use app::Rustable;
+mod aws_connection;
+mod aws_credentials;
+#[cfg(not(target_arch = "wasm32"))]
+mod aws_http;
+#[cfg(not(target_arch = "wasm32"))]
+mod aws_identity;
+#[cfg(all(test, unix, not(target_arch = "wasm32")))]
+mod aws_process_tests;
+#[cfg(not(target_arch = "wasm32"))]
+mod cassandra_backend;
+mod cassandra_connection;
+#[cfg(not(target_arch = "wasm32"))]
+mod cassandra_workspace;
+mod cloud_warehouse_connection;
 mod column_widths;
 mod completion;
 mod connection;
 mod connection_probe;
 mod connection_profiles;
+mod connector_catalog;
+mod connector_picker;
 mod context_click;
 mod controls;
 #[cfg(not(target_arch = "wasm32"))]
 mod crash_log;
 mod credential_store;
+#[cfg(not(target_arch = "wasm32"))]
+mod cursor_history;
 mod date_picker;
 mod db;
+#[cfg(not(target_arch = "wasm32"))]
+mod document_backend;
+mod document_connection;
+#[cfg(not(target_arch = "wasm32"))]
+mod document_editor;
+#[cfg(not(target_arch = "wasm32"))]
+mod document_index;
+#[cfg(not(target_arch = "wasm32"))]
+mod document_index_view;
+#[cfg(not(target_arch = "wasm32"))]
+mod document_mutation;
+#[cfg(not(target_arch = "wasm32"))]
+mod document_resource;
+#[cfg(not(target_arch = "wasm32"))]
+mod document_resource_view;
+#[cfg(not(target_arch = "wasm32"))]
+mod document_workspace;
+mod duckdb_connection;
+#[cfg(not(target_arch = "wasm32"))]
+mod dynamodb_backend;
+#[cfg(not(target_arch = "wasm32"))]
+mod dynamodb_workspace;
 mod editor;
 mod editor_language;
 mod find;
 mod fonts;
 mod icons;
+#[cfg(not(target_arch = "wasm32"))]
+mod influx_backend;
+mod influx_connection;
+#[cfg(not(target_arch = "wasm32"))]
+mod influx_workspace;
+mod jdbc_connection;
 mod json_editor;
+#[cfg(not(target_arch = "wasm32"))]
+mod json_inspector;
+#[cfg(not(target_arch = "wasm32"))]
+mod json_inspector_view;
 mod line_comment;
 mod native_menu;
 mod pane_sizes;
+mod pg_compatible;
 mod query_notification;
 mod redis_analysis;
 #[cfg(not(target_arch = "wasm32"))]
@@ -92,6 +143,8 @@ mod redis_vectors;
 mod redis_workspace;
 mod result_chart;
 mod result_edit;
+#[cfg(not(target_arch = "wasm32"))]
+mod result_navigation;
 mod result_pages;
 mod result_pins;
 mod result_search;
@@ -99,6 +152,8 @@ mod review_sql;
 mod script_file;
 mod scroll_response;
 mod search;
+mod service_connection;
+mod sqlserver_connection;
 #[cfg(not(target_arch = "wasm32"))]
 mod tableplus_import;
 #[cfg(not(target_arch = "wasm32"))]
@@ -128,10 +183,12 @@ fn application_icon() -> eframe::egui::IconData {
         use objc2_foundation::{NSBundle, NSString};
         let bundle = NSBundle::mainBundle();
         if bundle.bundlePath().to_string().ends_with(".app")
-            && bundle.pathForResource_ofType(
-                Some(&NSString::from_str("Rustable")),
-                Some(&NSString::from_str("icns")),
-            ).is_some()
+            && bundle
+                .pathForResource_ofType(
+                    Some(&NSString::from_str("Rustable")),
+                    Some(&NSString::from_str("icns")),
+                )
+                .is_some()
         {
             return eframe::egui::IconData::default();
         }
@@ -147,7 +204,10 @@ fn application_icon() -> eframe::egui::IconData {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run_native() -> eframe::Result {
-    run_native_mode(#[cfg(unix)] None)
+    run_native_mode(
+        #[cfg(unix)]
+        None,
+    )
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -155,6 +215,10 @@ fn run_native_mode(#[cfg(unix)] matrix_socket: Option<std::path::PathBuf>) -> ef
     #[cfg(feature = "qa")]
     if std::env::var_os("RUSTABLE_NATIVE_PROFILE").is_some() {
         return session_windows::native_performance::run();
+    }
+    #[cfg(feature = "qa")]
+    if std::env::var_os("RUSTABLE_DOCUMENT_CAPTURE").is_some() {
+        return app::Rustable::run_document_preview();
     }
     #[cfg(feature = "qa")]
     if std::env::var_os("RUSTABLE_TLS_CAPTURE").is_some() {
@@ -177,6 +241,14 @@ fn run_native_mode(#[cfg(unix)] matrix_socket: Option<std::path::PathBuf>) -> ef
     #[cfg(feature = "qa")]
     if std::env::var_os("RUSTABLE_TABLE_EXPORT_CAPTURE").is_some() {
         return app::Rustable::run_table_export_preview();
+    }
+    #[cfg(all(feature = "qa", not(target_arch = "wasm32")))]
+    if std::env::var_os("RUSTABLE_SQLSERVER_EDIT_CAPTURE").is_some() {
+        return app::Rustable::run_sqlserver_edit_preview();
+    }
+    #[cfg(all(feature = "qa", not(target_arch = "wasm32")))]
+    if std::env::var_os("RUSTABLE_DUCKDB_EDIT_CAPTURE").is_some() {
+        return app::Rustable::run_duckdb_edit_preview();
     }
     #[cfg(feature = "qa")]
     if std::env::var_os("RUSTABLE_QUERY_CAPTURE").is_some() {
@@ -236,7 +308,9 @@ fn run_native_mode(#[cfg(unix)] matrix_socket: Option<std::path::PathBuf>) -> ef
             #[allow(unused_mut)]
             let mut windows = session_windows::SessionWindows::new(cc);
             #[cfg(unix)]
-            windows.attach_matrix(matrix::listen(&matrix_path, cc.egui_ctx.clone()).map_err(std::io::Error::other)?);
+            windows.attach_matrix(
+                matrix::listen(&matrix_path, cc.egui_ctx.clone()).map_err(std::io::Error::other)?,
+            );
             Ok(Box::new(windows))
         }),
     )
@@ -300,14 +374,21 @@ pub fn run_matrix_demo(path: std::path::PathBuf) -> eframe::Result {
             let mut app = app::Rustable::new_demo(cc);
             #[cfg(feature = "qa")]
             if let Some(fixture) = std::env::var_os("RUSTABLE_MATRIX_FIXTURE") {
-                app = app.new_window(&cc.egui_ctx, session_windows::WindowRequest {
-                    recover_sql: false, identity: None, title: "Matrix SQLite fixture".into(),
-                    connection: session_windows::WindowConnection::Sqlite(fixture.into()),
-                });
+                app = app.new_window(
+                    &cc.egui_ctx,
+                    session_windows::WindowRequest {
+                        recover_sql: false,
+                        identity: None,
+                        title: "Matrix SQLite fixture".into(),
+                        connection: session_windows::WindowConnection::Sqlite(fixture.into()),
+                    },
+                );
             }
             app.attach_matrix(bridge);
             #[cfg(feature = "qa")]
-            if std::env::var_os("RUSTABLE_MATRIX_FIXTURE").is_some() { app.prepare_matrix_fixture_capture(); }
+            if std::env::var_os("RUSTABLE_MATRIX_FIXTURE").is_some() {
+                app.prepare_matrix_fixture_capture();
+            }
             #[cfg(feature = "qa")]
             if let Some(path) = std::env::var_os("RUSTABLE_MATRIX_CAPTURE") {
                 cc.egui_ctx
@@ -333,3 +414,6 @@ pub fn run_matrix_demo(path: std::path::PathBuf) -> eframe::Result {
         }),
     )
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+mod backend_http;

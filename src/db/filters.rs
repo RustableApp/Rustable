@@ -43,7 +43,13 @@ pub(crate) fn literal(value: &str, dialect: Dialect) -> String {
                 .map(|b| format!("{b:02x}"))
                 .collect::<String>()
         ),
+        Dialect::BigQuery => format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'")),
+        Dialect::ClickHouse => format!("'{}'", value.replace('\\', "\\\\").replace('\'', "\\'")),
+        Dialect::Redshift | Dialect::Snowflake => {
+            format!("'{}'", value.replace('\\', "\\\\").replace('\'', "''"))
+        }
         Dialect::Postgres => format!("E'{}'", value.replace('\\', "\\\\").replace('\'', "''")),
+        Dialect::SqlServer => format!("N'{}'", value.replace('\'', "''")),
         Dialect::Sqlite if value.contains('\0') => format!(
             "CAST(X'{}' AS TEXT)",
             value
@@ -52,7 +58,7 @@ pub(crate) fn literal(value: &str, dialect: Dialect) -> String {
                 .map(|b| format!("{b:02x}"))
                 .collect::<String>()
         ),
-        Dialect::Sqlite => format!("'{}'", value.replace('\'', "''")),
+        Dialect::Sqlite | Dialect::Oracle => format!("'{}'", value.replace('\'', "''")),
     }
 }
 pub fn predicate(
@@ -73,13 +79,20 @@ pub fn predicate(
             }
             use sqlparser::{
                 dialect::{
-                    Dialect as ParserDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect,
+                    Dialect as ParserDialect, MsSqlDialect, MySqlDialect, PostgreSqlDialect,
+                    RedshiftSqlDialect, SQLiteDialect,
                 },
                 parser::Parser,
                 tokenizer::Token,
             };
             let parser_dialect: &dyn ParserDialect = match dialect {
                 Dialect::Sqlite => &SQLiteDialect {},
+                Dialect::SqlServer => &MsSqlDialect {},
+                Dialect::Snowflake => &sqlparser::dialect::SnowflakeDialect {},
+                Dialect::Redshift => &RedshiftSqlDialect {},
+                Dialect::ClickHouse => &sqlparser::dialect::ClickHouseDialect {},
+                Dialect::Oracle => &sqlparser::dialect::OracleDialect {},
+                Dialect::BigQuery => &sqlparser::dialect::BigQueryDialect {},
                 Dialect::Postgres => &PostgreSqlDialect {},
                 Dialect::Mysql(_) => &MySqlDialect {},
             };
@@ -100,15 +113,19 @@ pub fn predicate(
         if !columns.contains(&filter.column) {
             return Err(format!("Unknown filter column: {}", filter.column));
         }
-        let quote = if matches!(dialect, Dialect::Mysql(_)) {
+        let quote = if matches!(dialect, Dialect::Mysql(_) | Dialect::BigQuery) {
             '`'
         } else {
             '"'
         };
-        let column = format!(
-            "{quote}{}{quote}",
-            filter.column.replace(quote, &format!("{quote}{quote}"))
-        );
+        let column = if dialect == Dialect::SqlServer {
+            format!("[{}]", filter.column.replace(']', "]]"))
+        } else {
+            format!(
+                "{quote}{}{quote}",
+                filter.column.replace(quote, &format!("{quote}{quote}"))
+            )
+        };
         let op = filter.operator.as_str();
         let value = literal(&filter.value, dialect);
         let part = match op {
@@ -128,7 +145,11 @@ pub fn predicate(
                         serde_json::Value::Null => Ok("NULL".into()),
                         serde_json::Value::String(s) => Ok(literal(s, dialect)),
                         serde_json::Value::Number(n) => Ok(n.to_string()),
-                        serde_json::Value::Bool(b) => Ok(b.to_string()),
+                        serde_json::Value::Bool(b) => Ok(if dialect == Dialect::SqlServer {
+                            if *b { "1" } else { "0" }.into()
+                        } else {
+                            b.to_string()
+                        }),
                         _ => Err("IN values must be strings, numbers, booleans, or null."),
                     })
                     .collect::<Result<Vec<_>, _>>()?;
@@ -140,12 +161,21 @@ pub fn predicate(
                     .replace('!', "!!")
                     .replace('%', "!%")
                     .replace('_', "!_");
+                let escaped = if dialect == Dialect::SqlServer {
+                    escaped.replace('[', "![")
+                } else {
+                    escaped
+                };
                 let pattern = match op {
                     "Has prefix" => format!("{escaped}%"),
                     "Has suffix" => format!("%{escaped}"),
                     _ => format!("%{escaped}%"),
                 };
-                let ty = if matches!(dialect, Dialect::Mysql(_)) {
+                let ty = if dialect == Dialect::SqlServer {
+                    "NVARCHAR(MAX)"
+                } else if dialect == Dialect::Oracle {
+                    "VARCHAR2(4000)"
+                } else if matches!(dialect, Dialect::Mysql(_)) {
                     "CHAR"
                 } else {
                     "TEXT"

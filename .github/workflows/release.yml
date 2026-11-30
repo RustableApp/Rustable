@@ -57,6 +57,7 @@ jobs:
             target/lsp-tools/bin
             target/pg-language-server/release/rustable-postgres-language-server
             target/pg-language-server/release/rustable-postgres-language-server.exe
+            target/pg-language-server/build-fingerprint.txt
             ~/.cargo/registry/src
       - name: Validate version
         shell: bash

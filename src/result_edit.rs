@@ -35,26 +35,54 @@ pub(crate) fn target(
     }
     let (reference, projection) = single_table(sql, dialect)?;
     let (object, table) = resolve(&reference, dialect, objects, selected_schema)?;
-    if object.kind != "table" || object.metadata_error.is_some() { return None; }
+    if object.kind != "table" || object.metadata_error.is_some() {
+        return None;
+    }
     let columns = if let Some(names) = projection {
-        if names.len() != result_columns.len() { return None; }
-        names.iter().zip(result_columns).map(|(name, result)| {
-            let column = object.columns.iter().find(|column| match dialect {
-                Dialect::Postgres => column.name == folded(name, dialect),
-                _ => column.name.eq_ignore_ascii_case(&name.value),
-            })?;
-            (column.name == *result).then(|| column.clone())
-        }).collect::<Option<Vec<_>>>()?
+        if names.len() != result_columns.len() {
+            return None;
+        }
+        names
+            .iter()
+            .zip(result_columns)
+            .map(|(name, result)| {
+                let column = object.columns.iter().find(|column| match dialect {
+                    Dialect::Postgres => column.name == folded(name, dialect),
+                    _ => column.name.eq_ignore_ascii_case(&name.value),
+                })?;
+                (column.name == *result).then(|| column.clone())
+            })
+            .collect::<Option<Vec<_>>>()?
     } else {
-        if object.columns.len() != result_columns.len() || !object.columns.iter().zip(result_columns).all(|(c,n)| c.name == *n) { return None; }
+        if object.columns.len() != result_columns.len()
+            || !object
+                .columns
+                .iter()
+                .zip(result_columns)
+                .all(|(c, n)| c.name == *n)
+        {
+            return None;
+        }
         object.columns.clone()
     };
     let mut seen = std::collections::HashSet::new();
-    if !columns.iter().all(|column| seen.insert(&column.name)) { return None; }
+    if !columns.iter().all(|column| seen.insert(&column.name)) {
+        return None;
+    }
     let missing_key = !object.columns.iter().any(|column| column.pk)
-        || object.columns.iter().filter(|column| column.pk).any(|key| !columns.iter().any(|column| column.name == key.name));
+        || object
+            .columns
+            .iter()
+            .filter(|column| column.pk)
+            .any(|key| !columns.iter().any(|column| column.name == key.name));
     let projected = columns != object.columns;
-    Some(Target { table, columns, label: object.display_name().to_owned(), missing_key, projected })
+    Some(Target {
+        table,
+        columns,
+        label: object.display_name().to_owned(),
+        missing_key,
+        projected,
+    })
 }
 
 type Reference = Vec<Ident>;
@@ -63,6 +91,12 @@ fn parse(sql: &str, dialect: Dialect) -> Option<Vec<Statement>> {
     match dialect {
         Dialect::Postgres => Parser::parse_sql(&sqlparser::dialect::PostgreSqlDialect {}, sql),
         Dialect::Sqlite => Parser::parse_sql(&sqlparser::dialect::SQLiteDialect {}, sql),
+        Dialect::SqlServer => Parser::parse_sql(&sqlparser::dialect::MsSqlDialect {}, sql),
+        Dialect::Snowflake => Parser::parse_sql(&sqlparser::dialect::SnowflakeDialect {}, sql),
+        Dialect::Redshift => Parser::parse_sql(&sqlparser::dialect::RedshiftSqlDialect {}, sql),
+        Dialect::ClickHouse => Parser::parse_sql(&sqlparser::dialect::ClickHouseDialect {}, sql),
+        Dialect::Oracle => Parser::parse_sql(&sqlparser::dialect::OracleDialect {}, sql),
+        Dialect::BigQuery => Parser::parse_sql(&sqlparser::dialect::BigQueryDialect {}, sql),
         Dialect::Mysql(mode) => Parser::parse_sql(&crate::sql::mysql::Lexer(mode), sql),
     }
     .ok()
@@ -76,13 +110,20 @@ fn single_table(sql: &str, dialect: Dialect) -> Option<(Reference, Option<Vec<Id
     if statements.len() != 1 {
         return None;
     }
-    let Statement::Query(query) = statements.pop()? else { return None };
-    let Some(Statement::Query(template)) = parse("SELECT * FROM rustable_template", dialect)?.pop() else {
+    let Statement::Query(query) = statements.pop()? else {
+        return None;
+    };
+    let Some(Statement::Query(template)) = parse("SELECT * FROM rustable_template", dialect)?.pop()
+    else {
         return None;
     };
     let template = *template;
-    let SetExpr::Select(user) = query.body.as_ref() else { return None };
-    let SetExpr::Select(base) = template.body.as_ref() else { return None };
+    let SetExpr::Select(user) = query.body.as_ref() else {
+        return None;
+    };
+    let SetExpr::Select(base) = template.body.as_ref() else {
+        return None;
+    };
     // Query-level clauses: only ordering, limits and locking are permitted.
     let expected_query = Query {
         body: query.body.clone(),
@@ -94,16 +135,26 @@ fn single_table(sql: &str, dialect: Dialect) -> Option<(Reference, Option<Vec<Id
     if *query != expected_query {
         return None;
     }
-    let [from] = user.from.as_slice() else { return None };
+    let [from] = user.from.as_slice() else {
+        return None;
+    };
     if !from.joins.is_empty() {
         return None;
     }
-    let TableFactor::Table { name, alias, .. } = &from.relation else { return None };
-    if alias.as_ref().is_some_and(|alias| !alias.columns.is_empty()) {
+    let TableFactor::Table { name, alias, .. } = &from.relation else {
+        return None;
+    };
+    if alias
+        .as_ref()
+        .is_some_and(|alias| !alias.columns.is_empty())
+    {
         return None;
     }
     let mut relation = base.from[0].relation.clone();
-    if let TableFactor::Table { name: n, alias: a, .. } = &mut relation {
+    if let TableFactor::Table {
+        name: n, alias: a, ..
+    } = &mut relation
+    {
         *n = name.clone();
         *a = alias.clone();
     }
@@ -126,26 +177,43 @@ fn single_table(sql: &str, dialect: Dialect) -> Option<(Reference, Option<Vec<Id
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;
-    if user.projection.iter().all(|item| matches!(item, SelectItem::UnnamedExpr(_))) {
-        let columns = user.projection.iter().map(|item| {
-            let SelectItem::UnnamedExpr(expr) = item else { return None };
-            match expr {
-                sqlparser::ast::Expr::Identifier(name) => Some(name.clone()),
-                sqlparser::ast::Expr::CompoundIdentifier(parts) if parts.len() == 2 => {
-                    let qualifier = alias.as_ref().map(|alias| &alias.name).or_else(|| reference.last())?;
-                    same_ident(&parts[0], qualifier, dialect).then(|| parts[1].clone())
+    if user
+        .projection
+        .iter()
+        .all(|item| matches!(item, SelectItem::UnnamedExpr(_)))
+    {
+        let columns = user
+            .projection
+            .iter()
+            .map(|item| {
+                let SelectItem::UnnamedExpr(expr) = item else {
+                    return None;
+                };
+                match expr {
+                    sqlparser::ast::Expr::Identifier(name) => Some(name.clone()),
+                    sqlparser::ast::Expr::CompoundIdentifier(parts) if parts.len() == 2 => {
+                        let qualifier = alias
+                            .as_ref()
+                            .map(|alias| &alias.name)
+                            .or_else(|| reference.last())?;
+                        same_ident(&parts[0], qualifier, dialect).then(|| parts[1].clone())
+                    }
+                    _ => None,
                 }
-                _ => None,
-            }
-        }).collect::<Option<Vec<_>>>()?;
+            })
+            .collect::<Option<Vec<_>>>()?;
         return Some((reference, Some(columns)));
     }
-    let [item] = user.projection.as_slice() else { return None };
+    let [item] = user.projection.as_slice() else {
+        return None;
+    };
     match item {
-        SelectItem::Wildcard(options) if Some(options) == wildcard_options(&base.projection[0]) => {}
-        SelectItem::QualifiedWildcard(SelectItemQualifiedWildcardKind::ObjectName(prefix), options)
-            if Some(options) == wildcard_options(&base.projection[0]) =>
-        {
+        SelectItem::Wildcard(options) if Some(options) == wildcard_options(&base.projection[0]) => {
+        }
+        SelectItem::QualifiedWildcard(
+            SelectItemQualifiedWildcardKind::ObjectName(prefix),
+            options,
+        ) if Some(options) == wildcard_options(&base.projection[0]) => {
             let prefix = prefix
                 .0
                 .iter()
@@ -193,6 +261,12 @@ fn same_ident(a: &Ident, b: &Ident, dialect: Dialect) -> bool {
     match dialect {
         Dialect::Postgres => folded(a, dialect) == folded(b, dialect),
         Dialect::Sqlite | Dialect::Mysql(_) => a.value.eq_ignore_ascii_case(&b.value),
+        Dialect::SqlServer
+        | Dialect::Redshift
+        | Dialect::Snowflake
+        | Dialect::BigQuery
+        | Dialect::Oracle
+        | Dialect::ClickHouse => a.value == b.value,
     }
 }
 
@@ -204,6 +278,12 @@ fn resolve<'a>(
 ) -> Option<(&'a Object, String)> {
     let tables = || objects.iter().filter(|object| object.kind == "table");
     match dialect {
+        Dialect::SqlServer
+        | Dialect::Redshift
+        | Dialect::Snowflake
+        | Dialect::BigQuery
+        | Dialect::Oracle
+        | Dialect::ClickHouse => None, // New drivers need explicit grid editing support.
         Dialect::Postgres => {
             let (schema, relation) = match reference {
                 [relation] => (selected_schema?.to_owned(), folded(relation, dialect)),
@@ -225,11 +305,14 @@ fn resolve<'a>(
                 [schema, relation] if Some(schema.value.as_str()) == selected_schema => relation,
                 _ => return None,
             };
-            let object = tables().find(|object| object.name == relation.value).or_else(|| {
-                let mut matches = tables().filter(|object| object.name.eq_ignore_ascii_case(&relation.value));
-                let first = matches.next()?;
-                matches.next().is_none().then_some(first)
-            })?;
+            let object = tables()
+                .find(|object| object.name == relation.value)
+                .or_else(|| {
+                    let mut matches =
+                        tables().filter(|object| object.name.eq_ignore_ascii_case(&relation.value));
+                    let first = matches.next()?;
+                    matches.next().is_none().then_some(first)
+                })?;
             Some((object, object.name.clone()))
         }
         Dialect::Sqlite => {
@@ -238,7 +321,8 @@ fn resolve<'a>(
                 [schema, relation] if schema.value.eq_ignore_ascii_case("main") => relation,
                 _ => return None,
             };
-            let object = tables().find(|object| object.name.eq_ignore_ascii_case(&relation.value))?;
+            let object =
+                tables().find(|object| object.name.eq_ignore_ascii_case(&relation.value))?;
             Some((object, object.name.clone()))
         }
     }
@@ -258,7 +342,13 @@ mod tests {
             generated: false,
         }
     }
-    fn object(schema: Option<&str>, name: &str, display: Option<&str>, kind: &str, pk: bool) -> Object {
+    fn object(
+        schema: Option<&str>,
+        name: &str,
+        display: Option<&str>,
+        kind: &str,
+        pk: bool,
+    ) -> Object {
         Object {
             schema: schema.map(Into::into),
             display_name: display.map(Into::into),
@@ -273,10 +363,22 @@ mod tests {
         vec!["id".into(), "name".into()]
     }
     fn sqlite(sql: &str) -> Option<Target> {
-        target(sql, Dialect::Sqlite, &[object(None, "customers", None, "table", true)], None, &result())
+        target(
+            sql,
+            Dialect::Sqlite,
+            &[object(None, "customers", None, "table", true)],
+            None,
+            &result(),
+        )
     }
     fn postgres(sql: &str) -> Option<Target> {
-        let objects = [object(Some("public"), "\"public\".\"customers\"", Some("customers"), "table", true)];
+        let objects = [object(
+            Some("public"),
+            "\"public\".\"customers\"",
+            Some("customers"),
+            "table",
+            true,
+        )];
         target(sql, Dialect::Postgres, &objects, Some("public"), &result())
     }
 
@@ -323,19 +425,63 @@ mod tests {
     fn requires_matching_columns_primary_key_and_base_table() {
         let objects = [object(None, "customers", None, "table", true)];
         let reordered = vec!["name".to_owned(), "id".to_owned()];
-        assert_eq!(target("SELECT * FROM customers", Dialect::Sqlite, &objects, None, &reordered), None);
+        assert_eq!(
+            target(
+                "SELECT * FROM customers",
+                Dialect::Sqlite,
+                &objects,
+                None,
+                &reordered
+            ),
+            None
+        );
         let no_pk = [object(None, "customers", None, "table", false)];
-        assert!(target("SELECT * FROM customers", Dialect::Sqlite, &no_pk, None, &result()).unwrap().missing_key);
+        assert!(
+            target(
+                "SELECT * FROM customers",
+                Dialect::Sqlite,
+                &no_pk,
+                None,
+                &result()
+            )
+            .unwrap()
+            .missing_key
+        );
         let view = [object(None, "customers", None, "view", true)];
-        assert_eq!(target("SELECT * FROM customers", Dialect::Sqlite, &view, None, &result()), None);
+        assert_eq!(
+            target(
+                "SELECT * FROM customers",
+                Dialect::Sqlite,
+                &view,
+                None,
+                &result()
+            ),
+            None
+        );
     }
 
     #[test]
     fn postgres_pins_resolved_names_to_the_origin_schema() {
-        assert_eq!(postgres("SELECT * FROM customers WHERE id = 1").unwrap().table, "\"public\".\"customers\"");
-        assert_eq!(postgres("SELECT * FROM Customers").unwrap().table, "\"public\".\"customers\"");
-        assert_eq!(postgres("SELECT * FROM public.customers").unwrap().table, "\"public\".\"customers\"");
-        assert_eq!(postgres("SELECT * FROM \"public\".\"customers\"").unwrap().table, "\"public\".\"customers\"");
+        assert_eq!(
+            postgres("SELECT * FROM customers WHERE id = 1")
+                .unwrap()
+                .table,
+            "\"public\".\"customers\""
+        );
+        assert_eq!(
+            postgres("SELECT * FROM Customers").unwrap().table,
+            "\"public\".\"customers\""
+        );
+        assert_eq!(
+            postgres("SELECT * FROM public.customers").unwrap().table,
+            "\"public\".\"customers\""
+        );
+        assert_eq!(
+            postgres("SELECT * FROM \"public\".\"customers\"")
+                .unwrap()
+                .table,
+            "\"public\".\"customers\""
+        );
         // Quoted identifiers are case-sensitive in PostgreSQL.
         assert_eq!(postgres("SELECT * FROM \"Customers\""), None);
         assert_eq!(postgres("SELECT * FROM sales.customers"), None);
@@ -345,9 +491,25 @@ mod tests {
     #[test]
     fn mysql_resolves_only_the_selected_database() {
         let objects = [object(Some("shop"), "customers", None, "table", true)];
-        let mysql = |sql: &str| target(sql, Dialect::Mysql(Default::default()), &objects, Some("shop"), &result());
-        assert_eq!(mysql("SELECT * FROM `customers` WHERE id = 1").unwrap().table, "customers");
-        assert_eq!(mysql("SELECT * FROM shop.customers").unwrap().table, "customers");
+        let mysql = |sql: &str| {
+            target(
+                sql,
+                Dialect::Mysql(Default::default()),
+                &objects,
+                Some("shop"),
+                &result(),
+            )
+        };
+        assert_eq!(
+            mysql("SELECT * FROM `customers` WHERE id = 1")
+                .unwrap()
+                .table,
+            "customers"
+        );
+        assert_eq!(
+            mysql("SELECT * FROM shop.customers").unwrap().table,
+            "customers"
+        );
         assert_eq!(mysql("SELECT * FROM other.customers"), None);
     }
 }

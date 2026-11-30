@@ -119,7 +119,12 @@ impl Worker {
     #[cfg(target_arch = "wasm32")]
     pub fn with_backend(backend: Arc<dyn Backend>) -> Self {
         let (results, responses) = mpsc::channel();
-        Self { backend, results, responses, next_token: 0 }
+        Self {
+            backend,
+            results,
+            responses,
+            next_token: 0,
+        }
     }
     pub fn request(&mut self, id: ProfileId, operation: Operation) -> u64 {
         self.request_for(id, Purpose::Database, operation)
@@ -189,9 +194,15 @@ mod tests {
     #[test]
     fn sentinel_and_database_passwords_are_independent_and_keep_legacy_accounts() {
         let backend = Arc::new(MemoryBackend::default());
-        backend.write("connection-7-password", "legacy-data").unwrap();
+        backend
+            .write("connection-7-password", "legacy-data")
+            .unwrap();
         let mut worker = Worker::with_backend(backend.clone());
-        let save = worker.request_for(ProfileId(7), Purpose::RedisSentinel, Operation::Write("discovery-only".into()));
+        let save = worker.request_for(
+            ProfileId(7),
+            Purpose::RedisSentinel,
+            Operation::Write("discovery-only".into()),
+        );
         let read = worker.request(ProfileId(7), Operation::Read);
         assert_eq!(result(&worker).token, save);
         let response = result(&worker);
@@ -200,13 +211,27 @@ mod tests {
         worker.request(ProfileId(7), Operation::Delete);
         worker.request_for(ProfileId(7), Purpose::RedisSentinel, Operation::Read);
         assert!(result(&worker).result.is_ok());
-        assert_eq!(result(&worker).result.unwrap().as_deref(), Some("discovery-only"));
+        assert_eq!(
+            result(&worker).result.unwrap().as_deref(),
+            Some("discovery-only")
+        );
         // A later scoped delete is ordered after an earlier save in the same worker.
-        worker.request_for(ProfileId(7), Purpose::RedisSentinel, Operation::Write("replacement".into()));
+        worker.request_for(
+            ProfileId(7),
+            Purpose::RedisSentinel,
+            Operation::Write("replacement".into()),
+        );
         worker.request_for(ProfileId(7), Purpose::RedisSentinel, Operation::Delete);
-        for _ in 0..2 { assert!(result(&worker).result.is_ok()); }
+        for _ in 0..2 {
+            assert!(result(&worker).result.is_ok());
+        }
         assert_eq!(backend.read("connection-7-password").unwrap(), None);
-        assert_eq!(backend.read("connection-7-redis-sentinel-password").unwrap(), None);
+        assert_eq!(
+            backend
+                .read("connection-7-redis-sentinel-password")
+                .unwrap(),
+            None
+        );
     }
     #[test]
     fn serial_worker_keeps_profiles_isolated_and_delete_follows_pending_save() {

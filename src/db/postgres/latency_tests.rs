@@ -2,10 +2,11 @@ use super::*;
 
 fn with_progressive<T>(run: impl FnOnce() -> T) -> T {
     let _scope = crate::db::progressive::Scope::enter(
-        Arc::new(crate::db::progressive::Mailbox::default()), Arc::new(|| {}));
+        Arc::new(crate::db::progressive::Mailbox::default()),
+        Arc::new(|| {}),
+    );
     run()
 }
-
 
 #[test]
 #[ignore = "manual latency measurement against opted-in disposable PostgreSQL QA"]
@@ -147,11 +148,22 @@ fn editor_wan_latency_comparison() {
         tx.commit().unwrap();
         let old_ms = timer.elapsed().as_secs_f64() * 1000.0;
         let timer = Instant::now();
-        let rows = driver.client.query_typed_raw_with_prefix(
-            sql, std::iter::empty::<(&(dyn ToSql + Sync), Type)>(),
-            &["SET LOCAL standard_conforming_strings = on", "SET LOCAL transaction_read_only = on"],
-        ).unwrap();
-        let columns = rows.columns().iter().map(|column| column.name().to_owned()).collect();
+        let rows = driver
+            .client
+            .query_typed_raw_with_prefix(
+                sql,
+                std::iter::empty::<(&(dyn ToSql + Sync), Type)>(),
+                &[
+                    "SET LOCAL standard_conforming_strings = on",
+                    "SET LOCAL transaction_read_only = on",
+                ],
+            )
+            .unwrap();
+        let columns = rows
+            .columns()
+            .iter()
+            .map(|column| column.name().to_owned())
+            .collect();
         let previous = collect(rows, columns, QUERY_LIMIT, BYTE_LIMIT, &cancel).unwrap();
         assert_eq!(previous.rows, grid.rows);
         let describe_ms = timer.elapsed().as_secs_f64() * 1000.0;
@@ -164,8 +176,13 @@ fn editor_wan_latency_comparison() {
         // Simple Query is genuinely one exchange. query_typed_raw now uses
         // Describe then Execute, so it is not a single-round-trip baseline.
         let messages = driver.client.simple_query(sql).unwrap();
-        assert_eq!(messages.iter().filter(|message| matches!(message,
-            ::postgres::SimpleQueryMessage::Row(_))).count(), 1);
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|message| matches!(message, ::postgres::SimpleQueryMessage::Row(_)))
+                .count(),
+            1
+        );
         let wire_ms = timer.elapsed().as_secs_f64() * 1000.0;
         let timer = Instant::now();
         let refreshed = driver.readback(&readback, BYTE_LIMIT).unwrap();
@@ -187,9 +204,18 @@ fn editor_wan_latency_comparison() {
         legacy[3], legacy[6], current[3], current[6], single[3], describe_first[3]
     );
     readback_times.sort_by(f64::total_cmp);
-    eprintln!("Bound affected-row readback p50={:.1}ms p95={:.1}ms", readback_times[3], readback_times[6]);
-    assert!(readback_times[3] < single[3] * 1.5, "saved-row readback added a second exchange");
-    assert!(current[3] < describe_first[3] * 0.75, "editor still pays a description round trip");
+    eprintln!(
+        "Bound affected-row readback p50={:.1}ms p95={:.1}ms",
+        readback_times[3], readback_times[6]
+    );
+    assert!(
+        readback_times[3] < single[3] * 1.5,
+        "saved-row readback added a second exchange"
+    );
+    assert!(
+        current[3] < describe_first[3] * 0.75,
+        "editor still pays a description round trip"
+    );
     assert!(
         current[3] < legacy[3] * 0.8,
         "round-trip reduction must lower measured latency"
@@ -223,7 +249,8 @@ fn editor_wan_latency_comparison() {
                 1024,
             )
             .unwrap();
-        let grid = with_progressive(|| collect_complete(rows, vec!["id".into()], 1024, &cancel)).unwrap();
+        let grid =
+            with_progressive(|| collect_complete(rows, vec!["id".into()], 1024, &cancel)).unwrap();
         let elapsed = start.elapsed().as_secs_f64() * 1000.0;
         assert!(grid.is_stored());
         assert_eq!(grid.row_count(), 6000);
@@ -260,7 +287,11 @@ fn browse_wan_latency_comparison() {
     use std::net::{TcpListener, TcpStream};
     assert_eq!(std::env::var("RUSTABLE_POSTGRES_QA").as_deref(), Ok("1"));
     let ssh_directory = std::env::var_os("RUSTABLE_SSH_QA_DIR");
-    let upstream_port = if ssh_directory.is_some() { 54328 } else { 54329 };
+    let upstream_port = if ssh_directory.is_some() {
+        54328
+    } else {
+        54329
+    };
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let proxy = std::thread::spawn(move || {
@@ -308,7 +339,14 @@ fn browse_wan_latency_comparison() {
     let ssh = ssh_directory.map(|directory| {
         let directory = std::path::PathBuf::from(directory);
         assert!(directory.starts_with("/tmp"));
-        std::fs::write(known_hosts.path(), format!("[127.0.0.1]:{port} {}", std::fs::read_to_string(directory.join("host.pub")).unwrap())).unwrap();
+        std::fs::write(
+            known_hosts.path(),
+            format!(
+                "[127.0.0.1]:{port} {}",
+                std::fs::read_to_string(directory.join("host.pub")).unwrap()
+            ),
+        )
+        .unwrap();
         crate::ssh_tunnel::Config {
             host: "127.0.0.1".into(),
             port,
@@ -320,7 +358,14 @@ fn browse_wan_latency_comparison() {
             remote_port: 54329,
         }
     });
-    eprintln!("browse transport: {}", if ssh.is_some() { "SSH over delayed TCP" } else { "delayed TCP" });
+    eprintln!(
+        "browse transport: {}",
+        if ssh.is_some() {
+            "SSH over delayed TCP"
+        } else {
+            "delayed TCP"
+        }
+    );
     let cancel = Arc::new(AtomicBool::new(false));
     let mut driver = PostgresDriver::open(
         &crate::connection::PostgresConfig {
@@ -346,7 +391,10 @@ fn browse_wan_latency_comparison() {
     let mut revisited = Vec::new();
     let mut cold = Vec::new();
     let mut baseline = Vec::new();
-    driver.client.batch_execute("CREATE TEMP TABLE latency_other(id integer)").unwrap();
+    driver
+        .client
+        .batch_execute("CREATE TEMP TABLE latency_other(id integer)")
+        .unwrap();
     for index in 0..9 {
         let timer = Instant::now();
         let old = legacy_browse(&mut driver, &request).unwrap();
@@ -364,12 +412,20 @@ fn browse_wan_latency_comparison() {
         let cold_ms = timer.elapsed().as_secs_f64() * 1000.0;
         assert_eq!(cold_page.grid.rows, first.grid.rows);
         let timer = Instant::now();
-        driver.client.simple_query("SELECT * FROM latency_address ORDER BY id LIMIT 501 OFFSET 0").unwrap();
+        driver
+            .client
+            .simple_query("SELECT * FROM latency_address ORDER BY id LIMIT 501 OFFSET 0")
+            .unwrap();
         let baseline_ms = timer.elapsed().as_secs_f64() * 1000.0;
         let timer = Instant::now();
         let new = with_progressive(|| driver.browse(&request)).unwrap();
         let new_ms = timer.elapsed().as_secs_f64() * 1000.0;
-        driver.browse(&Browse { table: "latency_other".into(), ..Default::default() }).unwrap();
+        driver
+            .browse(&Browse {
+                table: "latency_other".into(),
+                ..Default::default()
+            })
+            .unwrap();
         let timer = Instant::now();
         let revisit = with_progressive(|| driver.browse(&request)).unwrap();
         let revisit_ms = timer.elapsed().as_secs_f64() * 1000.0;
@@ -412,11 +468,26 @@ fn browse_wan_latency_comparison() {
         current[3] < sequential[3] * 0.8,
         "pipelined refresh must remove a network wait"
     );
-    eprintln!("table revisit p50={:.1}ms p95={:.1}ms", revisited[3], revisited[6]);
-    assert!(revisited[3] < sequential[3] * 0.8, "table revisits must retain the pipeline benefit");
-    eprintln!("first sidebar table load p50={:.1}ms p95={:.1}ms; one-exchange reference p50={:.1}ms", cold[3], cold[6], baseline[3]);
-    assert!(cold[3] < sequential[3] * 0.8, "first sidebar load must remove the metadata wait");
-    assert!(cold[3] < baseline[3] * 1.5, "first sidebar load must remain near one exchange");
+    eprintln!(
+        "table revisit p50={:.1}ms p95={:.1}ms",
+        revisited[3], revisited[6]
+    );
+    assert!(
+        revisited[3] < sequential[3] * 0.8,
+        "table revisits must retain the pipeline benefit"
+    );
+    eprintln!(
+        "first sidebar table load p50={:.1}ms p95={:.1}ms; one-exchange reference p50={:.1}ms",
+        cold[3], cold[6], baseline[3]
+    );
+    assert!(
+        cold[3] < sequential[3] * 0.8,
+        "first sidebar load must remove the metadata wait"
+    );
+    assert!(
+        cold[3] < baseline[3] * 1.5,
+        "first sidebar load must remain near one exchange"
+    );
     // Idle requests exercise a different transport pattern from burst refreshes.
     // Compare the complete browse operation with a genuine one-exchange query
     // after the same pause; do not attribute shared network idle latency to SQL.
@@ -431,14 +502,21 @@ fn browse_wan_latency_comparison() {
             assert_eq!(page.grid.rows[0][0], Value::Integer(2));
             std::thread::sleep(Duration::from_millis(pause_ms));
             let timer = Instant::now();
-            driver.client.simple_query("SELECT * FROM latency_address ORDER BY id LIMIT 501 OFFSET 0").unwrap();
+            driver
+                .client
+                .simple_query("SELECT * FROM latency_address ORDER BY id LIMIT 501 OFFSET 0")
+                .unwrap();
             reference_samples.push(timer.elapsed().as_secs_f64() * 1000.0);
         }
         browse_samples.sort_by(f64::total_cmp);
         reference_samples.sort_by(f64::total_cmp);
-        eprintln!("after {pause_ms}ms idle: browse={browse_samples:?}ms; one-exchange reference={reference_samples:?}ms");
-        assert!(browse_samples[1] < reference_samples[1] * 1.5,
-            "idle browse should remain near the reference without adding exchanges");
+        eprintln!(
+            "after {pause_ms}ms idle: browse={browse_samples:?}ms; one-exchange reference={reference_samples:?}ms"
+        );
+        assert!(
+            browse_samples[1] < reference_samples[1] * 1.5,
+            "idle browse should remain near the reference without adding exchanges"
+        );
     }
     // Explicit schema refresh does more work than data refresh: discover the
     // catalog, then reload the selected table without reconnecting or replaying SQL.
@@ -446,15 +524,30 @@ fn browse_wan_latency_comparison() {
     driver.schemas.selected = Some("rustable_schema_refresh_latency".into());
     driver.objects().unwrap();
     driver.client.batch_execute("ALTER TABLE rustable_schema_refresh_latency.item ADD COLUMN added text; CREATE TABLE rustable_schema_refresh_latency.new_table(id integer)").unwrap();
-    let refreshed_request = Browse { table: "\"rustable_schema_refresh_latency\".\"item\"".into(), ..Default::default() };
+    let refreshed_request = Browse {
+        table: "\"rustable_schema_refresh_latency\".\"item\"".into(),
+        ..Default::default()
+    };
     let mut catalog_only = Vec::new();
     let mut catalog_and_table = Vec::new();
     for sample in 0..9 {
         let timer = Instant::now();
         let objects = driver.objects().unwrap();
         let catalog_ms = timer.elapsed().as_secs_f64() * 1000.0;
-        assert!(objects.iter().any(|object| object.display_name() == "new_table"));
-        assert!(objects.iter().find(|object| object.display_name() == "item").unwrap().columns.iter().any(|column| column.name == "added"));
+        assert!(
+            objects
+                .iter()
+                .any(|object| object.display_name() == "new_table")
+        );
+        assert!(
+            objects
+                .iter()
+                .find(|object| object.display_name() == "item")
+                .unwrap()
+                .columns
+                .iter()
+                .any(|column| column.name == "added")
+        );
         driver.browse_catalog.clear(); // First open and cached revisit use the same catalog hints.
         let timer = Instant::now();
         driver.objects().unwrap();
@@ -462,13 +555,25 @@ fn browse_wan_latency_comparison() {
         let complete_ms = timer.elapsed().as_secs_f64() * 1000.0;
         assert_eq!(page.grid.columns, ["id", "added"]);
         assert_eq!(page.grid.rows, [vec![Value::Integer(1), Value::Null]]);
-        if sample >= 2 { catalog_only.push(catalog_ms); catalog_and_table.push(complete_ms); }
+        if sample >= 2 {
+            catalog_only.push(catalog_ms);
+            catalog_and_table.push(complete_ms);
+        }
     }
     catalog_only.sort_by(f64::total_cmp);
     catalog_and_table.sort_by(f64::total_cmp);
-    eprintln!("explicit schema refresh,30ms RTT,7samples: catalog-only p50={:.1}ms p95={:.1}ms; catalog+current-table p50={:.1}ms p95={:.1}ms", catalog_only[3], catalog_only[6], catalog_and_table[3], catalog_and_table[6]);
-    assert!(catalog_and_table[3] < catalog_only[3] + baseline[3] * 1.5, "explicit refresh adds only the existing one-exchange table load");
-    driver.client.batch_execute("DROP SCHEMA rustable_schema_refresh_latency CASCADE").unwrap();
+    eprintln!(
+        "explicit schema refresh,30ms RTT,7samples: catalog-only p50={:.1}ms p95={:.1}ms; catalog+current-table p50={:.1}ms p95={:.1}ms",
+        catalog_only[3], catalog_only[6], catalog_and_table[3], catalog_and_table[6]
+    );
+    assert!(
+        catalog_and_table[3] < catalog_only[3] + baseline[3] * 1.5,
+        "explicit refresh adds only the existing one-exchange table load"
+    );
+    driver
+        .client
+        .batch_execute("DROP SCHEMA rustable_schema_refresh_latency CASCADE")
+        .unwrap();
     drop(driver);
     proxy.join().unwrap();
 }
@@ -600,7 +705,8 @@ fn legacy_browse(driver: &mut PostgresDriver, request: &Browse) -> Result<TableD
             metadata_error: None,
         })
         .collect();
-    Ok(TableData { details_loaded: true,
+    Ok(TableData {
+        details_loaded: true,
         foreign_keys: vec![],
         sql,
         parameters,
@@ -771,12 +877,24 @@ fn bulk_export_wan_latency_comparison() {
         reverse.join().unwrap();
     });
     let cancel = Arc::new(AtomicBool::new(false));
-    let mut driver = PostgresDriver::open(&crate::connection::PostgresConfig {
-        host: "127.0.0.1".into(), port, database:"rustable_qa".into(), user:"postgres".into(),
-        password:"rustable_qa_only".into(), tls:crate::connection::PostgresTlsMode::Disable, ssh:None,
-    }, cancel.clone()).unwrap();
+    let mut driver = PostgresDriver::open(
+        &crate::connection::PostgresConfig {
+            host: "127.0.0.1".into(),
+            port,
+            database: "rustable_qa".into(),
+            user: "postgres".into(),
+            password: "rustable_qa_only".into(),
+            tls: crate::connection::PostgresTlsMode::Disable,
+            ssh: None,
+        },
+        cancel.clone(),
+    )
+    .unwrap();
     driver.client.batch_execute("CREATE TEMP TABLE bulk_export_rows(id integer PRIMARY KEY, value numeric, label text); INSERT INTO bulk_export_rows SELECT n, 12345678901234567890.12, '日本' FROM generate_series(1,130) n; CREATE TEMP TABLE bulk_export_empty(value text)").unwrap();
-    let tables = vec![("bulk_export_rows".into(), "rows".into()), ("bulk_export_empty".into(), "empty".into())];
+    let tables = vec![
+        ("bulk_export_rows".into(), "rows".into()),
+        ("bulk_export_empty".into(), "empty".into()),
+    ];
     let destination = tempfile::tempdir().unwrap();
     for format in [
         ExportFormat::Json,
@@ -1046,14 +1164,27 @@ fn progressive_query_and_browse_first_rows() {
     use std::sync::Mutex;
     assert_eq!(std::env::var("RUSTABLE_POSTGRES_QA").as_deref(), Ok("1"));
     let cancel = Arc::new(AtomicBool::new(false));
-    let mut driver = PostgresDriver::open(&crate::connection::PostgresConfig {
-        host: "127.0.0.1".into(), port: 54329, database: "rustable_qa".into(),
-        user: "postgres".into(), password: "rustable_qa_only".into(),
-        tls: crate::connection::PostgresTlsMode::Disable, ssh: None,
-    }, cancel.clone()).unwrap();
+    let mut driver = PostgresDriver::open(
+        &crate::connection::PostgresConfig {
+            host: "127.0.0.1".into(),
+            port: 54329,
+            database: "rustable_qa".into(),
+            user: "postgres".into(),
+            password: "rustable_qa_only".into(),
+            tls: crate::connection::PostgresTlsMode::Disable,
+            ssh: None,
+        },
+        cancel.clone(),
+    )
+    .unwrap();
     driver.client.batch_execute("CREATE TEMP VIEW progressive_rows AS SELECT i, repeat('x',4096) AS payload FROM generate_series(1,300) i WHERE pg_sleep(0.002) IS NOT NULL").unwrap();
     let table = "progressive_rows".to_owned();
-    driver.browse(&Browse { table: table.clone(), ..Default::default() }).unwrap();
+    driver
+        .browse(&Browse {
+            table: table.clone(),
+            ..Default::default()
+        })
+        .unwrap();
     driver.browse_catalog.clear();
     for browse in [false, true] {
         for repetition in 0..2 {
@@ -1064,14 +1195,25 @@ fn progressive_query_and_browse_first_rows() {
                 let mailbox = mailbox.clone();
                 let first = first.clone();
                 Arc::new(move || {
-                    if let Some(grid) = mailbox.take() && grid.row_count() > 0 {
-                            first.lock().unwrap().get_or_insert((started.elapsed(), grid.row_count()));
-                            assert!(grid.fetching);
+                    if let Some(grid) = mailbox.take()
+                        && grid.row_count() > 0
+                    {
+                        first
+                            .lock()
+                            .unwrap()
+                            .get_or_insert((started.elapsed(), grid.row_count()));
+                        assert!(grid.fetching);
                     }
                 })
             });
             let grid = if browse {
-                driver.browse(&Browse { table: table.clone(), ..Default::default() }).unwrap().grid
+                driver
+                    .browse(&Browse {
+                        table: table.clone(),
+                        ..Default::default()
+                    })
+                    .unwrap()
+                    .grid
             } else {
                 let report = driver.execute("SELECT * FROM progressive_rows", true, &cancel);
                 assert!(report.error.is_none(), "{:?}", report.error);
@@ -1084,7 +1226,9 @@ fn progressive_query_and_browse_first_rows() {
             assert!(rows < 300);
             assert!(first < elapsed / 2, "first={first:?}, complete={elapsed:?}");
             assert_eq!(driver.client.transaction_status(), Some(b'I'));
-            eprintln!("progressive browse={browse} repetition={repetition}: first={first:?}, complete={elapsed:?}, initial_rows={rows}");
+            eprintln!(
+                "progressive browse={browse} repetition={repetition}: first={first:?}, complete={elapsed:?}, initial_rows={rows}"
+            );
         }
     }
 }
@@ -1152,40 +1296,74 @@ fn delete_wan_latency_comparison() {
     )
     .unwrap();
 
-
     driver.client.batch_execute("CREATE TEMP TABLE delete_batch_latency(a integer,b text,n integer,PRIMARY KEY(a,b)); INSERT INTO delete_batch_latency SELECT n,'key',0 FROM generate_series(1,8) n").unwrap();
-    let changes: Vec<_> = (1..=8).map(|id| Change::DeleteRow { table: "delete_batch_latency".into(), original: vec![Value::Integer(id),Value::Text("key".into()),Value::Integer(0)] }).collect();
+    let changes: Vec<_> = (1..=8)
+        .map(|id| Change::DeleteRow {
+            table: "delete_batch_latency".into(),
+            original: vec![
+                Value::Integer(id),
+                Value::Text("key".into()),
+                Value::Integer(0),
+            ],
+        })
+        .collect();
     let mut separate = ChangePlan::default();
     for change in &changes {
         let mut single = driver.plan(std::slice::from_ref(change)).unwrap();
-        if separate.schemas.is_empty() { separate.schemas = single.schemas.clone(); }
+        if separate.schemas.is_empty() {
+            separate.schemas = single.schemas.clone();
+        }
         single.preconditions[0].before_statement = separate.statements.len();
         separate.preconditions.extend(single.preconditions);
         separate.statements.extend(single.statements);
     }
     let grouped = driver.plan(&changes).unwrap();
-    assert_eq!(grouped.statements.len(),1);
-    assert_eq!(grouped.statements[0].expected_rows,Some(8));
+    assert_eq!(grouped.statements.len(), 1);
+    assert_eq!(grouped.statements[0].expected_rows, Some(8));
     assert!(grouped.statements[0].sql.contains("$16::"));
-    assert_eq!(grouped.preconditions.len(),8);
-    let mut timings = [Vec::new(),Vec::new()];
+    assert_eq!(grouped.preconditions.len(), 8);
+    let mut timings = [Vec::new(), Vec::new()];
     for sample in 0..5 {
-        for index in if sample % 2 == 0 { [0,1] } else { [1,0] } {
+        for index in if sample % 2 == 0 { [0, 1] } else { [1, 0] } {
             driver.client.batch_execute("TRUNCATE delete_batch_latency; INSERT INTO delete_batch_latency SELECT n,'key',0 FROM generate_series(1,8) n").unwrap();
             let start = Instant::now();
-            driver.apply(if index == 0 { &separate } else { &grouped }).unwrap();
-            let ms = start.elapsed().as_secs_f64()*1000.0;
-            eprintln!("delete save sample={sample} grouped={} complete_ms={ms:.2}", index == 1);
+            driver
+                .apply(if index == 0 { &separate } else { &grouped })
+                .unwrap();
+            let ms = start.elapsed().as_secs_f64() * 1000.0;
+            eprintln!(
+                "delete save sample={sample} grouped={} complete_ms={ms:.2}",
+                index == 1
+            );
             timings[index].push(ms);
-            assert_eq!(driver.client.query_one("SELECT count(*) FROM delete_batch_latency", &[]).unwrap().get::<_,i64>(0),0);
+            assert_eq!(
+                driver
+                    .client
+                    .query_one("SELECT count(*) FROM delete_batch_latency", &[])
+                    .unwrap()
+                    .get::<_, i64>(0),
+                0
+            );
         }
     }
-    for values in &mut timings { values.sort_by(f64::total_cmp); }
-    eprintln!("delete save 8 rows, 30ms simulated RTT: separate median={:.2}ms grouped median={:.2}ms", timings[0][2],timings[1][2]);
-    assert!(timings[1][2] < timings[0][2]*0.90);
+    for values in &mut timings {
+        values.sort_by(f64::total_cmp);
+    }
+    eprintln!(
+        "delete save 8 rows, 30ms simulated RTT: separate median={:.2}ms grouped median={:.2}ms",
+        timings[0][2], timings[1][2]
+    );
+    assert!(timings[1][2] < timings[0][2] * 0.90);
     driver.client.batch_execute("INSERT INTO delete_batch_latency SELECT n,'key',0 FROM generate_series(1,8) n; UPDATE delete_batch_latency SET n=1 WHERE a=8").unwrap();
     assert!(driver.apply(&grouped).unwrap_err().contains("row changed"));
-    assert_eq!(driver.client.query_one("SELECT count(*) FROM delete_batch_latency", &[]).unwrap().get::<_,i64>(0),8);
+    assert_eq!(
+        driver
+            .client
+            .query_one("SELECT count(*) FROM delete_batch_latency", &[])
+            .unwrap()
+            .get::<_, i64>(0),
+        8
+    );
     driver.client.batch_execute("BEGIN").unwrap();
     assert!(driver.apply(&grouped).is_err());
     driver.client.batch_execute("ROLLBACK").unwrap();
@@ -1208,7 +1386,11 @@ fn edit_planning_wan_latency_comparison() {
         let upstream = TcpStream::connect("127.0.0.1:54329").unwrap();
         upstream.set_nodelay(true).unwrap();
         downstream.set_nodelay(true).unwrap();
-        fn forward(mut source: TcpStream, mut target: TcpStream, groups: Option<Arc<std::sync::atomic::AtomicUsize>>) {
+        fn forward(
+            mut source: TcpStream,
+            mut target: TcpStream,
+            groups: Option<Arc<std::sync::atomic::AtomicUsize>>,
+        ) {
             // Delay arrival, not every sequential read: packets already in
             // flight must overlap just as they do on a real network link.
             let shutdown = source.try_clone().unwrap();
@@ -1225,12 +1407,23 @@ fn edit_planning_wan_latency_comparison() {
                         wire.extend_from_slice(&bytes[..length]);
                         loop {
                             let offset = usize::from(!startup);
-                            if wire.len() < offset + 4 { break; }
-                            let size = u32::from_be_bytes(wire[offset..offset+4].try_into().unwrap()) as usize;
-                            assert!((4..=1024*1024).contains(&size), "invalid fixture protocol message");
-                            if wire.len() < offset + size { break; }
-                            if !startup && matches!(wire[0], b'S' | b'Q') { groups.fetch_add(1, Ordering::SeqCst); }
-                            wire.drain(..offset+size);
+                            if wire.len() < offset + 4 {
+                                break;
+                            }
+                            let size =
+                                u32::from_be_bytes(wire[offset..offset + 4].try_into().unwrap())
+                                    as usize;
+                            assert!(
+                                (4..=1024 * 1024).contains(&size),
+                                "invalid fixture protocol message"
+                            );
+                            if wire.len() < offset + size {
+                                break;
+                            }
+                            if !startup && matches!(wire[0], b'S' | b'Q') {
+                                groups.fetch_add(1, Ordering::SeqCst);
+                            }
+                            wire.drain(..offset + size);
                             startup = false;
                         }
                     }
@@ -1273,77 +1466,220 @@ fn edit_planning_wan_latency_comparison() {
     )
     .unwrap();
 
-
     driver.client.batch_execute("CREATE TEMP TABLE planning_latency(id int PRIMARY KEY, n int); INSERT INTO planning_latency VALUES(1,0)").unwrap();
-    let changes = vec![Change::Cell { table: "planning_latency".into(), original_columns: None, original: vec![Value::Integer(1),Value::Integer(0)], column: "n".into(), value: Value::Integer(1) }];
+    let changes = vec![Change::Cell {
+        table: "planning_latency".into(),
+        original_columns: None,
+        original: vec![Value::Integer(1), Value::Integer(0)],
+        column: "n".into(),
+        value: Value::Integer(1),
+    }];
     let mut planning = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
     let mut saving = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
     for sample in 0..6 {
         let mut plans = Vec::new();
-        for index in if sample % 2 == 0 { [3,2,1,0] } else { [0,1,2,3] } {
-            driver.client.batch_execute("UPDATE planning_latency SET n=0").unwrap();
+        for index in if sample % 2 == 0 {
+            [3, 2, 1, 0]
+        } else {
+            [0, 1, 2, 3]
+        } {
+            driver
+                .client
+                .batch_execute("UPDATE planning_latency SET n=0")
+                .unwrap();
             groups.store(0, Ordering::SeqCst);
             let start = Instant::now();
-            let plan = if index == 0 { changes::plan_legacy(&mut driver, &changes) } else { driver.plan(&changes) }.unwrap();
-            let preview_ms = start.elapsed().as_secs_f64()*1000.0;
-            if index == 0 { changes::apply_legacy(&mut driver, &plan) } else if index == 1 { changes::apply_previous(&mut driver, &plan) } else if index == 2 { changes::apply_six_exchanges(&mut driver, &plan) } else { driver.apply(&plan) }.unwrap();
-            let save_ms = start.elapsed().as_secs_f64()*1000.0;
-            if index == 2 { assert_eq!(groups.load(Ordering::SeqCst), 6); }
-            if index == 3 { assert_eq!(groups.load(Ordering::SeqCst), 3, "one planning group + BEGIN/server guards and writes + COMMIT"); }
-            eprintln!("planning sample={sample} path={index} preview_ms={preview_ms:.2} plan_and_apply_ms={save_ms:.2}");
-            if sample > 0 { planning[index].push(preview_ms); saving[index].push(save_ms); }
+            let plan = if index == 0 {
+                changes::plan_legacy(&mut driver, &changes)
+            } else {
+                driver.plan(&changes)
+            }
+            .unwrap();
+            let preview_ms = start.elapsed().as_secs_f64() * 1000.0;
+            if index == 0 {
+                changes::apply_legacy(&mut driver, &plan)
+            } else if index == 1 {
+                changes::apply_previous(&mut driver, &plan)
+            } else if index == 2 {
+                changes::apply_six_exchanges(&mut driver, &plan)
+            } else {
+                driver.apply(&plan)
+            }
+            .unwrap();
+            let save_ms = start.elapsed().as_secs_f64() * 1000.0;
+            if index == 2 {
+                assert_eq!(groups.load(Ordering::SeqCst), 6);
+            }
+            if index == 3 {
+                assert_eq!(
+                    groups.load(Ordering::SeqCst),
+                    3,
+                    "one planning group + BEGIN/server guards and writes + COMMIT"
+                );
+            }
+            eprintln!(
+                "planning sample={sample} path={index} preview_ms={preview_ms:.2} plan_and_apply_ms={save_ms:.2}"
+            );
+            if sample > 0 {
+                planning[index].push(preview_ms);
+                saving[index].push(save_ms);
+            }
             plans.push(serde_json::to_value(plan).unwrap());
-            assert_eq!(driver.client.query_one("SELECT n FROM planning_latency", &[]).unwrap().get::<_,i32>(0),1);
+            assert_eq!(
+                driver
+                    .client
+                    .query_one("SELECT n FROM planning_latency", &[])
+                    .unwrap()
+                    .get::<_, i32>(0),
+                1
+            );
         }
-        assert_eq!(plans[0],plans[3]);
-        assert_eq!(plans[0],plans[2]);
-        assert_eq!(plans[0],plans[1], "optimization must generate the exact same plan and guards");
+        assert_eq!(plans[0], plans[3]);
+        assert_eq!(plans[0], plans[2]);
+        assert_eq!(
+            plans[0], plans[1],
+            "optimization must generate the exact same plan and guards"
+        );
     }
-    for samples in planning.iter_mut().chain(saving.iter_mut()) { samples.sort_by(f64::total_cmp); }
-    eprintln!("30ms RTT: preview old={:.2}ms new={:.2}ms; plan+apply old={:.2}ms new={:.2}ms", planning[0][2], planning[1][2], saving[0][2], saving[1][2]);
-    assert!(planning[1][2] < planning[0][2]*0.35, "preview must remove at least 65% of WAN delay");
-    assert!(saving[1][2] < saving[0][2]*0.60, "full save must retain the metadata improvement");
-    eprintln!("30ms RTT: metadata-only plan+apply={:.2}ms; transaction-optimized={:.2}ms", saving[1][2],saving[2][2]);
-    assert!(saving[2][2] < saving[1][2]*0.75, "transaction path must remove at least 25% of the remaining delay");
-    eprintln!("30ms RTT: six-exchange plan+apply={:.2}ms; server-checks={:.2}ms", saving[2][2],saving[3][2]);
-    assert!(saving[3][2] < saving[2][2]*0.75, "server checks must remove at least 25% of the remaining delay");
+    for samples in planning.iter_mut().chain(saving.iter_mut()) {
+        samples.sort_by(f64::total_cmp);
+    }
+    eprintln!(
+        "30ms RTT: preview old={:.2}ms new={:.2}ms; plan+apply old={:.2}ms new={:.2}ms",
+        planning[0][2], planning[1][2], saving[0][2], saving[1][2]
+    );
+    assert!(
+        planning[1][2] < planning[0][2] * 0.35,
+        "preview must remove at least 65% of WAN delay"
+    );
+    assert!(
+        saving[1][2] < saving[0][2] * 0.60,
+        "full save must retain the metadata improvement"
+    );
+    eprintln!(
+        "30ms RTT: metadata-only plan+apply={:.2}ms; transaction-optimized={:.2}ms",
+        saving[1][2], saving[2][2]
+    );
+    assert!(
+        saving[2][2] < saving[1][2] * 0.75,
+        "transaction path must remove at least 25% of the remaining delay"
+    );
+    eprintln!(
+        "30ms RTT: six-exchange plan+apply={:.2}ms; server-checks={:.2}ms",
+        saving[2][2], saving[3][2]
+    );
+    assert!(
+        saving[3][2] < saving[2][2] * 0.75,
+        "server checks must remove at least 25% of the remaining delay"
+    );
     for sample in 0..3 {
         driver.client.batch_execute("TRUNCATE planning_latency; INSERT INTO planning_latency SELECT id,0 FROM generate_series(1,128) AS id").unwrap();
-        let changes = (1..=128).map(|id| Change::Cell { table: "planning_latency".into(), original_columns: None, original: vec![Value::Integer(id),Value::Integer(0)], column: "n".into(), value: Value::Integer(1) }).collect::<Vec<_>>();
+        let changes = (1..=128)
+            .map(|id| Change::Cell {
+                table: "planning_latency".into(),
+                original_columns: None,
+                original: vec![Value::Integer(id), Value::Integer(0)],
+                column: "n".into(),
+                value: Value::Integer(1),
+            })
+            .collect::<Vec<_>>();
         groups.store(0, Ordering::SeqCst);
         let start = Instant::now();
         let plan = driver.plan(&changes).unwrap();
         driver.apply(&plan).unwrap();
-        eprintln!("128 independent edits sample={sample} plan+apply_ms={:.2}", start.elapsed().as_secs_f64()*1000.0);
-        assert_eq!(groups.load(Ordering::SeqCst), 3, "row count must not add network waits");
-        assert_eq!(driver.client.query_one("SELECT count(*) FROM planning_latency WHERE n=1", &[]).unwrap().get::<_,i64>(0),128);
+        eprintln!(
+            "128 independent edits sample={sample} plan+apply_ms={:.2}",
+            start.elapsed().as_secs_f64() * 1000.0
+        );
+        assert_eq!(
+            groups.load(Ordering::SeqCst),
+            3,
+            "row count must not add network waits"
+        );
+        assert_eq!(
+            driver
+                .client
+                .query_one("SELECT count(*) FROM planning_latency WHERE n=1", &[])
+                .unwrap()
+                .get::<_, i64>(0),
+            128
+        );
     }
     driver.client.batch_execute("CREATE TEMP TABLE planning_other(id int PRIMARY KEY,n int); INSERT INTO planning_other VALUES(1,0)").unwrap();
     let edits = [
-        Change::Cell { table: "planning_latency".into(), original_columns:None, original:vec![Value::Integer(1),Value::Integer(1)], column:"n".into(), value:Value::Integer(2) },
-        Change::Cell { table: "planning_other".into(), original_columns:None, original:vec![Value::Integer(1),Value::Integer(0)], column:"n".into(), value:Value::Integer(2) },
+        Change::Cell {
+            table: "planning_latency".into(),
+            original_columns: None,
+            original: vec![Value::Integer(1), Value::Integer(1)],
+            column: "n".into(),
+            value: Value::Integer(2),
+        },
+        Change::Cell {
+            table: "planning_other".into(),
+            original_columns: None,
+            original: vec![Value::Integer(1), Value::Integer(0)],
+            column: "n".into(),
+            value: Value::Integer(2),
+        },
     ];
     groups.store(0, Ordering::SeqCst);
     let start = Instant::now();
     let plan = driver.plan(&edits).unwrap();
     driver.apply(&plan).unwrap();
-    eprintln!("two-table plan+apply_ms={:.2}",start.elapsed().as_secs_f64()*1000.0);
-    assert_eq!(groups.load(Ordering::SeqCst),3,"multiple tables must not add network waits");
-    assert_eq!(driver.client.query_one("SELECT n FROM planning_other",&[]).unwrap().get::<_,i32>(0),2);
+    eprintln!(
+        "two-table plan+apply_ms={:.2}",
+        start.elapsed().as_secs_f64() * 1000.0
+    );
+    assert_eq!(
+        groups.load(Ordering::SeqCst),
+        3,
+        "multiple tables must not add network waits"
+    );
+    assert_eq!(
+        driver
+            .client
+            .query_one("SELECT n FROM planning_other", &[])
+            .unwrap()
+            .get::<_, i32>(0),
+        2
+    );
     let table = plan.schemas[0].0.clone();
     driver.client.batch_execute("SELECT 1").unwrap(); // Drain baseline statement cleanup outside timing.
     for sample in 0..6 {
-        let edits = [Change::Cell { table:table.clone(), original_columns:None,
-            original:vec![Value::Integer(1),Value::Integer(2+sample)], column:"n".into(), value:Value::Integer(3+sample) }];
+        let edits = [Change::Cell {
+            table: table.clone(),
+            original_columns: None,
+            original: vec![Value::Integer(1), Value::Integer(2 + sample)],
+            column: "n".into(),
+            value: Value::Integer(3 + sample),
+        }];
         groups.store(0, Ordering::SeqCst);
         let start = Instant::now();
         let plan = driver.plan(&edits).unwrap();
-        let preview_ms = start.elapsed().as_secs_f64()*1000.0;
-        assert_eq!(groups.load(Ordering::SeqCst),0,"cached preparation must be local");
+        let preview_ms = start.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(
+            groups.load(Ordering::SeqCst),
+            0,
+            "cached preparation must be local"
+        );
         driver.apply(&plan).unwrap();
-        eprintln!("cached sample={sample} preview_ms={preview_ms:.3} plan+apply_ms={:.2}",start.elapsed().as_secs_f64()*1000.0);
-        assert_eq!(groups.load(Ordering::SeqCst),2,"warm save needs only guarded execution and commit");
-        assert_eq!(driver.client.query_typed(&format!("SELECT n FROM {table} WHERE id=1"),&[]).unwrap()[0].get::<_,i32>(0),3+sample as i32);
+        eprintln!(
+            "cached sample={sample} preview_ms={preview_ms:.3} plan+apply_ms={:.2}",
+            start.elapsed().as_secs_f64() * 1000.0
+        );
+        assert_eq!(
+            groups.load(Ordering::SeqCst),
+            2,
+            "warm save needs only guarded execution and commit"
+        );
+        assert_eq!(
+            driver
+                .client
+                .query_typed(&format!("SELECT n FROM {table} WHERE id=1"), &[])
+                .unwrap()[0]
+                .get::<_, i32>(0),
+            3 + sample as i32
+        );
     }
     drop(driver);
     proxy.join().unwrap();

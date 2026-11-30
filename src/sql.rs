@@ -1,20 +1,62 @@
 //! Dialect-aware statement boundaries shared by editor and execution.
 use std::{ffi::CString, ops::Range};
+pub mod bigquery;
+pub mod clickhouse;
 pub mod destructive;
 pub mod mysql;
+pub mod oracle;
+pub mod snowflake;
+pub mod sqlserver;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Dialect {
     #[default]
     Sqlite,
     Postgres,
+    SqlServer,
+    Redshift,
+    Snowflake,
+    BigQuery,
+    ClickHouse,
+    Oracle,
     Mysql(mysql::Mode),
 }
 impl Dialect {
     pub fn for_engine(engine: &str) -> Self {
-        if engine.eq_ignore_ascii_case("postgresql") {
+        if engine.eq_ignore_ascii_case("Snowflake") {
+            Self::Snowflake
+        } else if engine.eq_ignore_ascii_case("ClickHouse") {
+            Self::ClickHouse
+        } else if engine.eq_ignore_ascii_case("Oracle") {
+            Self::Oracle
+        } else if engine.eq_ignore_ascii_case("BigQuery") {
+            Self::BigQuery
+        } else if engine.eq_ignore_ascii_case("Amazon Redshift") {
+            Self::Redshift
+        } else if engine.eq_ignore_ascii_case("SQL Server")
+            || engine.eq_ignore_ascii_case("Microsoft SQL Server")
+        {
+            Self::SqlServer
+        } else if [
+            "postgresql",
+            "CockroachDB",
+            "Cockroach",
+            "Greenplum",
+            "DuckDB",
+            "Vertica",
+            "Amazon Athena",
+            "Athena",
+        ]
+        .iter()
+        .any(|name| engine.eq_ignore_ascii_case(name))
+        {
             Self::Postgres
-        } else if engine.eq_ignore_ascii_case("mysql") || engine.eq_ignore_ascii_case("mariadb") {
+        } else if engine.eq_ignore_ascii_case("mysql")
+            || engine.eq_ignore_ascii_case("mariadb")
+            || engine.eq_ignore_ascii_case("SingleStore")
+        {
             Self::Mysql(mysql::Mode::default())
         } else {
             Self::Sqlite
@@ -29,6 +71,18 @@ pub fn postgres_statements(sql: &str) -> Result<Vec<Range<usize>>, String> {
 }
 
 fn postgres_ranges(sql: &str, strict: bool) -> Result<Vec<Range<usize>>, String> {
+    postgres_ranges_with_backslashes(sql, strict, false)
+}
+
+pub fn redshift_statements(sql: &str) -> Result<Vec<Range<usize>>, String> {
+    postgres_ranges_with_backslashes(sql, true, true)
+}
+
+fn postgres_ranges_with_backslashes(
+    sql: &str,
+    strict: bool,
+    backslash_strings: bool,
+) -> Result<Vec<Range<usize>>, String> {
     let bytes = sql.as_bytes();
     let mut i = 0;
     let mut start = 0;
@@ -38,9 +92,10 @@ fn postgres_ranges(sql: &str, strict: bool) -> Result<Vec<Range<usize>>, String>
             b'\'' | b'"' => {
                 let quote = bytes[i];
                 let escape = quote == b'\''
-                    && i > 0
-                    && matches!(bytes[i - 1], b'e' | b'E')
-                    && (i < 2 || !pg_ident(bytes[i - 2]));
+                    && (backslash_strings
+                        || (i > 0
+                            && matches!(bytes[i - 1], b'e' | b'E')
+                            && (i < 2 || !pg_ident(bytes[i - 2]))));
                 i += 1;
                 let mut closed = false;
                 while i < bytes.len() {
@@ -205,9 +260,20 @@ pub fn execution_range_for_dialect(
     dialect: Dialect,
 ) -> Option<Range<usize>> {
     let contains_code = |text: &str| match dialect {
+        Dialect::ClickHouse => {
+            clickhouse::ranges(text, false).is_ok_and(|ranges| !ranges.is_empty())
+        }
+        Dialect::Snowflake => snowflake::ranges(text, false).is_ok_and(|ranges| !ranges.is_empty()),
+        Dialect::Oracle => oracle::ranges(text, false).is_ok_and(|ranges| !ranges.is_empty()),
+        Dialect::BigQuery => bigquery::ranges(text, false).is_ok_and(|ranges| !ranges.is_empty()),
         Dialect::Sqlite => has_code(text),
-        Dialect::Postgres => pg_has_code(text),
-        Dialect::Mysql(mode) => mysql::ranges(text, mode, false).is_ok_and(|ranges| !ranges.is_empty()),
+        Dialect::Postgres | Dialect::Redshift => pg_has_code(text),
+        Dialect::SqlServer => {
+            sqlserver::batches(text, false).is_ok_and(|ranges| !ranges.is_empty())
+        }
+        Dialect::Mysql(mode) => {
+            mysql::ranges(text, mode, false).is_ok_and(|ranges| !ranges.is_empty())
+        }
     };
     if all {
         return contains_code(sql).then_some(0..sql.len());
@@ -218,8 +284,14 @@ pub fn execution_range_for_dialect(
         return contains_code(&sql[start..end]).then_some(start..end);
     }
     let ranges = match dialect {
+        Dialect::ClickHouse => clickhouse::ranges(sql, false).unwrap_or_default(),
+        Dialect::Snowflake => snowflake::ranges(sql, false).unwrap_or_default(),
+        Dialect::Oracle => oracle::ranges(sql, false).unwrap_or_default(),
+        Dialect::BigQuery => bigquery::ranges(sql, false).unwrap_or_default(),
         Dialect::Sqlite => statements(sql),
         Dialect::Postgres => postgres_ranges(sql, false).unwrap_or_default(),
+        Dialect::Redshift => postgres_ranges_with_backslashes(sql, false, true).unwrap_or_default(),
+        Dialect::SqlServer => sqlserver::batches(sql, false).unwrap_or_default(),
         Dialect::Mysql(mode) => mysql::editor_ranges(sql, mode),
     };
     ranges
@@ -244,15 +316,20 @@ mod tests {
         let sql = "DELIMITER $$\nCREATE PROCEDURE p() BEGIN SELECT 1; SELECT 2; END$$\nDELIMITER ;\nSELECT 3;";
         let caret = sql.find("SELECT 2").unwrap();
         let range = execution_range_for_dialect(sql, caret..caret, false, dialect).unwrap();
-        assert_eq!(&sql[range], "CREATE PROCEDURE p() BEGIN SELECT 1; SELECT 2; END$$");
+        assert_eq!(
+            &sql[range],
+            "CREATE PROCEDURE p() BEGIN SELECT 1; SELECT 2; END$$"
+        );
     }
 
     #[test]
     fn mysql_caret_on_client_directive_does_not_run_an_unrelated_statement() {
         let sql = "DELIMITER $$\nSELECT 1$$\nDELIMITER ;\nSELECT 2;";
         for caret in [0, sql.find("DELIMITER ;").unwrap() + 3] {
-            assert_eq!(execution_range_for_dialect(sql, caret..caret, false,
-                Dialect::for_engine("MySQL")), None);
+            assert_eq!(
+                execution_range_for_dialect(sql, caret..caret, false, Dialect::for_engine("MySQL")),
+                None
+            );
         }
     }
 
@@ -338,5 +415,19 @@ mod tests {
             sql[execution_range(sql, end..end, false).unwrap()].trim(),
             "SELECT '日本';"
         );
+    }
+}
+
+#[cfg(test)]
+mod redshift_tests {
+    use super::*;
+    #[test]
+    fn redshift_plain_strings_preserve_backslash_escaped_quotes() {
+        let sql = "SELECT 'a\\';still string'; SELECT 2";
+        let ranges = redshift_statements(sql).unwrap();
+        assert_eq!(ranges.len(), 2);
+        assert_eq!(&sql[ranges[0].clone()], "SELECT 'a\\';still string';");
+        assert!(redshift_statements("SELECT 'unfinished\\'").is_err());
+        assert_eq!(Dialect::for_engine("Amazon Redshift"), Dialect::Redshift);
     }
 }

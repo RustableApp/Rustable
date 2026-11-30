@@ -82,3 +82,32 @@ cycles and checks the ninth-document bound. The helper exits and temporary data
 is removed even on failure. No database or native app is used. Requires `ps`
 with RSS in KiB (macOS/Linux); results are JSON on stdout. This excludes editor
 debounce/rendering and is not a whole-app memory or latency measurement.
+
+## Dependency review (2026-11-29)
+
+The helper lockfile pins `url` 2.5.9 (fixing RUSTSEC-2026-0592) and
+`async-executor` 1.14.1 (replacing yanked 1.14.0). Rebuild the shipped helper when
+this lockfile changes; an older existing executable does not inherit these fixes.
+
+`cargo audit` also reports `libsqlite3-sys` 0.30.1 (RUSTSEC-2026-0459) and `rsa`
+0.9.10 (RUSTSEC-2023-0071) from optional SQLx packages in the lockfile. Neither is
+in the enabled graph: `cargo tree --locked --target all -i libsqlite3-sys` and the
+same command for `rsa` both print nothing. The pinned upstream SQLx dependency
+enables PostgreSQL, JSON and async runtimes; it does not enable SQLite or MySQL.
+There are no SQLite references in upstream crate Rust sources, and the wrapper
+opens no local SQLite database. This conclusion is scoped to the current feature
+graph, not a general exception for either advisory.
+
+The enabled `lru` 0.16.4 dependency has advisory RUSTSEC-2026-0253: `pop()` can
+leave dangling links if a key's destructor panics and execution resumes after an
+unwind. In upstream commit `e74c8b82` the four caches in
+`pgls_workspace/src/workspace/server/{annotation,pg_query,tree_sitter}.rs` use
+`StatementId`, whose only fields are `Arc<str>` and which has no custom `Drop`.
+Their call sites use `get` and `put`, never `pop`. The advisory's triggering path
+is therefore not reachable in this pinned use; the vulnerable library version
+remains linked. Reassess if upstream cache keys or operations change. No advisory
+was globally ignored. Unmaintained-package warnings remain for async-std, instant,
+pin-utils and proc-macro-error; they are distinct from proven exploit paths.
+
+Read-only audit JSON and enabled-feature graph evidence are retained under
+`target/connection-expansion/security/`.

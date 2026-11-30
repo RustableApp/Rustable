@@ -1,0 +1,23 @@
+# Disposable authenticated MongoDB. Data lives only in container tmpfs.
+name: rustable-mongodb-qa
+services:
+  mongodb:
+    image: mongo:8.0@sha256:7dac4ca4cb659c3b2a265550a04be7d7a3bec739bb41d83f596b018849e2ed54
+    platform: linux/arm64
+    mem_limit: 4g
+    cpus: 2
+    ports:
+      - "127.0.0.1:47017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: rustable_fixture_admin
+      MONGO_INITDB_ROOT_PASSWORD: rustable-test-only-admin
+    volumes:
+      - ./mongodb-seed.js:/docker-entrypoint-initdb.d/seed.js:ro
+    tmpfs:
+      - /data/db
+      - /data/configdb
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--username", "rustable_fixture_admin", "--password", "rustable-test-only-admin", "--authenticationDatabase", "admin", "--eval", "db.adminCommand({ping:1})"]
+      interval: 2s
+      timeout: 5s
+      retries: 30

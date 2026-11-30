@@ -1,0 +1,15 @@
+name: rustable-cockroach-qa
+services:
+  cockroach:
+    image: cockroachdb/cockroach:v25.4.21
+    platform: linux/arm64
+    entrypoint: ["/cockroach/cockroach"]
+    cpus: 2
+    mem_limit: 2g
+    command: ["start-single-node", "--insecure", "--listen-addr=0.0.0.0:26257", "--store=type=mem,size=768MiB", "--cache=128MiB", "--max-sql-memory=128MiB"]
+    ports: ["127.0.0.1:54330:26257"]
+    healthcheck:
+      test: ["CMD", "cockroach", "sql", "--insecure", "--host=localhost:26257", "--execute=SELECT 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 30

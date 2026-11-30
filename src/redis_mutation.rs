@@ -27,20 +27,45 @@ impl Mutation {
             return Err("Unlock editing before changing Redis data.".into());
         }
         if !self.entries.is_empty() {
-            if self.action != Action::Create || !matches!(self.kind.as_str(), "hash" | "list" | "set" | "zset") {
+            if self.action != Action::Create
+                || !matches!(self.kind.as_str(), "hash" | "list" | "set" | "zset")
+            {
                 return Err("Multiple entries are supported when creating hashes, lists, sets or sorted sets.".into());
             }
-            if self.entries.len() >= 100 { return Err("Create at most 100 entries at once.".into()); }
+            if self.entries.len() >= 100 {
+                return Err("Create at most 100 entries at once.".into());
+            }
             let mut total = self.field.len().saturating_add(self.value.len());
             let mut names = std::collections::HashSet::new();
-            if self.kind != "list" { names.insert(if self.kind == "set" { self.value.as_slice() } else { self.field.as_slice() }); }
+            if self.kind != "list" {
+                names.insert(if self.kind == "set" {
+                    self.value.as_slice()
+                } else {
+                    self.field.as_slice()
+                });
+            }
             for (field, value) in &self.entries {
-                total = total.saturating_add(field.len()).saturating_add(value.len());
-                if total > 65536 { return Err("Combined creation entries are limited to 64 KiB.".into()); }
-                if self.kind != "list" && !names.insert(if self.kind == "set" { value.as_slice() } else { field.as_slice() }) {
+                total = total
+                    .saturating_add(field.len())
+                    .saturating_add(value.len());
+                if total > 65536 {
+                    return Err("Combined creation entries are limited to 64 KiB.".into());
+                }
+                if self.kind != "list"
+                    && !names.insert(if self.kind == "set" {
+                        value.as_slice()
+                    } else {
+                        field.as_slice()
+                    })
+                {
                     return Err("Creation entries must not repeat a field or member.".into());
                 }
-                if self.kind == "zset" && !std::str::from_utf8(value).ok().and_then(|s|s.parse::<f64>().ok()).is_some_and(f64::is_finite) {
+                if self.kind == "zset"
+                    && !std::str::from_utf8(value)
+                        .ok()
+                        .and_then(|s| s.parse::<f64>().ok())
+                        .is_some_and(f64::is_finite)
+                {
                     return Err("Every score must be a finite number.".into());
                 }
             }

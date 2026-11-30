@@ -156,12 +156,18 @@ pub(crate) struct LaunchSocket {
 impl LaunchSocket {
     pub fn new(explicit: Option<std::path::PathBuf>) -> std::io::Result<Self> {
         if let Some(path) = explicit {
-            return Ok(Self { path, _directory: None });
+            return Ok(Self {
+                path,
+                _directory: None,
+            });
         }
         use std::os::unix::fs::PermissionsExt;
         let directory = tempfile::Builder::new().prefix("rustable-mcp-").tempdir()?;
         std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))?;
-        Ok(Self { path: directory.path().join("workspace.sock"), _directory: Some(directory) })
+        Ok(Self {
+            path: directory.path().join("workspace.sock"),
+            _directory: Some(directory),
+        })
     }
 }
 
@@ -176,10 +182,16 @@ mod launch_tests {
         let second = LaunchSocket::new(None).unwrap();
         assert_ne!(first.path, second.path);
         let parent = first.path.parent().unwrap().to_owned();
-        assert_eq!(std::fs::metadata(&parent).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(
+            std::fs::metadata(&parent).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
         let bridge = listen(&first.path, eframe::egui::Context::default()).unwrap();
         assert!(bridge.connector.is_some());
-        assert_eq!(std::fs::metadata(&first.path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            std::fs::metadata(&first.path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         drop(bridge);
         drop(first);
         assert!(!parent.exists());
@@ -320,8 +332,11 @@ pub fn client(path: &std::path::Path) -> i32 {
             Some("tools/list") => json!({"tools":definitions()}),
             Some("tools/call") => {
                 let result = (|| -> Result<Value, String> {
-                    let mut stream = UnixStream::connect(path)
-                        .map_err(|e| format!("Open Rustable and copy its current AI connection configuration: {e}"))?;
+                    let mut stream = UnixStream::connect(path).map_err(|e| {
+                        format!(
+                            "Open Rustable and copy its current AI connection configuration: {e}"
+                        )
+                    })?;
                     stream
                         .set_read_timeout(Some(Duration::from_secs(5)))
                         .map_err(|e| e.to_string())?;
@@ -421,10 +436,20 @@ impl eframe::App for Capture {
     fn update(&mut self, ctx: &eframe::egui::Context, frame: &mut eframe::Frame) {
         let connector_qa = std::env::var_os("RUSTABLE_MATRIX_CONNECTOR_QA").is_some();
         let manager_qa = std::env::var_os("RUSTABLE_MATRIX_CONNECTOR_MANAGER_QA").is_some();
-        if connector_qa { self.app.open_matrix_connector(); }
-        if manager_qa && std::env::var_os("RUSTABLE_MATRIX_CONNECTOR_GROUP_QA").is_some() { self.app.matrix_connector_manager_fixture(); }
-        if manager_qa { self.app.render_launcher(ctx); } else { self.app.update(ctx, frame); }
-        if (connector_qa || manager_qa) && ctx.cumulative_frame_nr() < 20 { ctx.request_repaint(); }
+        if connector_qa {
+            self.app.open_matrix_connector();
+        }
+        if manager_qa && std::env::var_os("RUSTABLE_MATRIX_CONNECTOR_GROUP_QA").is_some() {
+            self.app.matrix_connector_manager_fixture();
+        }
+        if manager_qa {
+            self.app.render_launcher(ctx);
+        } else {
+            self.app.update(ctx, frame);
+        }
+        if (connector_qa || manager_qa) && ctx.cumulative_frame_nr() < 20 {
+            ctx.request_repaint();
+        }
         if std::env::var_os("RUSTABLE_MATRIX_EDIT_QA").is_some() {
             self.app.matrix_shared_edit_capture(ctx, &self.path);
             return;
@@ -462,7 +487,10 @@ impl eframe::App for Capture {
                 ctx.request_repaint();
             });
         }
-        if !self.requested && (self.app.matrix_capture_ready() || ((connector_qa || manager_qa) && ctx.cumulative_frame_nr() >= 20)) {
+        if !self.requested
+            && (self.app.matrix_capture_ready()
+                || ((connector_qa || manager_qa) && ctx.cumulative_frame_nr() >= 20))
+        {
             self.requested = true;
             ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Screenshot(Default::default()));
         }

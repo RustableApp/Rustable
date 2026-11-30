@@ -1,27 +1,41 @@
-#[path = "settings.rs"]
-mod settings;
-#[path = "query_protection.rs"]
-mod query_protection;
 #[cfg(unix)]
-pub(crate) mod matrix_edit;
+mod matrix;
 #[cfg(all(test, unix))]
 #[path = "app/matrix_connections_tests.rs"]
 mod matrix_connections_tests;
 #[cfg(unix)]
-mod matrix;
+pub(crate) mod matrix_edit;
+#[cfg(target_os = "macos")]
+#[path = "native_menu_app.rs"]
+mod native_menu_app;
+#[path = "query_protection.rs"]
+mod query_protection;
 #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "qa")))]
 #[path = "result_pages_qa.rs"]
 mod result_pages_qa;
+#[path = "settings.rs"]
+mod settings;
+#[path = "sql_schema_dialogs.rs"]
+mod sql_schema_dialogs;
+#[path = "sql_schema_editor.rs"]
+mod sql_schema_editor;
 use crate::controls::rounded_action_buttons;
 use web_time::Instant;
 #[path = "bulk_rows.rs"]
 mod bulk_rows;
 #[path = "change_history.rs"]
 mod change_history;
+#[cfg(all(feature = "qa", not(target_arch = "wasm32")))]
+#[path = "duckdb_csv_qa.rs"]
+mod duckdb_csv_qa;
+#[cfg(all(feature = "qa", not(target_arch = "wasm32")))]
+#[path = "duckdb_edit_qa.rs"]
+mod duckdb_edit_qa;
+#[cfg(all(feature = "qa", not(target_arch = "wasm32")))]
+#[path = "duckdb_index_qa.rs"]
+mod duckdb_index_qa;
 #[path = "navigation_confirmation.rs"]
 mod navigation_confirmation;
-#[path = "transaction_indicator.rs"]
-mod transaction_indicator;
 #[path = "navigator.rs"]
 pub(crate) mod navigator;
 #[path = "query_history.rs"]
@@ -35,18 +49,26 @@ mod query_library;
 mod query_monitor;
 #[path = "query_result_tabs.rs"]
 mod query_result_tabs;
+#[path = "schema_refresh.rs"]
+mod schema_refresh;
+#[cfg(all(feature = "qa", not(target_arch = "wasm32")))]
+#[path = "sqlserver_csv_qa.rs"]
+mod sqlserver_csv_qa;
+#[cfg(all(feature = "qa", not(target_arch = "wasm32")))]
+#[path = "sqlserver_edit_qa.rs"]
+mod sqlserver_edit_qa;
 #[path = "table_export.rs"]
 mod table_export;
 #[path = "table_tabs.rs"]
 mod table_tabs;
-#[path = "schema_refresh.rs"]
-mod schema_refresh;
+#[path = "transaction_indicator.rs"]
+mod transaction_indicator;
 use navigation_confirmation::{NavigationAction, NavigationConfirmation};
 #[cfg(target_arch = "wasm32")]
 #[path = "browser_files.rs"]
 mod browser_files;
 #[path = "connections.rs"]
-mod connections;
+pub(crate) mod connections;
 #[path = "csv_mapping.rs"]
 mod csv_mapping;
 #[path = "inserts.rs"]
@@ -74,7 +96,8 @@ fn error_toast(ctx: &egui::Context, error: &str, actions: impl FnOnce(&mut egui:
     let mut dismissed = false;
     egui::Area::new(egui::Id::new("error-notification"))
         .anchor(egui::Align2::RIGHT_BOTTOM, [-16.0, -48.0])
-        .order(egui::Order::Foreground).movable(false)
+        .order(egui::Order::Foreground)
+        .movable(false)
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style())
                 .inner_margin(14)
@@ -223,7 +246,10 @@ impl QueryDocument {
 // empty scratchpad so another tab cannot silently take its place.
 fn single_scratchpads(documents: Vec<QueryDocument>) -> Vec<QueryDocument> {
     let mut seen = std::collections::HashSet::new();
-    documents.into_iter().filter(|document| seen.insert(document.scope.clone())).collect()
+    documents
+        .into_iter()
+        .filter(|document| seen.insert(document.scope.clone()))
+        .collect()
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -236,9 +262,17 @@ enum Appearance {
     SolarizedDark,
 }
 impl Appearance {
-    const ALL: [Self; 5] = [Self::System, Self::Light, Self::Dark, Self::SolarizedLight, Self::SolarizedDark];
+    const ALL: [Self; 5] = [
+        Self::System,
+        Self::Light,
+        Self::Dark,
+        Self::SolarizedLight,
+        Self::SolarizedDark,
+    ];
 
-    fn solarized(self) -> bool { matches!(self, Self::SolarizedLight | Self::SolarizedDark) }
+    fn solarized(self) -> bool {
+        matches!(self, Self::SolarizedLight | Self::SolarizedDark)
+    }
     fn label(self) -> &'static str {
         match self {
             Self::System => "System",
@@ -258,7 +292,12 @@ impl Appearance {
 }
 
 #[derive(Default, PartialEq, Clone, Copy)]
-enum ResultView { #[default] Data, Message, Chart }
+enum ResultView {
+    #[default]
+    Data,
+    Message,
+    Chart,
+}
 
 struct QueryTab {
     draft_scope: Option<String>,
@@ -298,9 +337,15 @@ impl QueryTab {
         if self.selected_pin == Some(index) {
             self.result_search.cancel();
             self.selected_pin = None;
-            self.grid = self.results.get(self.result_index).cloned().unwrap_or_default();
+            self.grid = self
+                .results
+                .get(self.result_index)
+                .cloned()
+                .unwrap_or_default();
             self.result_pages = Default::default();
-        } else if let Some(selected) = &mut self.selected_pin && *selected > index {
+        } else if let Some(selected) = &mut self.selected_pin
+            && *selected > index
+        {
             *selected -= 1;
         }
     }
@@ -522,6 +567,14 @@ pub struct Rustable {
     #[cfg(target_arch = "wasm32")]
     redis_demo_active: bool,
     redis_workspace: Option<crate::redis_workspace::Workspace>,
+    #[cfg(not(target_arch = "wasm32"))]
+    document_workspace: Option<crate::document_workspace::Workspace>,
+    #[cfg(not(target_arch = "wasm32"))]
+    cassandra_workspace: Option<crate::cassandra_workspace::Workspace>,
+    #[cfg(not(target_arch = "wasm32"))]
+    influx_workspace: Option<crate::influx_workspace::Workspace>,
+    #[cfg(not(target_arch = "wasm32"))]
+    dynamodb_workspace: Option<crate::dynamodb_workspace::Workspace>,
     language: crate::editor_language::LanguageSession,
     active_profile: Option<ProfileIdentity>,
     profiles_revision: u64,
@@ -531,6 +584,8 @@ pub struct Rustable {
     started: Instant,
     label: String,
     engine: String,
+    capabilities: db::ConnectorCapabilities,
+    warehouse_context: Option<db::WarehouseContext>,
     session_dialect: Option<crate::sql::Dialect>,
     schemas: db::SchemaCatalog,
     connected_database: Option<String>,
@@ -618,6 +673,7 @@ pub struct Rustable {
     add_column: Option<ColumnDraft>,
     alter_column: Option<AlterDraft>,
     index_draft: Option<IndexDraft>,
+    create_table: Option<sql_schema_editor::TableDraft>,
     files_tx: mpsc::Sender<FileAction>,
     files_rx: mpsc::Receiver<FileAction>,
     frame_ms: f32,
@@ -692,8 +748,12 @@ impl Rustable {
     }
     pub(crate) fn manager_shortcut(&mut self, ctx: &egui::Context) {
         #[cfg(unix)]
-        if self.matrix_interaction_locked() || self.matrix_connector_open() { return; }
-        if crate::session_windows::close_confirmation_open(ctx) { return; }
+        if self.matrix_interaction_locked() || self.matrix_connector_open() {
+            return;
+        }
+        if crate::session_windows::close_confirmation_open(ctx) {
+            return;
+        }
         if ctx.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::N)) {
             if self.child_window {
                 self.manager_requested = true;
@@ -704,6 +764,8 @@ impl Rustable {
     }
     /// The launcher owns preferences and recovery; it never renders a database workspace.
     pub(crate) fn render_launcher(&mut self, ctx: &egui::Context) -> bool {
+        #[cfg(target_os = "macos")]
+        self.native_menu_frame(ctx);
         self.settings_shortcut(ctx);
         self.poll();
         self.manager_shortcut(ctx);
@@ -726,9 +788,13 @@ impl Rustable {
     pub(crate) fn active_profile_id(&self) -> Option<crate::connection_profiles::ProfileId> {
         self.active_profile.as_ref().map(|profile| profile.id)
     }
-    pub(crate) fn select_manager_profile(&mut self, id: Option<crate::connection_profiles::ProfileId>) {
+    pub(crate) fn select_manager_profile(
+        &mut self,
+        id: Option<crate::connection_profiles::ProfileId>,
+    ) {
         if let Some(id) = id {
-            self.connection_manager.reveal_profile(id, &self.prefs.saved_connections);
+            self.connection_manager
+                .reveal_profile(id, &self.prefs.saved_connections);
         }
     }
 
@@ -739,39 +805,149 @@ impl Rustable {
         let color = self.active_connection_style().color;
         Color32::from_rgb(color[0], color[1], color[2])
     }
-    pub(crate) fn workspace_database(&self) -> Option<&str> { self.connected_database.as_deref() }
+    pub(crate) fn workspace_database(&self) -> Option<&str> {
+        self.connected_database.as_deref()
+    }
     pub(crate) fn has_connection(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(workspace) = &self.redis_workspace { return workspace.connected; }
+        if let Some(workspace) = &self.redis_workspace {
+            return workspace.connected;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(workspace) = &self.document_workspace {
+            return workspace.connected;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(workspace) = &self.cassandra_workspace {
+            return workspace.connected;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(workspace) = &self.influx_workspace {
+            return workspace.connected;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(workspace) = &self.dynamodb_workspace {
+            return workspace.connected;
+        }
         !self.engine.is_empty()
+    }
+    #[cfg(all(feature = "qa", not(target_arch = "wasm32")))]
+    pub(crate) fn document_workspace_mut(
+        &mut self,
+    ) -> Option<&mut crate::document_workspace::Workspace> {
+        self.document_workspace.as_mut()
+    }
+    #[cfg(all(feature = "qa", not(target_arch = "wasm32")))]
+    pub(crate) fn replace_document_workspace(
+        &mut self,
+        workspace: crate::document_workspace::Workspace,
+    ) {
+        self.document_workspace = Some(workspace);
     }
     pub(crate) fn close_blocked(&self) -> bool {
         self.close_work_blocked() || self.has_pending_edits()
     }
     pub(crate) fn close_work_blocked(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        if self.redis_workspace.as_ref().is_some_and(|workspace| workspace.busy()) { return true; }
+        if self
+            .redis_workspace
+            .as_ref()
+            .is_some_and(|workspace| workspace.busy())
+        {
+            return true;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self
+            .document_workspace
+            .as_ref()
+            .is_some_and(|workspace| workspace.busy())
+        {
+            return true;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self
+            .cassandra_workspace
+            .as_ref()
+            .is_some_and(|workspace| workspace.busy())
+        {
+            return true;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self
+            .influx_workspace
+            .as_ref()
+            .is_some_and(|workspace| workspace.busy())
+        {
+            return true;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self
+            .dynamodb_workspace
+            .as_ref()
+            .is_some_and(|workspace| workspace.busy())
+        {
+            return true;
+        }
         self.worker.transaction_state().blocks_replacement() || self.pending.is_some()
     }
     pub(crate) fn has_pending_edits(&self) -> bool {
-        !self.changes.is_empty() || self.cell_draft_changed() || self.inline_rename_changed()
+        #[cfg(not(target_arch = "wasm32"))]
+        if self
+            .document_workspace
+            .as_ref()
+            .is_some_and(|workspace| workspace.has_staged_changes())
+            || self
+                .dynamodb_workspace
+                .as_ref()
+                .is_some_and(|workspace| workspace.has_staged_changes())
+        {
+            return true;
+        }
+        !self.changes.is_empty()
+            || self.create_table.is_some()
+            || self.add_column.is_some()
+            || self.cell_draft_changed()
+            || self.inline_rename_changed()
+    }
+    fn discard_specialized_changes(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(workspace) = &mut self.document_workspace {
+                workspace.discard_staged_changes();
+            }
+            if let Some(workspace) = &mut self.dynamodb_workspace {
+                workspace.discard_staged_changes();
+            }
+        }
     }
     pub(crate) fn discard_for_close(&mut self) {
-        if !self.close_work_blocked() { self.discard_changes(); }
+        if !self.close_work_blocked() {
+            self.discard_specialized_changes();
+            self.discard_changes();
+        }
     }
     // The oldest editor is the connection's persistent scratchpad, even when
     // closed. Other tabs and the reopen stack are only retained in memory.
     fn scratchpad(&self) -> Option<&QueryTab> {
-        self.tabs.iter().chain(&self.closed_tabs).min_by_key(|tab| tab.id)
+        self.tabs
+            .iter()
+            .chain(&self.closed_tabs)
+            .min_by_key(|tab| tab.id)
     }
     pub(crate) fn recovery_documents(&self) -> Vec<QueryDocument> {
-        let mut documents: Vec<_> = self.window_recovery.iter().map(QueryDocument::capture).collect();
+        let mut documents: Vec<_> = self
+            .window_recovery
+            .iter()
+            .map(QueryDocument::capture)
+            .collect();
         if let Some(tab) = self.scratchpad() {
             let mut document = QueryDocument::capture(tab);
             document.scope = self.draft_scope.clone().or(document.scope);
             document.closed = true;
             // A dormant placeholder must not replace a not-yet-opened draft.
-            if document.recoverable() || !documents.iter().any(|saved| saved.scope == document.scope) {
+            if document.recoverable()
+                || !documents.iter().any(|saved| saved.scope == document.scope)
+            {
                 documents.insert(0, document);
             }
         }
@@ -779,7 +955,8 @@ impl Rustable {
     }
     pub(crate) fn archive_window(&mut self, mut child: Self) {
         for document in child.recovery_documents() {
-            self.window_recovery.retain(|tab| tab.draft_scope != document.scope);
+            self.window_recovery
+                .retain(|tab| tab.draft_scope != document.scope);
             self.window_recovery.push(document.restore());
         }
         self.merge_window_preferences(&mut child);
@@ -805,7 +982,9 @@ impl Rustable {
         child.prefs.pane_sizes = self.prefs.pane_sizes;
         if child.prefs.redis_browser != self.prefs.redis_browser {
             child.prefs.redis_browser = self.prefs.redis_browser.clone();
-            if let Some(workspace)=&mut child.redis_workspace {workspace.reset_preferences();}
+            if let Some(workspace) = &mut child.redis_workspace {
+                workspace.reset_preferences();
+            }
         }
         child.prefs.activity_visible = self.prefs.activity_visible;
         child.prefs.page_size = self.prefs.page_size;
@@ -828,7 +1007,9 @@ impl Rustable {
         self.prefs.pane_sizes = child.prefs.pane_sizes;
         if self.prefs.redis_browser != child.prefs.redis_browser {
             self.prefs.redis_browser = child.prefs.redis_browser.clone();
-            if let Some(workspace)=&mut self.redis_workspace {workspace.reset_preferences();}
+            if let Some(workspace) = &mut self.redis_workspace {
+                workspace.reset_preferences();
+            }
         }
         self.prefs.activity_visible = child.prefs.activity_visible;
         self.prefs.page_size = child.prefs.page_size;
@@ -861,7 +1042,11 @@ impl Rustable {
             connections_migrated: true,
             ..Default::default()
         };
-        if let crate::session_windows::WindowConnection::Redis { settings, password, sentinel_password } = request.connection {
+        if let crate::session_windows::WindowConnection::DynamoDb {
+            settings,
+            credentials,
+        } = request.connection
+        {
             let mut app = Self::with_optional_connection(ctx, prefs, None, None);
             app.active_profile = request.identity;
             app.child_window = true;
@@ -869,18 +1054,166 @@ impl Rustable {
             app.shared_preferences_revision = self.shared_preferences_revision;
             app.profiles_revision = self.profiles_revision;
             #[cfg(not(target_arch = "wasm32"))]
-            { app.engine = "Redis".into(); app.label = request.title;
-              app.redis_workspace = Some(crate::redis_workspace::Workspace::new_with_sentinel(*settings, password, sentinel_password, ctx.clone())); }
+            {
+                app.engine = "DynamoDB".into();
+                app.label = request.title;
+                app.dynamodb_workspace = Some(crate::dynamodb_workspace::Workspace::new(
+                    settings,
+                    credentials,
+                    ctx.clone(),
+                ));
+            }
             #[cfg(target_arch = "wasm32")]
-            { let _ = (settings, password, sentinel_password); app.error = Some("Redis connections require the desktop app.".into()); }
+            {
+                let _ = (settings, credentials);
+                app.error = Some("DynamoDB connections require the desktop app.".into());
+            }
+            return app;
+        }
+        if let crate::session_windows::WindowConnection::Cassandra {
+            settings,
+            credentials,
+        } = request.connection
+        {
+            let mut app = Self::with_optional_connection(ctx, prefs, None, None);
+            app.active_profile = request.identity;
+            app.child_window = true;
+            app.connections = false;
+            app.shared_preferences_revision = self.shared_preferences_revision;
+            app.profiles_revision = self.profiles_revision;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                app.engine = "Cassandra".into();
+                app.label = request.title;
+                app.cassandra_workspace = Some(crate::cassandra_workspace::Workspace::new(
+                    settings,
+                    credentials,
+                    ctx.clone(),
+                ));
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = (settings, credentials);
+                app.error = Some("Cassandra connections require the desktop app.".into());
+            }
+            return app;
+        }
+        if let crate::session_windows::WindowConnection::InfluxDb {
+            settings,
+            credentials,
+        } = request.connection
+        {
+            let mut app = Self::with_optional_connection(ctx, prefs, None, None);
+            app.active_profile = request.identity;
+            app.child_window = true;
+            app.connections = false;
+            app.shared_preferences_revision = self.shared_preferences_revision;
+            app.profiles_revision = self.profiles_revision;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                app.engine = "InfluxDB".into();
+                app.label = request.title;
+                app.influx_workspace = Some(crate::influx_workspace::Workspace::new(
+                    settings,
+                    credentials,
+                    ctx.clone(),
+                ));
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = (settings, credentials);
+                app.error = Some("InfluxDB connections require the desktop app.".into());
+            }
+            return app;
+        }
+        if let crate::session_windows::WindowConnection::Document {
+            settings,
+            credentials,
+        } = request.connection
+        {
+            let mut app = Self::with_optional_connection(ctx, prefs, None, None);
+            app.active_profile = request.identity;
+            app.child_window = true;
+            app.connections = false;
+            app.shared_preferences_revision = self.shared_preferences_revision;
+            app.profiles_revision = self.profiles_revision;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                app.engine = settings.engine.label().into();
+                app.label = request.title;
+                app.document_workspace = Some(crate::document_workspace::Workspace::new(
+                    settings,
+                    credentials,
+                    ctx.clone(),
+                ));
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = (settings, credentials);
+                app.error = Some("Document connections require the desktop app.".into());
+            }
+            return app;
+        }
+        if let crate::session_windows::WindowConnection::Redis {
+            settings,
+            password,
+            sentinel_password,
+        } = request.connection
+        {
+            let mut app = Self::with_optional_connection(ctx, prefs, None, None);
+            app.active_profile = request.identity;
+            app.child_window = true;
+            app.connections = false;
+            app.shared_preferences_revision = self.shared_preferences_revision;
+            app.profiles_revision = self.profiles_revision;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                app.engine = "Redis".into();
+                app.label = request.title;
+                app.redis_workspace = Some(crate::redis_workspace::Workspace::new_with_sentinel(
+                    *settings,
+                    password,
+                    sentinel_password,
+                    ctx.clone(),
+                ));
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = (settings, password, sentinel_password);
+                app.error = Some("Redis connections require the desktop app.".into());
+            }
             return app;
         }
         let command = match request.connection {
+            crate::session_windows::WindowConnection::DynamoDb { .. } => unreachable!(),
+            crate::session_windows::WindowConnection::Cassandra { .. } => unreachable!(),
+            crate::session_windows::WindowConnection::InfluxDb { .. } => unreachable!(),
+            crate::session_windows::WindowConnection::Document { .. } => unreachable!(),
+            crate::session_windows::WindowConnection::Service(config) => {
+                Command::OpenService(*config)
+            }
+            crate::session_windows::WindowConnection::Warehouse(config) => {
+                Command::OpenWarehouse(*config)
+            }
+            crate::session_windows::WindowConnection::PgCompatible(config) => {
+                Command::OpenPgCompatible(*config)
+            }
+            crate::session_windows::WindowConnection::DuckDb(config) => Command::OpenDuckDb(config),
+            crate::session_windows::WindowConnection::Jdbc(config) => Command::OpenJdbc(*config),
+            crate::session_windows::WindowConnection::SqlServer(config) => {
+                Command::OpenSqlServer(*config)
+            }
+            crate::session_windows::WindowConnection::Athena(config) => {
+                Command::OpenAthena(*config)
+            }
             crate::session_windows::WindowConnection::Redis { .. } => unreachable!(),
             #[cfg(any(feature = "qa", test))]
             crate::session_windows::WindowConnection::Demo => Command::Open(None),
             crate::session_windows::WindowConnection::Sqlite(path) => Command::Open(Some(path)),
             crate::session_windows::WindowConnection::Mysql(config) => Command::OpenMysql(*config),
+            crate::session_windows::WindowConnection::SingleStore(config) => {
+                Command::OpenSingleStore(*config)
+            }
             crate::session_windows::WindowConnection::Postgres(config) => {
                 Command::OpenPostgres(*config)
             }
@@ -889,7 +1222,8 @@ impl Rustable {
         app.draft_scope = scope.clone();
         if scope.is_some() {
             let (matching, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.window_recovery)
-                .into_iter().partition(|tab| tab.draft_scope == scope);
+                .into_iter()
+                .partition(|tab| tab.draft_scope == scope);
             app.window_recovery = matching;
             self.window_recovery = others;
         }
@@ -917,10 +1251,17 @@ impl Rustable {
         extra: Vec<QueryDocument>,
     ) {
         self.prefs.queries.clear();
-        self.prefs.documents = self.scratchpad().map(QueryDocument::capture).into_iter().collect();
+        self.prefs.documents = self
+            .scratchpad()
+            .map(QueryDocument::capture)
+            .into_iter()
+            .collect();
         self.prefs.closed_documents.clear();
         self.prefs.window_documents = single_scratchpads(
-            extra.into_iter().chain(self.window_recovery.iter().map(QueryDocument::capture)).collect()
+            extra
+                .into_iter()
+                .chain(self.window_recovery.iter().map(QueryDocument::capture))
+                .collect(),
         );
         eframe::set_value(storage, "workspace", &self.prefs);
         self.prefs.documents.clear();
@@ -929,11 +1270,42 @@ impl Rustable {
     }
 
     fn supports_csv_import(&self) -> bool {
-        matches!(self.engine.as_str(), "SQLite" | "PostgreSQL" | "MySQL" | "MariaDB")
+        self.capabilities.csv_import
     }
 
     fn supports_schema_changes(&self) -> bool {
-        matches!(self.engine.as_str(), "SQLite" | "PostgreSQL")
+        if matches!(self.engine.as_str(), "DuckDB" | "SQL Server")
+            && self.changes.first().is_some_and(|change| {
+                !matches!(
+                    change,
+                    Change::DropColumn { .. }
+                        | Change::RenameColumn { .. }
+                        | Change::AddColumn { .. }
+                        | Change::AlterColumn { .. }
+                )
+            })
+        {
+            return false;
+        }
+        self.capabilities.schema_edits
+            && self
+                .objects
+                .iter()
+                .any(|object| object.name == self.browse.table && object.kind == "table")
+    }
+
+    fn supports_index_changes(&self) -> bool {
+        if matches!(self.engine.as_str(), "DuckDB" | "SQL Server")
+            && self.changes.first().is_some_and(|change| {
+                !matches!(
+                    change,
+                    Change::CreateIndex { .. } | Change::DropIndex { .. }
+                )
+            })
+        {
+            return false;
+        }
+        self.capabilities.index_edits
             && self
                 .objects
                 .iter()
@@ -941,23 +1313,59 @@ impl Rustable {
     }
 
     /// Row planners are distinct from schema rebuild/import capabilities.
-    /// Engines whose query path enforces Safe mode in the database session.
+    /// Engines eligible for the existing Matrix integration's server-enforced
+    /// safety contract. New SQL drivers keep their own narrower query policies.
     fn supports_safe_mode(&self) -> bool {
-        matches!(self.engine.as_str(), "SQLite" | "PostgreSQL" | "MySQL" | "MariaDB")
+        matches!(
+            self.engine.as_str(),
+            "SQLite" | "PostgreSQL" | "MySQL" | "MariaDB"
+        )
     }
 
     fn safe_mode_active(&self) -> bool {
-        self.safe && self.supports_safe_mode()
+        self.safe
+            && matches!(
+                self.engine.as_str(),
+                "SQLite"
+                    | "PostgreSQL"
+                    | "MySQL"
+                    | "MariaDB"
+                    | "SingleStore"
+                    | "ClickHouse"
+                    | "libSQL"
+                    | "Cloudflare D1"
+                    | "SQL Server"
+                    | "Amazon Athena"
+                    | "BigQuery"
+                    | "Snowflake"
+                    | "Amazon Redshift"
+                    | "CockroachDB"
+                    | "Greenplum"
+                    | "DuckDB"
+                    | "Oracle"
+                    | "Vertica"
+            )
     }
 
     fn is_production(&self) -> bool {
-        self.active_connection_style().environment.trim().eq_ignore_ascii_case("production")
+        self.active_connection_style()
+            .environment
+            .trim()
+            .eq_ignore_ascii_case("production")
     }
 
     fn supports_data_changes(&self) -> bool {
-        self.engine == "SQLite"
-            || (matches!(self.engine.as_str(), "PostgreSQL" | "MySQL" | "MariaDB")
-                && !self.columns.is_empty())
+        if matches!(self.engine.as_str(), "DuckDB" | "SQL Server")
+            && self.changes.first().is_some_and(|change| {
+                !matches!(
+                    change,
+                    Change::Cell { .. } | Change::InsertRow { .. } | Change::DeleteRow { .. }
+                )
+            })
+        {
+            return false;
+        }
+        self.capabilities.row_edits && (self.engine == "SQLite" || !self.columns.is_empty())
     }
 
     /// Single, unpinned query results that reproduce one base table's rows can
@@ -990,7 +1398,9 @@ impl Rustable {
                     &self.objects,
                     if matches!(dialect, crate::sql::Dialect::Postgres) {
                         grid.source.as_ref().map(|(schema, _)| schema.as_str())
-                    } else { self.schemas.selected.as_deref() },
+                    } else {
+                        self.schemas.selected.as_deref()
+                    },
                     &grid.columns,
                 )
                 .filter(|target| match dialect {
@@ -1016,7 +1426,11 @@ impl Rustable {
 
     /// Refresh only changed rows from the committed database state. Never
     /// re-execute the original SQL or replay writes after a read-back failure.
-    fn apply_saved_rows_to_query_results(&mut self, saved: &[Change], refreshed: Option<&Result<Vec<db::RefreshedRow>, String>>) {
+    fn apply_saved_rows_to_query_results(
+        &mut self,
+        saved: &[Change],
+        refreshed: Option<&Result<Vec<db::RefreshedRow>, String>>,
+    ) {
         for tab in &mut self.tabs {
             let Some(target) = &tab.edit_target else {
                 continue;
@@ -1035,17 +1449,25 @@ impl Rustable {
             match result {
                 Ok(Some(updated)) => {
                     let updated = Arc::new(updated);
-                    if Arc::ptr_eq(&tab.grid, &tab.results[0]) { tab.result_search.cancel(); tab.result_pages = Default::default();
-                        tab.grid = updated.clone(); }
+                    if Arc::ptr_eq(&tab.grid, &tab.results[0]) {
+                        tab.result_search.cancel();
+                        tab.result_pages = Default::default();
+                        tab.grid = updated.clone();
+                    }
                     tab.results[0] = updated;
                 }
                 Ok(None) => {}
                 Err(error) => {
                     tab.results.clear();
-                    if tab.selected_pin.is_none() { tab.result_search.cancel();
-                        tab.result_pages = Default::default(); tab.grid = Arc::default(); }
+                    if tab.selected_pin.is_none() {
+                        tab.result_search.cancel();
+                        tab.result_pages = Default::default();
+                        tab.grid = Arc::default();
+                    }
                     tab.edit_target = None;
-                    tab.result_error = Some(format!("Changes saved, but results could not be refreshed: {error}. Run the query again to reload the results."));
+                    tab.result_error = Some(format!(
+                        "Changes saved, but results could not be refreshed: {error}. Run the query again to reload the results."
+                    ));
                 }
             }
         }
@@ -1058,7 +1480,9 @@ impl Rustable {
     /// Table that staged row edits in the visible grid belong to ("" if none).
     pub(super) fn edit_table(&self) -> &str {
         match self.view {
-            View::Query => self.query_edit_target().map_or("", |target| target.table.as_str()),
+            View::Query => self
+                .query_edit_target()
+                .map_or("", |target| target.table.as_str()),
             _ => &self.browse.table,
         }
     }
@@ -1066,14 +1490,20 @@ impl Rustable {
     /// Edit metadata positionally aligned with the visible grid's columns.
     pub(super) fn edit_columns(&self) -> &[Column] {
         match self.view {
-            View::Query => self.query_edit_target().map_or(&[], |target| target.columns.as_slice()),
+            View::Query => self
+                .query_edit_target()
+                .map_or(&[], |target| target.columns.as_slice()),
             _ => &self.columns,
         }
     }
 
     /// Staged changes shown over the visible grid, when it is an edit target.
     pub(super) fn staged_table(&self) -> Option<&str> {
-        if (self.view == View::Query && self.tabs[self.tab].grid.fetching) || (self.view == View::Data && self.table.fetching) { return None; }
+        if (self.view == View::Query && self.tabs[self.tab].grid.fetching)
+            || (self.view == View::Data && self.table.fetching)
+        {
+            return None;
+        }
         Some(self.edit_table()).filter(|table| {
             !table.is_empty() && (self.view == View::Data || self.query_edit_target().is_some())
         })
@@ -1093,15 +1523,17 @@ impl Rustable {
                         .any(|o| o.name == self.browse.table && o.kind == "table")
             }
             View::Query => {
-                matches!(self.engine.as_str(), "SQLite" | "PostgreSQL" | "MySQL" | "MariaDB")
-                    && self.query_edit_target().is_some_and(|target| !target.missing_key)
+                self.capabilities.row_edits
+                    && self
+                        .query_edit_target()
+                        .is_some_and(|target| !target.missing_key)
             }
             _ => false,
         }
     }
 
     fn supports_table_export(&self) -> bool {
-        matches!(self.engine.as_str(), "SQLite" | "PostgreSQL" | "MySQL" | "MariaDB")
+        self.capabilities.full_table_export
     }
 
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -1130,7 +1562,9 @@ impl Rustable {
     pub fn new_redis_demo(cc: &eframe::CreationContext<'_>) -> Self {
         let mut app = Self::new_demo(cc);
         app.redis_workspace = Some(crate::redis_workspace::Workspace::new(
-            Default::default(), String::new(), cc.egui_ctx.clone(),
+            Default::default(),
+            String::new(),
+            cc.egui_ctx.clone(),
         ));
         app.redis_demo_active = true;
         app.connections = false;
@@ -1174,14 +1608,24 @@ impl Rustable {
         crate::context_click::install(ctx);
         prefs.documents.truncate(1);
         if prefs.documents.is_empty() {
-            prefs.documents = std::mem::take(&mut prefs.closed_documents).into_iter().take(1).collect();
+            prefs.documents = std::mem::take(&mut prefs.closed_documents)
+                .into_iter()
+                .take(1)
+                .collect();
         }
         prefs.closed_documents.clear();
         prefs.queries.truncate(1);
         prefs.window_documents = single_scratchpads(std::mem::take(&mut prefs.window_documents));
         connections::migrate_recent(&mut prefs);
         if prefs.query_history.is_empty() {
-            prefs.query_history = prefs.history.iter().map(|sql| query_history::Entry { sql: sql.clone(), timestamp: None }).collect();
+            prefs.query_history = prefs
+                .history
+                .iter()
+                .map(|sql| query_history::Entry {
+                    sql: sql.clone(),
+                    timestamp: None,
+                })
+                .collect();
         }
         apply_theme(ctx, prefs.appearance);
         let tabs = if !prefs.documents.is_empty() {
@@ -1226,6 +1670,8 @@ impl Rustable {
             started: Instant::now(),
             label: "Connecting…".into(),
             engine: String::new(),
+            capabilities: db::ConnectorCapabilities::default(),
+            warehouse_context: None,
             session_dialect: None,
             schemas: db::SchemaCatalog::default(),
             connected_database: None,
@@ -1234,6 +1680,14 @@ impl Rustable {
             #[cfg(target_arch = "wasm32")]
             redis_demo_active: false,
             redis_workspace: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            document_workspace: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            cassandra_workspace: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            influx_workspace: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            dynamodb_workspace: None,
             language: Default::default(),
             active_profile: None,
             profiles_revision: 0,
@@ -1319,6 +1773,7 @@ impl Rustable {
             add_column: None,
             alter_column: None,
             index_draft: None,
+            create_table: None,
             files_tx,
             files_rx,
             frame_ms: 0.0,
@@ -1334,8 +1789,12 @@ impl Rustable {
     }
 
     fn dispatch(&mut self, command: Command, pending: Pending) {
-        if self.pending.is_some() { return; }
-        let Some((command, pending)) = self.protect_command(command, pending) else { return; };
+        if self.pending.is_some() {
+            return;
+        }
+        let Some((command, pending)) = self.protect_command(command, pending) else {
+            return;
+        };
         self.dispatch_authorized(command, pending);
     }
 
@@ -1345,12 +1804,22 @@ impl Rustable {
         }
         if command.replaces_connection() {
             if self.worker.transaction_state().blocks_replacement() {
-                self.error = Some("Finish SQL transactions with COMMIT or ROLLBACK before switching connections.".into());
+                self.error = Some(
+                    "Finish SQL transactions with COMMIT or ROLLBACK before switching connections."
+                        .into(),
+                );
+                return;
+            }
+            if self.close_work_blocked() {
+                self.error = Some(
+                    "Wait for the current operation to finish before switching connections.".into(),
+                );
                 return;
             }
             if self.has_pending_edits() {
                 if self.navigation_confirmation.is_none() {
-                    self.navigation_confirmation = Some(NavigationConfirmation::connection(command, pending));
+                    self.navigation_confirmation =
+                        Some(NavigationConfirmation::connection(command, pending));
                     self.error = None;
                 }
                 return;
@@ -1358,7 +1827,9 @@ impl Rustable {
             self.clear_untouched_editors();
         }
         #[cfg(target_arch = "wasm32")]
-        if matches!(command, Command::Open(None)) { self.worker.restart_if_failed(); }
+        if matches!(command, Command::Open(None)) {
+            self.worker.restart_if_failed();
+        }
         if command.replaces_connection() || matches!(command, Command::SelectSchema(_)) {
             #[cfg(unix)]
             self.pause_matrix(true);
@@ -1366,12 +1837,21 @@ impl Rustable {
             self.sidebar_export = None;
             self.sidebar_export_epoch = self.sidebar_export_epoch.wrapping_add(1);
         }
-        let history_sql = match &command { Command::Query { sql, .. } => Some(sql.clone()), _ => None };
-        let description = activity_description(&command, crate::sql::Dialect::for_engine(&self.engine));
+        let history_sql = match &command {
+            Command::Query { sql, .. } => Some(sql.clone()),
+            _ => None,
+        };
+        let description = activity_description(
+            &command,
+            crate::sql::Dialect::for_engine(&self.engine),
+            &self.engine,
+        );
         self.protection.connecting(&command);
         match self.worker.send(command) {
             Ok(()) => {
-                if let Some(sql) = description { self.log_activity(sql); }
+                if let Some(sql) = description {
+                    self.log_activity(sql);
+                }
                 if let Some(sql) = history_sql {
                     self.prefs.history.retain(|entry| entry != &sql);
                     self.prefs.history.insert(0, sql.clone());
@@ -1379,20 +1859,26 @@ impl Rustable {
                     self.shared_preferences_dirty = true;
                     self.record_query_history(sql);
                 }
-                if matches!(pending, Pending::Query(_)) { crate::query_notification::prepare(); }
+                if matches!(pending, Pending::Query(_)) {
+                    crate::query_notification::prepare();
+                }
                 self.pending = Some(pending);
                 self.started = Instant::now();
                 self.error = None;
                 self.status = "Working…".into();
             }
-            Err(e) => { self.protection.connection_failed(); self.error = Some(e); },
+            Err(e) => {
+                self.protection.connection_failed();
+                self.error = Some(e);
+            }
         }
     }
 
     pub(crate) fn poll_with_notifications(&mut self, ctx: &egui::Context) {
         self.poll();
         if let Some(outcome) = crate::query_notification::take_background_completion(
-            &mut self.query_completion, ctx.input(|input| input.focused),
+            &mut self.query_completion,
+            ctx.input(|input| input.focused),
         ) {
             crate::query_notification::show(ctx, outcome);
         }
@@ -1438,12 +1924,19 @@ impl Rustable {
         #[cfg(target_arch = "wasm32")]
         self.worker.check_health();
         #[cfg(target_arch = "wasm32")]
-        if self.browser_export.borrow().as_ref().is_some_and(|worker| worker.expired()) {
+        if self
+            .browser_export
+            .borrow()
+            .as_ref()
+            .is_some_and(|worker| worker.expired())
+        {
             self.browser_export.borrow_mut().take();
             self.error = Some("Export timed out. No download was created.".into());
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(error) = self.worker.take_notice() { self.error = Some(error); }
+        if let Some(error) = self.worker.take_notice() {
+            self.error = Some(error);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(grid) = self.worker.take_progressive() {
             self.apply_progressive(grid);
@@ -1471,7 +1964,11 @@ impl Rustable {
                 sql, parameters, ..
             }) = &result
             {
-                let statement = bounded_log_text(&crate::review_sql::readable_dialect(sql, parameters, crate::sql::Dialect::for_engine(&self.engine)));
+                let statement = bounded_log_text(&crate::review_sql::readable_dialect(
+                    sql,
+                    parameters,
+                    crate::sql::Dialect::for_engine(&self.engine),
+                ));
                 // Generated browsing SQL belongs in Activity, not user query history.
                 self.log_activity(statement);
             }
@@ -1480,23 +1977,37 @@ impl Rustable {
                 self.query_completion = match &result {
                     Ok(Payload::Query { report, .. }) => Some(if report.error.is_some() {
                         crate::query_notification::Outcome::Failed
-                    } else { crate::query_notification::Outcome::Finished }),
+                    } else {
+                        crate::query_notification::Outcome::Finished
+                    }),
                     Err(_) => Some(crate::query_notification::Outcome::Failed),
                     _ => None,
                 };
             }
             match result {
-                Ok(Payload::Databases(names)) => { self.navigator.databases = names; self.navigator.loaded = true; }
+                Ok(Payload::Databases(names)) => {
+                    self.navigator.databases = names;
+                    self.navigator.loaded = true;
+                }
                 Err(e) => {
-                    if matches!(pending, Some(Pending::Connect(_) | Pending::ConnectProfile { .. })) { self.protection.connection_failed(); }
+                    if matches!(
+                        pending,
+                        Some(Pending::Connect(_) | Pending::ConnectProfile { .. })
+                    ) {
+                        self.protection.connection_failed();
+                    }
                     if matches!(pending, Some(Pending::Table)) {
                         self.saved_selection = None;
                     }
-                    if let Some(Pending::Query(index)) = pending && self.tabs[index].grid.fetching {
+                    if let Some(Pending::Query(index)) = pending
+                        && self.tabs[index].grid.fetching
+                    {
                         self.tabs[index].grid = Arc::default();
                         self.tabs[index].result_pages = Default::default();
                     }
-                    if self.table.fetching { self.table = Arc::default(); }
+                    if self.table.fetching {
+                        self.table = Arc::default();
+                    }
                     self.status = "Operation failed".into();
                     self.error = Some(e);
                 }
@@ -1505,10 +2016,11 @@ impl Rustable {
                         .statements
                         .iter()
                         .map(|s| {
-                            crate::review_sql::readable_dialect(
+                            crate::review_sql::readable_for_engine(
                                 &s.sql,
                                 &s.parameters,
                                 crate::sql::Dialect::for_engine(&self.engine),
+                                &self.engine,
                             )
                         })
                         .collect();
@@ -1538,16 +2050,30 @@ impl Rustable {
                         Some(Ok(objects)) => {
                             self.objects = objects;
                             self.language.invalidate();
-                            self.refresh();
+                            if let Some(Change::CreateTable { table, .. }) = saved
+                                .iter()
+                                .find(|change| matches!(change, Change::CreateTable { .. }))
+                            {
+                                if self.objects.iter().any(|object| object.name == *table) {
+                                    self.open_table(table.clone());
+                                } else {
+                                    self.refresh();
+                                }
+                            } else {
+                                self.refresh();
+                            }
                         }
                         None => self.refresh(),
                         Some(Err(error)) => {
                             self.objects.clear();
-                            self.error = Some(format!("Changes saved, but schema refresh failed: {error}"));
+                            self.error =
+                                Some(format!("Changes saved, but schema refresh failed: {error}"));
                         }
                     }
                 }
                 Ok(Payload::Connected {
+                    context,
+                    capabilities,
                     dialect,
                     engine,
                     label,
@@ -1579,11 +2105,14 @@ impl Rustable {
                     self.add_column = None;
                     self.alter_column = None;
                     self.index_draft = None;
+                    self.create_table = None;
                     self.selected_column = None;
                     self.structure_search.clear();
                     self.label = label;
                     self.connected_database = database;
                     self.engine = engine;
+                    self.capabilities = capabilities;
+                    self.warehouse_context = context;
                     self.session_dialect = Some(dialect);
                     self.schemas = schemas;
                     self.objects = objects;
@@ -1638,7 +2167,8 @@ impl Rustable {
                         grid.rows.len(),
                         grid.elapsed.as_secs_f64() * 1000.0
                     );
-                    let streamed = self.table.stream_id != 0 && self.table.stream_id == grid.stream_id;
+                    let streamed =
+                        self.table.stream_id != 0 && self.table.stream_id == grid.stream_id;
                     self.table = Arc::new(grid);
                     self.table_loaded = true;
                     self.columns = columns;
@@ -1647,14 +2177,20 @@ impl Rustable {
                     self.indexes = indexes;
                     self.triggers = triggers;
                     self.foreign_keys = foreign_keys;
-                    if !streamed { self.row_selection.clear(); }
+                    if !streamed {
+                        self.row_selection.clear();
+                    }
                     let streamed_selection = streamed.then_some(self.selected).flatten();
-                    self.selected = self.saved_selection.take().and_then(|(table, keys)| {
-                        if table != self.browse.table {
-                            return None;
-                        }
-                        find_saved_row(&self.table, &keys)
-                    }).or(streamed_selection);
+                    self.selected = self
+                        .saved_selection
+                        .take()
+                        .and_then(|(table, keys)| {
+                            if table != self.browse.table {
+                                return None;
+                            }
+                            find_saved_row(&self.table, &keys)
+                        })
+                        .or(streamed_selection);
                     if !self.columns.iter().any(|c| c.name == self.filter_column) {
                         self.filter_column = self
                             .columns
@@ -1679,21 +2215,39 @@ impl Rustable {
                         report.elapsed.as_secs_f64() * 1000.0
                     );
                     if let Some(Pending::Query(index)) = pending {
-                        self.tabs[index].result_view = if report.error.is_some() { ResultView::Message } else { ResultView::Data };
+                        self.tabs[index].result_view = if report.error.is_some() {
+                            ResultView::Message
+                        } else {
+                            ResultView::Data
+                        };
                         let tab = &mut self.tabs[index];
                         tab.result_search.cancel();
                         let streamed_id = tab.grid.stream_id;
-                        if streamed_id == 0 { tab.result_pages = Default::default(); }
-                        tab.error_highlight = tab.execution_source.take().and_then(|(source, base)| {
-                            (source == tab.sql && report.error.is_some()).then_some(())?;
-                            crate::editor::error_token_range(&source, base.checked_add(report.error_offset?)?)
-                        });
+                        if streamed_id == 0 {
+                            tab.result_pages = Default::default();
+                        }
+                        tab.error_highlight =
+                            tab.execution_source.take().and_then(|(source, base)| {
+                                (source == tab.sql && report.error.is_some()).then_some(())?;
+                                crate::editor::error_token_range(
+                                    &source,
+                                    base.checked_add(report.error_offset?)?,
+                                )
+                            });
                         self.tabs[index].result_error = report.error.clone();
-                        let streamed_index = report.grids.iter().position(|grid| streamed_id != 0 && grid.stream_id == streamed_id).unwrap_or(0);
+                        let streamed_index = report
+                            .grids
+                            .iter()
+                            .position(|grid| streamed_id != 0 && grid.stream_id == streamed_id)
+                            .unwrap_or(0);
                         self.tabs[index].results = report.grids;
                         self.tabs[index].result_index = streamed_index;
                         self.tabs[index].selected_pin = None;
-                        let grid = self.tabs[index].results.get(streamed_index).cloned().unwrap_or_default();
+                        let grid = self.tabs[index]
+                            .results
+                            .get(streamed_index)
+                            .cloned()
+                            .unwrap_or_default();
                         let tab = &mut self.tabs[index];
                         tab.result_pages.promote(&mut tab.grid, &grid);
                         tab.grid = grid;
@@ -1758,7 +2312,11 @@ impl Rustable {
                     } else {
                         (String::new(), Vec::new())
                     };
-                    let schema = if table.is_empty() { None } else { self.csv_mapping.schema.clone() };
+                    let schema = if table.is_empty() {
+                        None
+                    } else {
+                        self.csv_mapping.schema.clone()
+                    };
                     self.csv_mapping = csv_mapping::Mapping::new(
                         table,
                         columns,
@@ -1790,7 +2348,11 @@ impl Rustable {
                     self.query_library.invalidate();
                     self.status = format!("Saved SQL: {}", path.display())
                 }
-                Ok(Payload::TableDetails { name, indexes, triggers }) => {
+                Ok(Payload::TableDetails {
+                    name,
+                    indexes,
+                    triggers,
+                }) => {
                     if name == self.browse.table {
                         self.indexes = indexes;
                         self.triggers = triggers;
@@ -1803,7 +2365,11 @@ impl Rustable {
                     self.ddl_preview = Some((name, sql));
                 }
                 Ok(Payload::Schema { objects, schemas }) => {
-                    self.install_schema_catalog(objects, schemas, matches!(pending, Some(Pending::Schema)));
+                    self.install_schema_catalog(
+                        objects,
+                        schemas,
+                        matches!(pending, Some(Pending::Schema)),
+                    );
                 }
                 #[cfg(target_arch = "wasm32")]
                 Ok(Payload::Download { bytes, format }) => self.download_table(&bytes, format),
@@ -1819,7 +2385,10 @@ impl Rustable {
             let action = match action {
                 FileAction::BrowserExportDone(result) => {
                     self.browser_export.borrow_mut().take();
-                    match result { Ok(name) => self.status = format!("Download requested: {name}"), Err(error) => self.error = Some(error) }
+                    match result {
+                        Ok(name) => self.status = format!("Download requested: {name}"),
+                        Err(error) => self.error = Some(error),
+                    }
                     continue;
                 }
                 FileAction::BrowserCsv(path, source) if self.pending.is_some() => {
@@ -1833,7 +2402,9 @@ impl Rustable {
                     let mut tab = QueryTab::new(sql);
                     tab.source_name = Some(name.clone());
                     self.tabs.push(tab);
-                    if activate { self.activate_query(self.tabs.len() - 1); }
+                    if activate {
+                        self.activate_query(self.tabs.len() - 1);
+                    }
                     self.status = format!("Imported SQL: {name}");
                     continue;
                 }
@@ -1857,9 +2428,15 @@ impl Rustable {
             }
             match action {
                 #[cfg(target_arch = "wasm32")]
-                FileAction::BrowserScript(..) | FileAction::BrowserDownload(..) | FileAction::BrowserExportDone(..) => unreachable!(),
+                FileAction::BrowserScript(..)
+                | FileAction::BrowserDownload(..)
+                | FileAction::BrowserExportDone(..) => unreachable!(),
                 FileAction::QueryLibraryError(error) => self.error = Some(error),
-                FileAction::QueryDirectory(path) => { self.prefs.query_directory = Some(path); self.query_library.invalidate(); self.shared_preferences_dirty = true; }
+                FileAction::QueryDirectory(path) => {
+                    self.prefs.query_directory = Some(path);
+                    self.query_library.invalidate();
+                    self.shared_preferences_dirty = true;
+                }
                 FileAction::ProfilePath(generation, field, path) => {
                     self.connection_manager.set_path(generation, field, path)
                 }
@@ -1876,7 +2453,14 @@ impl Rustable {
                     Pending::Export,
                 ),
                 #[cfg(target_arch = "wasm32")]
-                FileAction::BrowserCsv(path, source) => self.dispatch(Command::PreviewCsv { path, options: Default::default(), source: Some(source) }, Pending::Export),
+                FileAction::BrowserCsv(path, source) => self.dispatch(
+                    Command::PreviewCsv {
+                        path,
+                        options: Default::default(),
+                        source: Some(source),
+                    },
+                    Pending::Export,
+                ),
                 FileAction::PreviewCsv(path) => self.dispatch(
                     Command::PreviewCsv {
                         path,
@@ -1886,7 +2470,10 @@ impl Rustable {
                     Pending::Export,
                 ),
                 #[cfg(target_arch = "wasm32")]
-                FileAction::BrowserDatabase(name, bytes) => self.dispatch(Command::OpenBrowserDatabase { name, bytes }, Pending::Connect(None)),
+                FileAction::BrowserDatabase(name, bytes) => self.dispatch(
+                    Command::OpenBrowserDatabase { name, bytes },
+                    Pending::Connect(None),
+                ),
                 FileAction::Open(path) => self.dispatch(
                     Command::Open(Some(path.clone())),
                     Pending::Connect(Some(path)),
@@ -1898,9 +2485,22 @@ impl Rustable {
                         self.error = Some("Connection changed while choosing the export destination. Start export again.".into());
                     } else {
                         #[cfg(not(target_arch = "wasm32"))]
-                        self.dispatch(Command::ExportTable { path, browse, format }, Pending::Export);
+                        self.dispatch(
+                            Command::ExportTable {
+                                path,
+                                browse,
+                                format,
+                            },
+                            Pending::Export,
+                        );
                         #[cfg(target_arch = "wasm32")]
-                        { let _ = path; self.dispatch(Command::DownloadTable { browse, format }, Pending::Export); }
+                        {
+                            let _ = path;
+                            self.dispatch(
+                                Command::DownloadTable { browse, format },
+                                Pending::Export,
+                            );
+                        }
                     }
                 }
                 FileAction::Export(path, grid, format) => {
@@ -1912,7 +2512,10 @@ impl Rustable {
 
     fn open_table(&mut self, name: String) {
         if (self.browse.table != name || self.view == View::Query)
-            && self.defer_navigation(NavigationAction::Table(name.clone())) { return; }
+            && self.defer_navigation(NavigationAction::Table(name.clone()))
+        {
+            return;
+        }
         self.compact_panel = 0;
         if self.pending.is_some() {
             return;
@@ -1921,17 +2524,27 @@ impl Rustable {
             return;
         }
         self.prepare_table(name);
-        if !self.table_loaded { self.refresh(); }
+        if !self.table_loaded {
+            self.refresh();
+        }
     }
 
     fn prepare_table(&mut self, name: String) {
         self.remember_table_tab();
-        if self.restore_table_tab(&name) { return; }
+        if self.restore_table_tab(&name) {
+            return;
+        }
         // Reuse one preview for ordinary table browsing, never discard other
         // relationship previews as a side effect.
-        let replace = self.table_tabs.iter().find(|tab| Some(tab.id) == self.active_table_tab && !tab.kept)
-            .or_else(|| self.table_tabs.iter().rev().find(|tab| !tab.kept)).map(|tab| tab.id);
-        if let Some(id) = replace { self.table_tabs.retain(|tab| tab.id != id); }
+        let replace = self
+            .table_tabs
+            .iter()
+            .find(|tab| Some(tab.id) == self.active_table_tab && !tab.kept)
+            .or_else(|| self.table_tabs.iter().rev().find(|tab| !tab.kept))
+            .map(|tab| tab.id);
+        if let Some(id) = replace {
+            self.table_tabs.retain(|tab| tab.id != id);
+        }
         self.prepare_new_table(name);
     }
 
@@ -1969,18 +2582,34 @@ impl Rustable {
         self.remember_table_tab();
     }
 
-    fn follow_foreign_key(&mut self, key: &db::foreign_keys::ForeignKey, columns: &[String], row: &[Value]) {
-        if self.pending.is_some() || !self.finish_cell_edit() { return; }
-        let Some(filters) = key.filters(columns, row) else { return; };
+    fn follow_foreign_key(
+        &mut self,
+        key: &db::foreign_keys::ForeignKey,
+        columns: &[String],
+        row: &[Value],
+    ) {
+        if self.pending.is_some() || !self.finish_cell_edit() {
+            return;
+        }
+        let Some(filters) = key.filters(columns, row) else {
+            return;
+        };
         let dialect = crate::sql::Dialect::for_engine(&self.engine);
-        if matches!(dialect, crate::sql::Dialect::Mysql(_)) && key.schema.as_ref() != self.schemas.selected.as_ref() {
+        if matches!(dialect, crate::sql::Dialect::Mysql(_))
+            && key.schema.as_ref() != self.schemas.selected.as_ref()
+        {
             self.error = Some("This relationship points to another database. Open that database before following it.".into());
             return;
         }
         let name = if matches!(dialect, crate::sql::Dialect::Postgres) {
             let quote = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
-            key.schema.as_ref().map_or_else(|| quote(&key.table), |schema| format!("{}.{}", quote(schema), quote(&key.table)))
-        } else { key.table.clone() };
+            key.schema.as_ref().map_or_else(
+                || quote(&key.table),
+                |schema| format!("{}.{}", quote(schema), quote(&key.table)),
+            )
+        } else {
+            key.table.clone()
+        };
         // Configure the target before dispatch: never issue an unfiltered first load.
         self.remember_table_tab();
         self.prepare_new_table(name);
@@ -2005,13 +2634,19 @@ impl Rustable {
             return;
         }
         let offset = if next {
-            if !self.table.truncated || self.table.rows.len() != self.browse.page_size() { return; }
-            let Some(offset) = self.browse.offset.checked_add(self.browse.page_size()) else { return; };
+            if !self.table.truncated || self.table.rows.len() != self.browse.page_size() {
+                return;
+            }
+            let Some(offset) = self.browse.offset.checked_add(self.browse.page_size()) else {
+                return;
+            };
             offset
         } else {
             self.browse.offset.saturating_sub(self.browse.page_size())
         };
-        if offset == self.browse.offset || !self.finish_cell_edit() { return; }
+        if offset == self.browse.offset || !self.finish_cell_edit() {
+            return;
+        }
         self.browse.offset = offset;
         self.refresh();
     }
@@ -2038,12 +2673,19 @@ impl Rustable {
 
     fn run_query(&mut self, all: bool) {
         #[cfg(unix)]
-        if self.matrix.as_ref().and_then(|b|b.edit.as_ref()).is_some_and(|e|e.streaming) {
+        if self
+            .matrix
+            .as_ref()
+            .and_then(|b| b.edit.as_ref())
+            .is_some_and(|e| e.streaming)
+        {
             self.error = Some("Finish or stop the AI edit before running SQL.".into());
             return;
         }
         #[cfg(unix)]
-        if let Some(bridge) = &mut self.matrix { bridge.running_tab = None; }
+        if let Some(bridge) = &mut self.matrix {
+            bridge.running_tab = None;
+        }
 
         if self.pending.is_some() {
             return;
@@ -2058,7 +2700,8 @@ impl Rustable {
             &tab.sql,
             tab.cursor.clone(),
             all,
-            self.session_dialect.unwrap_or_else(|| crate::sql::Dialect::for_engine(&self.engine)),
+            self.session_dialect
+                .unwrap_or_else(|| crate::sql::Dialect::for_engine(&self.engine)),
         ) else {
             return;
         };
@@ -2095,10 +2738,26 @@ impl Rustable {
 
     /// Sends previously prepared editor SQL, after any destructive-statement confirmation.
     fn execute_query(&mut self, run: DestructiveRun) {
-        if self.pending.is_some() || self.protection.modal_open() { return; }
-        let Some(tab) = self.tabs.iter().position(|tab| tab.id == run.tab_id) else { return; };
-        if self.safe || self.protection.mode == query_protection::Mode::Silent { self.execute_query_authorized(run); return; }
-        if self.protect_command(Command::Query { sql: run.sql.clone(), safe: self.safe }, Pending::Query(tab)).is_none() {
+        if self.pending.is_some() || self.protection.modal_open() {
+            return;
+        }
+        let Some(tab) = self.tabs.iter().position(|tab| tab.id == run.tab_id) else {
+            return;
+        };
+        if self.safe || self.protection.mode == query_protection::Mode::Silent {
+            self.execute_query_authorized(run);
+            return;
+        }
+        if self
+            .protect_command(
+                Command::Query {
+                    sql: run.sql.clone(),
+                    safe: self.safe,
+                },
+                Pending::Query(tab),
+            )
+            .is_none()
+        {
             self.protection.defer_query(run);
             return;
         }
@@ -2114,13 +2773,20 @@ impl Rustable {
             return;
         };
         self.tab = tab;
-        let DestructiveRun { sql, source, invalidate_tables, .. } = run;
+        let DestructiveRun {
+            sql,
+            source,
+            invalidate_tables,
+            ..
+        } = run;
         self.tabs[self.tab].error_highlight = None;
         self.tabs[self.tab].execution_source = Some(source);
         self.tabs[self.tab].executed_sql = Some(sql.clone());
         // Staged changes belong to the workspace, not to this result snapshot.
         // Preserve them across reruns; the planner still checks the original row.
-        if !self.finish_cell_edit() { return; }
+        if !self.finish_cell_edit() {
+            return;
+        }
         self.show_query();
         self.invalidate_context_table_snapshots(&invalidate_tables);
         self.dispatch_authorized(
@@ -2134,7 +2800,8 @@ impl Rustable {
 
     fn grid(&self) -> Arc<Grid> {
         if self.view == View::Query {
-            self.tabs[self.tab].result_pages
+            self.tabs[self.tab]
+                .result_pages
                 .grid(&self.tabs[self.tab].grid)
         } else {
             self.table.clone()
@@ -2143,6 +2810,9 @@ impl Rustable {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn preview_csv_dialog(&self, ctx: &egui::Context) {
+        if !self.supports_csv_import() {
+            return;
+        }
         let tx = self.files_tx.clone();
         let viewport = ctx.viewport_id();
         let ctx = ctx.clone();
@@ -2165,29 +2835,37 @@ impl Rustable {
         let mut open = true;
         let mut options = preview.options;
         let mut target = None;
-        egui::Window::new("CSV preview").id(egui::Id::new((ctx.viewport_id(), "CSV preview")))
-            .open(&mut open)
-            .default_size([760.0, 420.0])
+        let mut close = false;
+        let modal = egui::Modal::new(egui::Id::new((ctx.viewport_id(), "CSV preview")))
+            .frame(egui::Frame::window(&ctx.style()).inner_margin(16))
             .show(ctx, |ui| {
-                ui.label(
-                    preview
-                        .path
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy(),
-                );
+                ui.set_width((ctx.content_rect().width() - 96.0).clamp(280.0, 820.0));
+                ui.heading("Import CSV");
+                ui.add_space(8.0);
+                crate::controls::base_spacing(ui.spacing_mut());
+                rounded_action_buttons(ui);
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong(preview.path.file_name().unwrap_or_default().to_string_lossy());
+                    if let Some(source) = &preview.source {
+                        ui.weak(format!("{} bytes · UTF-8", source.bytes))
+                            .on_hover_text("The preview retains a fixed copy of the file. Reopen it to load changes.");
+                    }
+                });
                 if import_supported {
-                    ui.weak("Review the mapping before importing. No changes until you confirm.");
+                    ui.weak("Choose a destination and review the column mapping before importing.");
                 } else {
-                    ui.weak(format!("CSV preview is available. Importing into {} is not supported yet.", self.engine));
+                    ui.weak(format!("Preview only · import into {} is not available yet.", self.engine));
                 }
-                if let Some(source) = &preview.source {
-                    ui.weak(format!("Source snapshot · {} bytes", source.bytes)).on_hover_text("Changing the original file will not change this preview. Reopen the file to load a new version.");
-                }
-                ui.horizontal(|ui| {
-                    ui.label("Destination");
+                ui.add_space(4.0);
+                egui::Frame::new().fill(ui.visuals().faint_bg_color).corner_radius(7)
+                    .inner_margin(12).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.strong("Destination");
                     ui.add_enabled_ui(self.pending.is_none(), |ui| {
                         egui::ComboBox::from_id_salt("csv-target-table")
+                            .width((ui.available_width() - 145.0).clamp(180.0, 420.0))
                             .selected_text(if self.csv_mapping.table.is_empty() {
                                 "Select a table…"
                             } else {
@@ -2216,19 +2894,9 @@ impl Rustable {
                         }
                     }
                 });
-                ui.label(format!(
-                    "{} columns · {} preview rows{}",
-                    preview.columns.len(),
-                    preview.rows.len(),
-                    if preview.more {
-                        " · more rows in file"
-                    } else {
-                        ""
-                    }
-                ));
                 ui.add_enabled_ui(self.pending.is_none(), |ui| {
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut options.header, "First row is header");
+                    ui.horizontal_wrapped(|ui| {
+                        ui.checkbox(&mut options.header, "Header row");
                         egui::ComboBox::from_id_salt("csv-delimiter")
                             .selected_text(format!(
                                 "Delimiter: {}",
@@ -2254,7 +2922,7 @@ impl Rustable {
                                 ui.selectable_value(&mut options.quote, b'"', "Double quote");
                                 ui.selectable_value(&mut options.quote, b'\'', "Single quote");
                             });
-                        ui.weak("UTF-8");
+
                     });
                 });
                 ui.horizontal_wrapped(|ui| {
@@ -2263,47 +2931,33 @@ impl Rustable {
                         ui.checkbox(&mut self.csv_postgres_inserts, "Use INSERT (supports row-level security)")
                             .on_hover_text("Batches rows through INSERT so PostgreSQL applies row policies. COPY is faster for tables without row-level security.");
                     }
-                    if ui.add_enabled(import_supported && !self.safe && self.pending.is_none() && options == preview.options && self.csv_mapping.validate().is_ok(), egui::Button::new("Review import…")).clicked()
-                        && let Some(source) = &preview.source {
-                        let request = db::csv_import::Request {
-                            schema: self.csv_mapping.schema.clone(),
-                            source: source.clone(), options, table: self.csv_mapping.table.clone(), columns: self.csv_mapping.columns.clone(),
-                            destinations: self.csv_mapping.destinations.clone(), empty_as_null: self.csv_empty_as_null, postgres_inserts: self.csv_postgres_inserts,
-                        };
-                        let import_sql = match self.engine.as_str() {
-                            "PostgreSQL" => request.postgres_sql(),
-                            "MySQL" | "MariaDB" => request.mysql_sql(),
-                            _ => request.sql(),
-                        };
-                        match import_sql {
-                            Ok(sql) => {
-                                let mut bytes = 0;
-                                let mut samples: Vec<String> = preview.rows.iter().take(10).map(|row| {
-                                    let values = request.values(row);
-                                    let size: usize = values.iter().map(|v| match v { Value::Text(t) => t.len(), _ => 8 }).sum();
-                                    bytes += size;
-                                    if bytes > 32_768 { "-- Large row omitted from the visual sample; its full value will be imported.".into() }
-                                    else if self.engine == "PostgreSQL" { request.source_sample(row) }
-                                    else if matches!(self.engine.as_str(), "MySQL" | "MariaDB") {
-                                        crate::review_sql::readable_dialect(&sql, &values, self.session_dialect.unwrap_or(crate::sql::Dialect::for_engine(&self.engine)))
-                                    } else { crate::review_sql::expand(&sql, &values) }
-                                }).collect();
-                                if self.engine == "PostgreSQL" { samples.insert(0, sql); }
-                                self.csv_review = Some((request, samples));
-                            }
-                            Err(error) => self.error = Some(error),
-                        }
-                    }
+
                 });
+                });
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.strong("Column mapping & preview");
+                    ui.weak(format!("{} source columns", preview.columns.len()));
+                });
+                ui.weak("Map each source column to a destination field.");
+                let preview_height = (ctx.content_rect().height() - ui.min_rect().height() - 220.0).clamp(80.0, 340.0);
+                egui::Frame::new().stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+                    .corner_radius(6).inner_margin(0).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.spacing_mut().scroll = egui::style::ScrollStyle::thin();
                 egui::ScrollArea::both()
-                    .max_height(340.0)
+                    .auto_shrink([false, true])
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
+                    .max_height(preview_height)
                     .show_viewport(ui, |ui, viewport| {
-                        let cell = egui::vec2(170.0, 24.0);
+                        let cell = egui::vec2(184.0_f32.max((viewport.width() - 2.0) / preview.columns.len().max(1) as f32), 30.0);
                         let origin = ui.cursor().min;
                         ui.set_min_size(egui::vec2(
                             cell.x * preview.columns.len() as f32,
                             cell.y * (preview.rows.len() + 2) as f32,
                         ));
+                        let header = egui::Rect::from_min_size(origin, egui::vec2(cell.x * preview.columns.len() as f32, cell.y * 2.0));
+                        ui.painter().rect_filled(header, 0.0, ui.visuals().widgets.inactive.weak_bg_fill);
                         let start_row = (viewport.min.y / cell.y).floor().max(0.0) as usize;
                         let end_row =
                             ((viewport.max.y / cell.y).ceil() as usize).min(preview.rows.len() + 2);
@@ -2317,13 +2971,17 @@ impl Rustable {
                                         + egui::vec2(column as f32 * cell.x, row as f32 * cell.y),
                                     cell,
                                 );
-                                if row == 0 {
+                                if row == 1 {
                                     let selected = self.csv_mapping.destinations[column];
                                     ui.scope_builder(
-                                        egui::UiBuilder::new().max_rect(rect.shrink(2.0)),
+                                        egui::UiBuilder::new().max_rect(rect.shrink2(egui::vec2(8.0, 3.0))),
                                         |ui| {
+                                            let fill = ui.visuals().extreme_bg_color;
+                                            let stroke = ui.visuals().widgets.noninteractive.bg_stroke;
+                                            ui.visuals_mut().widgets.inactive.weak_bg_fill = fill;
+                                            ui.visuals_mut().widgets.inactive.bg_stroke = stroke;
                                             egui::ComboBox::from_id_salt(("csv-map", column))
-                                                .width(cell.x - 8.0)
+                                                .width(cell.x - 18.0)
                                                 .selected_text(
                                                     selected
                                                         .and_then(|i| {
@@ -2363,17 +3021,19 @@ impl Rustable {
                                 }
                                 let painter =
                                     ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-                                if row == 0 || row % 2 == 0 {
+                                if row >= 2 && row % 2 == 0 {
                                     painter.rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
                                 }
-                                let value = if row == 1 {
+                                let value = if row == 0 {
                                     &preview.columns[column]
                                 } else {
                                     &preview.rows[row - 2][column]
                                 };
                                 let text: String = value.chars().take(120).collect();
+                                ui.interact(rect, ui.id().with(("csv-preview-cell", row, column)), egui::Sense::hover())
+                                    .on_hover_ui(|ui| { ui.label(value.chars().take(4096).collect::<String>()); });
                                 painter.text(
-                                    rect.left_center() + egui::vec2(5.0, 0.0),
+                                    rect.left_center() + egui::vec2(10.0, 0.0),
                                     egui::Align2::LEFT_CENTER,
                                     text,
                                     egui::FontId::monospace(12.0),
@@ -2386,7 +3046,60 @@ impl Rustable {
                             }
                         }
                     });
+                ui.separator();
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 6)).show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.weak(format!("{} preview rows{}", preview.rows.len(), if preview.more { " · more rows in file" } else { "" }));
+                        ui.weak("Source text · before database conversion.");
+                    });
+                });
+                });
+                ui.add_space(4.0);
+                ui.separator();
+                ui.horizontal(|ui| { ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add_enabled(import_supported && !self.safe && self.pending.is_none() && options == preview.options && self.csv_mapping.validate().is_ok(), crate::controls::primary_button(ui, "Review import…")).clicked()
+                        && let Some(source) = &preview.source {
+                        let request = db::csv_import::Request {
+                            schema: self.csv_mapping.schema.clone(),
+                            source: source.clone(), options, table: self.csv_mapping.table.clone(), columns: self.csv_mapping.columns.clone(),
+                            destinations: self.csv_mapping.destinations.clone(), empty_as_null: self.csv_empty_as_null, postgres_inserts: self.csv_postgres_inserts,
+                        };
+                        let import_sql = match self.engine.as_str() {
+                            "PostgreSQL" => request.postgres_sql(),
+                            "DuckDB" => request.duckdb_sql(),
+                            "SQL Server" => request.sqlserver_sql(),
+                            "MySQL" | "MariaDB" => request.mysql_sql(),
+                            _ => request.sql(),
+                        };
+                        match import_sql {
+                            Ok(sql) => {
+                                let mut bytes = 0;
+                                let mut samples: Vec<String> = preview.rows.iter().take(10).map(|row| {
+                                    let values = request.values(row);
+                                    let size: usize = values.iter().map(|v| match v { Value::Text(t) => t.len(), _ => 8 }).sum();
+                                    bytes += size;
+                                    if bytes > 32_768 { "-- Large row omitted from the visual sample; its full value will be imported.".into() }
+                                    else if matches!(self.engine.as_str(), "PostgreSQL" | "DuckDB" | "SQL Server") { request.source_sample(row) }
+                                    else if matches!(self.engine.as_str(), "MySQL" | "MariaDB") {
+                                        crate::review_sql::readable_dialect(&sql, &values, self.session_dialect.unwrap_or(crate::sql::Dialect::for_engine(&self.engine)))
+                                    } else { crate::review_sql::expand(&sql, &values) }
+                                }).collect();
+                                if matches!(self.engine.as_str(), "PostgreSQL" | "DuckDB" | "SQL Server") { samples.insert(0, sql); }
+                                self.csv_review = Some((request, samples));
+                            }
+                            Err(error) => self.error = Some(error),
+                        }
+                    }
+                    close = ui.button("Cancel").clicked();
+                }); });
             });
+        #[cfg(test)]
+        ctx.data_mut(|data| {
+            data.insert_temp(egui::Id::new("csv-preview-bounds"), modal.response.rect)
+        });
+        if close || modal.should_close() {
+            open = false;
+        }
         let reload = (options != preview.options).then(|| preview.path.clone());
         if let Some(path) = reload {
             self.dispatch(
@@ -2416,7 +3129,9 @@ impl Rustable {
         if self.pending.is_some() || self.review.is_some() {
             return;
         }
-        if self.defer_navigation(NavigationAction::Refresh) { return; }
+        if self.defer_navigation(NavigationAction::Refresh) {
+            return;
+        }
         if self.view == View::Query || self.browse.table.is_empty() {
             self.refresh_schema();
         } else {
@@ -2426,13 +3141,28 @@ impl Rustable {
 
     fn dialog_owns_workspace_shortcuts(&self) -> bool {
         #[cfg(unix)]
-        if self.matrix_interaction_locked() || self.matrix_connector_open() { return true; }
-        self.query_monitor.open || self.ddl_preview.is_some() || self.json_editor.is_some() || self.date_picker.is_some() || self.query_library.owns_keyboard() || self.navigator.open || self.connections || self.review.is_some() || matches!(self.pending, Some(Pending::Plan(_))) || self.history
-            || self.settings_open || self.protection.modal_open() || self.destructive_confirm.is_some() || self.close_table_confirmation.is_some() || self.navigation_confirmation.is_some()
+        if self.matrix_interaction_locked() || self.matrix_connector_open() {
+            return true;
+        }
+        self.query_monitor.open
+            || self.ddl_preview.is_some()
+            || self.json_editor.is_some()
+            || self.date_picker.is_some()
+            || self.query_library.owns_keyboard()
+            || self.navigator.open
+            || self.connections
+            || self.review.is_some()
+            || matches!(self.pending, Some(Pending::Plan(_)))
+            || self.history
+            || self.settings_open
+            || self.protection.modal_open()
+            || self.destructive_confirm.is_some()
+            || self.close_table_confirmation.is_some()
+            || self.navigation_confirmation.is_some()
             || (self.rename.is_some() && !self.rename_inline)
-            || self.add_column.is_some()
             || self.alter_column.is_some()
             || self.index_draft.is_some()
+            || self.create_table.is_some()
             || self.csv_preview.is_some()
             || self.csv_review.is_some()
             || self.sidebar_export.is_some()
@@ -2440,10 +3170,18 @@ impl Rustable {
     }
 
     fn workspace_shortcuts(&mut self, ctx: &egui::Context) {
-        if self.settings_open || self.protection.modal_open() { return; }
+        if self.settings_open || self.protection.modal_open() {
+            return;
+        }
         #[cfg(unix)]
-        if self.matrix_interaction_locked() || self.matrix_connector_open() { return; }
-        if self.close_table_confirmation.is_some() || crate::session_windows::close_confirmation_open(ctx) { return; }
+        if self.matrix_interaction_locked() || self.matrix_connector_open() {
+            return;
+        }
+        if self.close_table_confirmation.is_some()
+            || crate::session_windows::close_confirmation_open(ctx)
+        {
+            return;
+        }
         // Import windows own the keyboard, including their first visible frame.
         if self.ddl_preview.is_some()
             || self.json_editor.is_some()
@@ -2459,7 +3197,10 @@ impl Rustable {
             // The confirmation owns the keyboard. Swallow run chords so holding
             // or repeating them can never execute the SQL under review.
             ctx.input_mut(|i| {
-                i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Enter);
+                i.consume_key(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    egui::Key::Enter,
+                );
                 i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter);
             });
             return;
@@ -2480,20 +3221,29 @@ impl Rustable {
                 )
             });
             let save = ctx.input_mut(|i| {
-                i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::S)
-                    || i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)
+                i.consume_key(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    egui::Key::S,
+                ) || i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)
                     || i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)
             });
-            if save { self.save_changes(false); }
-            if self.pending.is_none() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            if save {
+                self.save_changes(false);
+            }
+            if self.pending.is_none()
+                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            {
                 self.review = None;
             }
             return;
         }
         let renaming_query = self.sidebar_section == 1
-            && ((ctx.content_rect().width() >= 720.0 && !self.prefs.sidebar_hidden) || self.compact_panel == 1)
+            && ((ctx.content_rect().width() >= 720.0 && !self.prefs.sidebar_hidden)
+                || self.compact_panel == 1)
             && self.query_library.renaming_inline();
-        if self.dialog_owns_workspace_shortcuts() || renaming_query { return; }
+        if self.dialog_owns_workspace_shortcuts() || renaming_query {
+            return;
+        }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Period)) {
             self.request_query_cancel(ctx);
             return;
@@ -2528,7 +3278,12 @@ impl Rustable {
         }
         self.workspace_tab_shortcuts(ctx);
         self.staged_history_shortcuts(ctx);
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::R)) {
+        if ctx.input_mut(|i| {
+            i.consume_key(
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                egui::Key::R,
+            )
+        }) {
             self.refresh_schema();
         } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::R)) {
             self.refresh_current_view();
@@ -2557,7 +3312,11 @@ impl Rustable {
                 egui::Key::S,
             )
         }) {
-            if self.view == View::Query { self.save_query_file(ctx, true); } else { self.save_changes(true); }
+            if self.view == View::Query {
+                self.save_query_file(ctx, true);
+            } else {
+                self.save_changes(true);
+            }
         } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S)) {
             if self.view == View::Query && self.changes.is_empty() && self.edit.is_none() {
                 self.save_query_file(ctx, false);
@@ -2601,7 +3360,11 @@ impl Rustable {
             self.duplicate_selected();
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::E)) {
-            if !self.closed_tabs.is_empty() { self.reopen_tab(); } else { self.show_query(); }
+            if !self.closed_tabs.is_empty() {
+                self.reopen_tab();
+            } else {
+                self.show_query();
+            }
         }
         if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::W)) {
             self.close_active_tab_or_window(ctx);
@@ -2625,8 +3388,11 @@ impl Rustable {
         }
         if self.view == View::Query {
             let results_focused = self.tabs[self.tab].result_search.has_focus(ctx)
-                || self.tabs[self.tab].result_grid_focus.is_some_and(|id| ctx.memory(|m| m.has_focus(id)));
-            if !results_focused && self.tabs[self.tab].search.open
+                || self.tabs[self.tab]
+                    .result_grid_focus
+                    .is_some_and(|id| ctx.memory(|m| m.has_focus(id)));
+            if !results_focused
+                && self.tabs[self.tab].search.open
                 && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
             {
                 self.tabs[self.tab].search.open = false;
@@ -2636,10 +3402,10 @@ impl Rustable {
                 self.tabs[self.tab].focus_editor = false;
                 if results_focused {
                     if !self.tabs[self.tab].grid.fetching {
-                    let tab = &mut self.tabs[self.tab];
-                    tab.result_view = ResultView::Data;
-                    tab.result_search.open = true;
-                    tab.result_search.focus = true;
+                        let tab = &mut self.tabs[self.tab];
+                        tab.result_view = ResultView::Data;
+                        tab.result_search.open = true;
+                        tab.result_search.focus = true;
                     }
                 } else {
                     let search = &mut self.tabs[self.tab].search;
@@ -2653,11 +3419,21 @@ impl Rustable {
                     egui::Key::G,
                 )
             }) {
-                if results_focused { if self.tabs[self.tab].result_search.open { self.tabs[self.tab].result_search.step = -1; } }
-                else { self.tabs[self.tab].search.action = Some(crate::find::Action::Previous); }
+                if results_focused {
+                    if self.tabs[self.tab].result_search.open {
+                        self.tabs[self.tab].result_search.step = -1;
+                    }
+                } else {
+                    self.tabs[self.tab].search.action = Some(crate::find::Action::Previous);
+                }
             } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::G)) {
-                if results_focused { if self.tabs[self.tab].result_search.open { self.tabs[self.tab].result_search.step = 1; } }
-                else { self.tabs[self.tab].search.action = Some(crate::find::Action::Next); }
+                if results_focused {
+                    if self.tabs[self.tab].result_search.open {
+                        self.tabs[self.tab].result_search.step = 1;
+                    }
+                } else {
+                    self.tabs[self.tab].search.action = Some(crate::find::Action::Next);
+                }
             }
         }
     }
@@ -2784,16 +3560,19 @@ impl Rustable {
             ui.set_max_width(700.0);
             ui.heading(format!("Import into {}", request.table));
             if !import_supported { ui.weak(format!("Importing into {} is not supported yet.", self.engine)); }
-            ui.label("All source rows will be inserted in one transaction. An error or cancellation rolls back the entire import.");
+            ui.label(if self.engine == "SQL Server" { "All source rows are imported in one transaction." } else { "All source rows will be inserted in one transaction. An error or cancellation rolls back the entire import." });
             if matches!(self.engine.as_str(), "MySQL" | "MariaDB") {
                 ui.weak("Experimental · Requires an InnoDB table without triggers and permission to inspect its triggers. Unsupported server expressions are rejected before inserting rows.");
             }
-            ui.weak(if self.engine == "PostgreSQL" { "Import command followed by up to 10 source rows with destination column names. Quoted values are CSV text; the database converts them to column types." } else { "Up to 10 inserts shown below. Remaining rows use the same column mapping." });
+            if self.engine == "DuckDB" {
+                ui.weak("BLOB fields use hexadecimal text. Numeric and temporal values must fit without rounding; omitted columns use their defaults. Nested values are not supported yet.");
+            }
+            ui.weak(if self.engine == "SQL Server" { "Import command followed by up to 10 source rows. Quoted values show CSV text; values are validated and converted before saving." } else if matches!(self.engine.as_str(), "PostgreSQL" | "DuckDB") { "Import command followed by up to 10 source rows with destination column names. Quoted values are CSV text; the database converts them to column types." } else { "Up to 10 inserts shown below. Remaining rows use the same column mapping." });
             egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
                 for (index, sample) in samples.iter().enumerate() {
                     ui.push_id(("import-review-sample", index), |ui| {
-                        let is_sql = self.engine != "PostgreSQL" || index == 0;
-                        if self.engine == "PostgreSQL" && index <= 1 {
+                        let is_sql = !matches!(self.engine.as_str(), "PostgreSQL" | "DuckDB") || index == 0;
+                        if matches!(self.engine.as_str(), "PostgreSQL" | "DuckDB") && index <= 1 {
                             ui.strong(if index == 0 { "Import command" } else { "Mapped source rows" });
                         }
                         if is_sql {
@@ -2905,7 +3684,9 @@ impl Rustable {
                 ctx.request_repaint_of(viewport);
                 return;
             }
-            let dialog = rfd::FileDialog::new().set_directory(directory).add_filter("SQL script", &["sql"]);
+            let dialog = rfd::FileDialog::new()
+                .set_directory(directory)
+                .add_filter("SQL script", &["sql"]);
             let action = if let Some(sql) = sql {
                 dialog.set_file_name(name).save_file().map(|path| {
                     let expected = source_path
@@ -2930,8 +3711,11 @@ impl Rustable {
         let ctx = ctx.clone();
         let grid = self.grid();
         std::thread::spawn(move || {
-            if let Some(path) = rfd::FileDialog::new().add_filter("JSON", &["json"])
-                .set_file_name("results.json").save_file() {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("JSON", &["json"])
+                .set_file_name("results.json")
+                .save_file()
+            {
                 let _ = tx.send(FileAction::Export(path, grid, db::ExportFormat::Json));
                 ctx.request_repaint_of(viewport);
             }
@@ -3013,7 +3797,8 @@ impl Rustable {
                 .on_hover_text("Hide activity log")
                 .clicked()
             {
-                self.prefs.activity_visible = false; self.shared_preferences_dirty = true;
+                self.prefs.activity_visible = false;
+                self.shared_preferences_dirty = true;
             }
         });
         egui::ScrollArea::vertical()
@@ -3046,7 +3831,11 @@ impl Rustable {
         self.connection_status_with_transaction(ui, self.worker.transaction_state());
     }
 
-    fn connection_status_with_transaction(&mut self, ui: &mut egui::Ui, transaction: db::TransactionState) {
+    fn connection_status_with_transaction(
+        &mut self,
+        ui: &mut egui::Ui,
+        transaction: db::TransactionState,
+    ) {
         let style = self.active_connection_style();
         let fill = Color32::from_rgb(style.color[0], style.color[1], style.color[2]);
         let ink = if fill.intensity() > 0.6 {
@@ -3054,14 +3843,22 @@ impl Rustable {
         } else {
             Color32::WHITE
         };
-        let right_controls = crate::icons::toolbar_group_width(2) + crate::icons::toolbar_group_width(2) + 6.0;
+        let right_controls =
+            crate::icons::toolbar_group_width(2) + crate::icons::toolbar_group_width(2) + 6.0;
         // The AI menu is a third item in the right-aligned control strip.
         // Reserve its width and inter-item gap before giving the pill the rest.
         #[cfg(unix)]
-        let right_controls = right_controls + if self.matrix.is_some() { matrix::TOOLBAR_BUTTON_WIDTH + 6.0 } else { 0.0 };
+        let right_controls = right_controls
+            + if self.matrix.is_some() {
+                matrix::TOOLBAR_BUTTON_WIDTH + 6.0
+            } else {
+                0.0
+            };
         let width = (ui.available_width() - right_controls - ui.spacing().item_spacing.x).max(1.0);
-        let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(width, crate::icons::TOOLBAR_GROUP_HEIGHT), egui::Sense::click());
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(width, crate::icons::TOOLBAR_GROUP_HEIGHT),
+            egui::Sense::click(),
+        );
         #[cfg(unix)]
         if self.matrix_interaction_locked() {
             self.matrix_working_bar(ui.ctx(), rect, transaction);
@@ -3070,10 +3867,24 @@ impl Rustable {
         let painter = ui.painter().with_clip_rect(rect);
         let active = self.pending.is_some();
         let dark = ui.visuals().dark_mode;
-        let ink = if active { if dark { Color32::from_rgb(226, 239, 252) } else { Color32::from_rgb(24, 43, 70) } } else { ink };
+        let ink = if active {
+            if dark {
+                Color32::from_rgb(226, 239, 252)
+            } else {
+                Color32::from_rgb(24, 43, 70)
+            }
+        } else {
+            ink
+        };
         let background = if active {
-            if dark { Color32::from_rgb(14, 27, 46) } else { Color32::from_rgb(226, 237, 249) }
-        } else { fill };
+            if dark {
+                Color32::from_rgb(14, 27, 46)
+            } else {
+                Color32::from_rgb(226, 237, 249)
+            }
+        } else {
+            fill
+        };
         if !transaction.blocks_replacement() {
             painter.rect_filled(rect, rect.height() / 2.0, background);
         }
@@ -3109,7 +3920,11 @@ impl Rustable {
         let label = format!(
             "{}{}{}  |  {}  ·  {}{}  ·  {}",
             style.environment.to_uppercase(),
-            if self.safe_mode_active() { " · SAFE MODE" } else { "" },
+            if self.safe_mode_active() {
+                " · SAFE MODE"
+            } else {
+                ""
+            },
             match self.worker.transaction_state() {
                 db::TransactionState::Disconnected => db::TransactionState::Disconnected.label(),
                 _ => "", // Open/failed transactions take over this connection pill.
@@ -3119,6 +3934,24 @@ impl Rustable {
             name,
             location
         );
+        let label = self.warehouse_context.as_ref().map_or(label, |context| {
+            format!(
+                "{}{} · {}{} · {}",
+                if transaction == db::TransactionState::Disconnected {
+                    "CONNECTION LOST · "
+                } else {
+                    ""
+                },
+                style.environment.to_uppercase(),
+                self.engine,
+                if self.safe_mode_active() {
+                    " · SAFE"
+                } else {
+                    ""
+                },
+                context.summary()
+            )
+        });
         let text_rect = egui::Rect::from_min_max(
             rect.min + egui::vec2(10.0, 0.0),
             egui::pos2(
@@ -3129,22 +3962,58 @@ impl Rustable {
         if transaction.blocks_replacement() {
             transaction_indicator::paint(ui, rect, transaction, &label, &timing);
         } else {
-        painter.with_clip_rect(text_rect).text(
-            text_rect.left_center(),
-            egui::Align2::LEFT_CENTER,
-            label,
-            egui::FontId::monospace(11.0),
-            ink,
-        );
-        painter.text(
-            rect.right_center() - egui::vec2(10.0, 0.0),
-            egui::Align2::RIGHT_CENTER,
-            timing,
-            egui::FontId::monospace(11.0),
-            ink,
-        );
+            let mut job =
+                egui::text::LayoutJob::simple_singleline(label, egui::FontId::monospace(11.0), ink);
+            job.wrap.max_width = text_rect.width().max(1.0);
+            job.wrap.max_rows = 1;
+            job.wrap.break_anywhere = true;
+            let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+            painter.with_clip_rect(text_rect).galley(
+                egui::pos2(
+                    text_rect.left(),
+                    text_rect.center().y - galley.size().y / 2.0,
+                ),
+                galley,
+                ink,
+            );
+            painter.text(
+                rect.right_center() - egui::vec2(10.0, 0.0),
+                egui::Align2::RIGHT_CENTER,
+                timing,
+                egui::FontId::monospace(11.0),
+                ink,
+            );
         }
-        if response
+        if let Some(context) = &self.warehouse_context {
+            let response = response.on_hover_text("Active connection context · click for database, execution settings and cost policy");
+            let mut open_settings = false;
+            egui::Popup::menu(&response).show(|ui| {
+                ui.set_max_width(420.0);
+                ui.strong("Active connection context");
+                ui.label("Configured request settings, not the context of a previous result.");
+                ui.separator();
+                egui::Grid::new("warehouse-active-context").num_columns(2).min_col_width(140.0).spacing([16.0, 6.0]).show(ui, |ui| {
+                    for (name, value) in context.fields() {
+                        ui.weak(name);
+                        ui.add(egui::Label::new(value).wrap().selectable(true));
+                        ui.end_row();
+                    }
+                });
+                ui.separator();
+                ui.label(match context {
+                    db::WarehouseContext::BigQuery { .. } => "The byte cap applies to submitted queries. A row LIMIT is not a scan-cost limit.",
+                    db::WarehouseContext::Snowflake { .. } => "Role and warehouse are request settings. Server defaults are not resolved here; this HTTP connection has no persistent worksheet session.",
+                    db::WarehouseContext::Athena { .. } => "Workgroup policy may override request settings. A row LIMIT does not cap scan charges.",
+                });
+                if ui.button("Connection settings…").clicked() { open_settings = true; ui.close(); }
+            });
+            if open_settings {
+                if !self.child_window {
+                    self.select_manager_profile(self.active_profile_id());
+                }
+                self.connections = true;
+            }
+        } else if response
             .on_hover_text(format!(
                 "{}\n{}{}{}\nClick to edit connection appearance",
                 self.label,
@@ -3167,10 +4036,14 @@ impl Rustable {
             }
             self.connections = true;
         }
-        if self.pending.is_some() && !self.query_action_visible(ui.ctx())
+        if self.pending.is_some()
+            && !self.query_action_visible(ui.ctx())
             && ui
                 .add(crate::icons::widget("x"))
-                .on_hover_text(format!("Cancel database operation · {}", crate::icons::shortcut(ui.ctx(), false, ".")))
+                .on_hover_text(format!(
+                    "Cancel database operation · {}",
+                    crate::icons::shortcut(ui.ctx(), false, ".")
+                ))
                 .clicked()
         {
             self.request_query_cancel(ui.ctx());
@@ -3207,7 +4080,8 @@ impl Rustable {
                 self.preview_changes();
             }
             preview.context_menu(|ui| self.staged_changes_list(ui));
-            preview.on_hover_text(format!("Preview changes as SQL ({}) · {}
+            preview.on_hover_text(format!(
+                "Preview changes as SQL ({}) · {}
 Right-click to inspect or remove individual changes",
                 self.changes.len(),
                 crate::icons::shortcut(ui.ctx(), true, "P")
@@ -3238,16 +4112,17 @@ Right-click to inspect or remove individual changes",
                 for (index, change) in self.changes.iter().enumerate() {
                     ui.horizontal(|ui| {
                         if ui
-                            .add_enabled(
-                                self.pending.is_none(),
-                                crate::icons::widget("x"),
-                            )
+                            .add_enabled(self.pending.is_none(), crate::icons::widget("x"))
                             .on_hover_text("Remove this staged change")
                             .clicked()
                         {
                             remove = Some(index);
                         }
                         let description = match change {
+                            Change::CreateTable { table, .. } => format!("Create table {table}"),
+                            Change::DropColumn { table, column } => {
+                                format!("Drop {table}.{column} · permanently removes its values")
+                            }
                             Change::InsertRow { table, .. } => {
                                 format!("Insert row into {table}")
                             }
@@ -3259,15 +4134,8 @@ Right-click to inspect or remove individual changes",
                                 column,
                                 value,
                                 ..
-                            } => format!(
-                                "{table}.{column} = {}",
-                                db::preview(value, 80)
-                            ),
-                            Change::RenameColumn {
-                                table,
-                                from,
-                                to,
-                            } => {
+                            } => format!("{table}.{column} = {}", db::preview(value, 80)),
+                            Change::RenameColumn { table, from, to } => {
                                 format!("Rename {table}.{from} → {to}")
                             }
                             Change::AlterColumn { table, column, .. } => {
@@ -3282,8 +4150,7 @@ Right-click to inspect or remove individual changes",
                             Change::AddColumn { table, definition } => {
                                 format!(
                                     "Add {table}.{} · {}",
-                                    definition.name,
-                                    definition.data_type
+                                    definition.name, definition.data_type
                                 )
                             }
                         };
@@ -3325,6 +4192,15 @@ Right-click to inspect or remove individual changes",
                         if ui.selectable_label(self.compact_panel == 2, "Inspector").clicked() { self.compact_panel = if self.compact_panel == 2 { 0 } else { 2 }; }
                         #[cfg(unix)]
                         self.matrix_toolbar(ui);
+                        if let Some(context) = &self.warehouse_context {
+                            ui.menu_button("Context", |ui| {
+                                ui.set_max_width(360.0);
+                                ui.strong("Active connection context");
+                                ui.label(context.summary());
+                                for (name, value) in context.fields() { ui.label(format!("{name}: {value}")); }
+                                ui.weak("Configured settings; previous results may use different context.");
+                            });
+                        }
                         ui.menu_button("More", |ui| {
                             if ui.button("Find anything").clicked() { self.open_navigator(false); ui.close(); }
                             if ui.button(if cfg!(target_arch = "wasm32") { "Open SQLite copy…" } else { "Open SQLite…" }).clicked() { self.file_dialog(ctx, false); ui.close(); }
@@ -3411,7 +4287,14 @@ Right-click to inspect or remove individual changes",
 
     fn sidebar(&mut self, ctx: &egui::Context) {
         let compact = ctx.content_rect().width() < 720.0;
-        let id = egui::Id::new((ctx.viewport_id(), if compact { "compact-sidebar" } else { "sidebar" }));
+        let id = egui::Id::new((
+            ctx.viewport_id(),
+            if compact {
+                "compact-sidebar"
+            } else {
+                "sidebar"
+            },
+        ));
         crate::pane_sizes::restore(ctx, id, self.prefs.pane_sizes.sidebar, 220.0, 0);
         let width = ctx.available_rect().width();
         let mut frame = egui::Frame::side_top_panel(&ctx.style());
@@ -3486,6 +4369,9 @@ Right-click to inspect or remove individual changes",
                 }
                 ui.horizontal(|ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if self.capabilities.table_create && ui.add_enabled(self.can_create_table(),crate::icons::widget("plus")).on_hover_text("Create table").on_disabled_hover_text("Turn off Safe mode and finish pending changes before creating a table").clicked() {
+                            self.create_table=Some(sql_schema_editor::TableDraft::new(self.schemas.selected.clone().unwrap_or_else(||"main".into())));
+                        }
                         let response = ui.add_enabled(self.pending.is_none() && self.review.is_none(), crate::icons::widget("refresh-cw"));
                         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, response.enabled(), "Refresh schema"));
                         if response.on_hover_text(format!("Refresh schema · {}\nReload tables, columns and definitions changed outside Rustable.", crate::icons::shortcut(ui.ctx(), true, "R")))
@@ -3634,8 +4520,10 @@ Right-click to inspect or remove individual changes",
                 if export { self.begin_sidebar_export(); }
                 if let Some(action) = table_action { self.sidebar_table_action(action); }
             });
-        if !compact { self.shared_preferences_dirty |=
-            crate::pane_sizes::record_drag(ctx, id, &mut self.prefs.pane_sizes.sidebar, 0); }
+        if !compact {
+            self.shared_preferences_dirty |=
+                crate::pane_sizes::record_drag(ctx, id, &mut self.prefs.pane_sizes.sidebar, 0);
+        }
     }
 
     fn footer(&mut self, ctx: &egui::Context) {
@@ -3665,7 +4553,14 @@ Right-click to inspect or remove individual changes",
         let mut open_date = None;
         let mut stage_constant = false;
         let compact = ctx.content_rect().width() < 720.0;
-        let id = egui::Id::new((ctx.viewport_id(), if compact { "compact-inspector" } else { "inspector" }));
+        let id = egui::Id::new((
+            ctx.viewport_id(),
+            if compact {
+                "compact-inspector"
+            } else {
+                "inspector"
+            },
+        ));
         crate::pane_sizes::restore(ctx, id, self.prefs.pane_sizes.inspector, 240.0, 0);
         let width = ctx.available_rect().width();
         egui::SidePanel::right(id)
@@ -3854,8 +4749,10 @@ Right-click to inspect or remove individual changes",
                     );
                 }
             });
-        if !compact { self.shared_preferences_dirty |=
-            crate::pane_sizes::record_drag(ctx, id, &mut self.prefs.pane_sizes.inspector, 0); }
+        if !compact {
+            self.shared_preferences_dirty |=
+                crate::pane_sizes::record_drag(ctx, id, &mut self.prefs.pane_sizes.inspector, 0);
+        }
         if finish {
             self.finish_cell_edit();
         }
@@ -3875,7 +4772,9 @@ Right-click to inspect or remove individual changes",
         self.remember_table_tab();
         let schema_editable = self.supports_schema_changes();
         let dialog_open = self.dialog_owns_workspace_shortcuts();
-        if self.view != View::Data || dialog_open { self.focus_page_grid = false; }
+        if self.view != View::Data || dialog_open {
+            self.focus_page_grid = false;
+        }
         egui::CentralPanel::default().frame(egui::Frame::central_panel(&ctx.style()).inner_margin(0)).show(ctx, |ui| {
             if dialog_open {
                 #[cfg(unix)]
@@ -3994,11 +4893,15 @@ Right-click to inspect or remove individual changes",
                         ui.scope_builder(egui::UiBuilder::new().max_rect(control_geometry.left.translate(origin)), |ui| {
                           ui.horizontal_wrapped(|ui| {
                             let mut requested_view = self.view;
-                            table_view_switch(ui, &mut requested_view);
+                            table_view_switch_with_capabilities(ui, &mut requested_view, self.capabilities.table_details);
+                            if let Some(reason) = self.capabilities.read_only_reason() {
+                                ui.label(RichText::new("Read-only grid").small().color(ui.visuals().weak_text_color())).on_hover_text(reason);
+                            }
                             self.change_table_view(requested_view);
                             if self.view == View::Data && ui
                                     .add_enabled(self.can_insert(), crate::icons::widget("plus"))
                                     .on_hover_text(format!("Add row · {}", crate::icons::shortcut(ui.ctx(), false, "I")))
+                                    .on_disabled_hover_text(self.capabilities.read_only_reason().unwrap_or("Turn off Safe mode and open an eligible table to add rows"))
                                     .clicked()
                                 {
                                     self.add_insert();
@@ -4006,7 +4909,7 @@ Right-click to inspect or remove individual changes",
                             if self.view == View::Structure
                                 && ui
                                     .add_enabled(
-                                        schema_editable && !self.safe && self.pending.is_none(),
+                                        schema_editable && !self.safe && self.pending.is_none() && self.add_column.is_none(),
                                         egui::Button::new("+ Column"),
                                     )
                                     .clicked()
@@ -4020,6 +4923,8 @@ Right-click to inspect or remove individual changes",
                                     default_text: String::new(),
                                     error: None,
                                 });
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("reveal-inline-column"), true));
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("focus-inline-column"), true));
                             }
 
                           });
@@ -4073,7 +4978,7 @@ Right-click to inspect or remove individual changes",
 
                                     }
                                     ui.menu_button("Import / Export", |ui| {
-                                        if ui.add_enabled(self.pending.is_none(), egui::Button::new("Import CSV file…")).clicked() {
+                                        if ui.add_enabled(self.supports_csv_import() && self.pending.is_none(), egui::Button::new("Import CSV file…")).on_disabled_hover_text(self.capabilities.import_reason()).clicked() {
                                             self.preview_csv_dialog(ctx);
                                             ui.close();
                                         }
@@ -4088,13 +4993,13 @@ Right-click to inspect or remove individual changes",
                                             ui.close();
                                         }
                                         if ui.add_enabled(self.supports_table_export() && self.view == View::Data && self.pending.is_none(), egui::Button::new("All matching rows as CSV…"))
-                                            .on_hover_text("Export saved database values using the current filter and sort, across all pages")
+                                            .on_hover_text(self.capabilities.export_reason()).on_disabled_hover_text(self.capabilities.export_reason())
                                             .clicked() {
                                             self.export_table_dialog(ctx, db::ExportFormat::Csv);
                                             ui.close();
                                         }
                                         if ui.add_enabled(self.supports_table_export() && self.view == View::Data && self.pending.is_none(), egui::Button::new("All matching rows as JSON…"))
-                                            .on_hover_text("Stream saved database values using the current filter and sort, across all pages. Binary values are byte arrays.").clicked() {
+                                            .on_hover_text(self.capabilities.export_reason()).on_disabled_hover_text(self.capabilities.export_reason()).clicked() {
                                             self.export_table_dialog(ctx, db::ExportFormat::Json);
                                             ui.close();
                                         }
@@ -4114,6 +5019,17 @@ Right-click to inspect or remove individual changes",
                     });
             }
             ui.set_clip_rect(ui.clip_rect().intersect(ui.available_rect_before_wrap()));
+            if matches!(self.view, View::Indexes | View::Triggers)
+                && !self.engine.is_empty()
+                && !self.capabilities.table_details
+            {
+                egui::Frame::new().inner_margin(12).show(ui, |ui| {
+                    let detail = if self.view == View::Indexes { "Index" } else { "Trigger" };
+                    ui.weak(format!("{detail} inspection is not available for {} yet.", self.engine));
+                    ui.label("Use the SQL editor to inspect the database catalog.");
+                });
+                return;
+            }
             if matches!(self.view, View::Indexes | View::Triggers) && self.table_loaded && !self.details_loaded {
                 if self.pending.is_none() && !self.details_requested {
                     self.details_requested = true;
@@ -4134,43 +5050,7 @@ Right-click to inspect or remove individual changes",
                 return;
             }
             if self.view == View::Triggers {
-                egui::ScrollArea::vertical().id_salt(("trigger-list", self.active_table_tab))
-                    .auto_shrink([false, false]).show(ui, |ui| {
-                    egui::Frame::new().inner_margin(12).show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        if self.triggers.is_empty() {
-                            ui.weak("No triggers for this table.");
-                        }
-                        for trigger in &self.triggers {
-                            egui::Frame::new().fill(ui.visuals().faint_bg_color)
-                                .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-                                .corner_radius(8).inner_margin(12).show(ui, |ui| {
-                                ui.set_min_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if trigger.metadata_error.is_none() && clipboard_button(ui).clicked() {
-                                            ui.ctx().copy_text(trigger.ddl.clone());
-                                        }
-                                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                            schema_cell(ui, RichText::new(&trigger.name).strong());
-                                        });
-                                    });
-                                });
-                                ui.separator();
-                                if let Some(error) = &trigger.metadata_error {
-                                    ui.weak("Trigger definition unavailable").on_hover_text(error);
-                                } else {
-                                    egui::ScrollArea::both().id_salt(("trigger-definition", &trigger.name))
-                                        .max_height(240.0).show(ui, |ui| {
-                                        ui.add(egui::Label::new(RichText::new(&trigger.ddl).monospace())
-                                            .wrap_mode(egui::TextWrapMode::Extend).selectable(true));
-                                    });
-                                }
-                            });
-                            ui.add_space(10.0);
-                        }
-                    });
-                });
+                self.trigger_view(ui);
                 return;
             }
             if self.view == View::Structure {
@@ -4231,13 +5111,23 @@ Right-click to inspect or remove individual changes",
 
     fn query_result_footer(&mut self, ui: &mut egui::Ui) {
         let grid = self.tabs[self.tab].grid.clone();
-        let failed_without_result = self.tabs[self.tab].selected_pin.is_none() && self.tabs[self.tab].results.is_empty() && self.tabs[self.tab].result_error.is_some();
+        let failed_without_result = self.tabs[self.tab].selected_pin.is_none()
+            && self.tabs[self.tab].results.is_empty()
+            && self.tabs[self.tab].result_error.is_some();
         let count = if failed_without_result {
             String::new()
         } else if grid.columns.is_empty() {
-            format!("{} {} affected", grid.affected, if grid.affected == 1 { "row" } else { "rows" })
+            format!(
+                "{} {} affected",
+                grid.affected,
+                if grid.affected == 1 { "row" } else { "rows" }
+            )
         } else {
-            format!("{}{} {}{}", grid.row_count(), if grid.truncated { "+" } else { "" }, if grid.row_count() == 1 && !grid.truncated {
+            format!(
+                "{}{} {}{}",
+                grid.row_count(),
+                if grid.truncated { "+" } else { "" },
+                if grid.row_count() == 1 && !grid.truncated {
                     "row"
                 } else {
                     "rows"
@@ -4245,16 +5135,28 @@ Right-click to inspect or remove individual changes",
                 if grid.is_stored() {
                     if self.tabs[self.tab].result_pages.all_selected {
                         " · all selected · read-only"
-                    } else { " · read-only"
+                    } else {
+                        " · read-only"
                     }
                 } else {
                     ""
-                })
+                }
+            )
         };
-        let pending = self.tabs[self.tab].selected_pin.is_none() && matches!(self.pending, Some(Pending::Query(index)) if index == self.tab);
+        let pending = self.tabs[self.tab].selected_pin.is_none()
+            && matches!(self.pending, Some(Pending::Query(index)) if index == self.tab);
         let elapsed_ms = grid.elapsed.as_secs_f64() * 1000.0;
-        let duration = if pending { "Running…".into() } else if failed_without_result { "Failed".into() } else if elapsed_ms < 10.0 { format!("{elapsed_ms:.1} ms") } else { format!("{elapsed_ms:.0} ms") };
-        let frame = egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(8, 0));
+        let duration = if pending {
+            "Running…".into()
+        } else if failed_without_result {
+            "Failed".into()
+        } else if elapsed_ms < 10.0 {
+            format!("{elapsed_ms:.1} ms")
+        } else {
+            format!("{elapsed_ms:.0} ms")
+        };
+        let frame =
+            egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(8, 0));
         let geometry = query_result_control_geometry(ui.available_width() - 16.0);
         egui::TopBottomPanel::bottom(egui::Id::new((ui.ctx().viewport_id(), "query-result-controls")))
             .frame(frame)
@@ -4268,11 +5170,12 @@ Right-click to inspect or remove individual changes",
                 ui.spacing_mut().button_padding = egui::vec2(8.0, 5.0);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(geometry.left.translate(origin)), |ui| {
                     ui.horizontal(|ui| {
-                        query_result_view_switch(ui, &mut self.tabs[self.tab].result_view);
-                        ui.label(RichText::new(duration).color(ui.visuals().weak_text_color()));
+                        query_result_view_switch(ui, &mut self.tabs[self.tab].result_view, grid.warehouse_execution.is_some());
+                        let response = ui.label(RichText::new(duration).color(ui.visuals().weak_text_color()));
+                        if let Some(note) = &grid.execution_note { response.on_hover_text(note); }
                     });
                 });
-                let edit_label = self.query_edit_target().filter(|target| !target.missing_key).map(|target| target.label.clone());
+                let edit_label = self.query_edit_target().filter(|target| self.capabilities.row_edits && !target.missing_key).map(|target| target.label.clone());
                 ui.scope_builder(egui::UiBuilder::new().max_rect(geometry.center.translate(origin)), |ui| {
                     ui.with_layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight), |ui| {
                         if let Some(table) = edit_label.filter(|_| !pending) {
@@ -4286,8 +5189,8 @@ Right-click to inspect or remove individual changes",
                             ui.label(RichText::new(format!("{count} · editable")).color(ui.visuals().weak_text_color()))
                                 .on_hover_text(hint);
                         } else {
-                            ui.label(RichText::new(if grid.fetching { format!("{} rows received · fetching…", grid.row_count()) } else if pending { String::new() } else { count }).color(ui.visuals().weak_text_color()))
-                                .on_hover_text(if grid.truncated { "Browser preview limit reached (5,000 rows or 16 MiB); use the desktop app for complete disk-backed results." } else { "Rows in the selected result" });
+                            ui.label(RichText::new(if grid.fetching { format!("{} rows received · fetching…", grid.row_count()) } else if pending { String::new() } else if !self.capabilities.row_edits && !grid.columns.is_empty() && !grid.is_stored() { format!("{count} · read-only") } else { count }).color(ui.visuals().weak_text_color()))
+                                .on_hover_text(result_scope_hint(grid.truncated, self.capabilities.read_only_reason()));
                         }
                     });
                 });
@@ -4304,7 +5207,7 @@ Right-click to inspect or remove individual changes",
                             self.open_result_share(ui.ctx(), false, None);
                         }
                         if ui.add_enabled(!pending && !grid.columns.is_empty(), result_search_button())
-                            .on_hover_text(format!("Find in all result rows · {} when results are focused", crate::icons::shortcut(ui.ctx(), false, "F"))).clicked() {
+                            .on_hover_text(format!("Find in {} result rows · {} when results are focused", if grid.truncated { "loaded" } else { "all" }, crate::icons::shortcut(ui.ctx(), false, "F"))).clicked() {
                             let tab = &mut self.tabs[self.tab];
                             tab.result_view = ResultView::Data;
                             tab.result_search.open = !tab.result_search.open;
@@ -4325,7 +5228,9 @@ Right-click to inspect or remove individual changes",
     }
 
     fn toggle_result_pin(&mut self) {
-        if self.tabs[self.tab].grid.fetching { return; }
+        if self.tabs[self.tab].grid.fetching {
+            return;
+        }
         let tab = &mut self.tabs[self.tab];
         if let Some(index) = tab.pins.find(&tab.grid) {
             tab.remove_pin(index);
@@ -4393,6 +5298,35 @@ Right-click to inspect or remove individual changes",
                             }
                         )
                     });
+                    if tab.grid.truncated {
+                        ui.add_space(6.0);
+                        ui.add(egui::Label::new(result_scope_hint(true, None)).wrap());
+                    }
+                    if let Some(details) = &tab.grid.warehouse_execution {
+                        ui.add_space(12.0);
+                        ui.strong("Execution details");
+                        ui.weak("Submitted settings captured for this result; server defaults and policy may differ.");
+                        ui.add_space(6.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("Provider ID");
+                            ui.add(egui::Label::new(&details.provider_id).wrap().selectable(true));
+                            crate::redis_value_editor::copy(ui, ("warehouse-job", Arc::as_ptr(details) as usize, &details.provider_id), Some("Copy ID"), true, || details.provider_id.clone());
+                        });
+                        egui::Grid::new("warehouse-result-context").num_columns(2).min_col_width(140.0).spacing([16.0, 6.0]).show(ui, |ui| {
+                            for (name, value) in details.context.fields() {
+                                ui.weak(name); ui.add(egui::Label::new(value).wrap().selectable(true)); ui.end_row();
+                            }
+                            if let Some(location) = &details.returned_location {
+                                ui.weak("Reported job location"); ui.add(egui::Label::new(location).wrap().selectable(true)); ui.end_row();
+                            }
+                            for (name, value) in [("Bytes processed", details.bytes_processed), ("Bytes billed", details.bytes_billed), ("Bytes scanned", details.bytes_scanned)] {
+                                if let Some(value) = value { ui.weak(name); ui.monospace(db::byte_count_label(value)); ui.end_row(); }
+                            }
+                            if let Some(reused) = details.reused_result {
+                                ui.weak("Reused result"); ui.label(if reused { "Yes" } else { "No" }); ui.end_row();
+                            }
+                        });
+                    } else if let Some(note) = &tab.grid.execution_note { ui.add_space(6.0); ui.add(egui::Label::new(note).wrap().selectable(true)); }
                     if let Some(error) = &tab.result_error
                         && tab.selected_pin.is_none()
                     {
@@ -4410,20 +5344,30 @@ Right-click to inspect or remove individual changes",
     }
 
     fn open_sql(&mut self) {
-        if !self.tabs.iter().any(|tab| tab.open) { self.show_query(); }
-        else if !self.closed_tabs.is_empty() { self.reopen_tab(); }
-        else { self.new_tab(); }
+        if !self.tabs.iter().any(|tab| tab.open) {
+            self.show_query();
+        } else if !self.closed_tabs.is_empty() {
+            self.reopen_tab();
+        } else {
+            self.new_tab();
+        }
     }
 
     fn show_query(&mut self) {
-        if self.view != View::Query && self.defer_navigation(NavigationAction::ShowQuery) { return; }
+        if self.view != View::Query && self.defer_navigation(NavigationAction::ShowQuery) {
+            return;
+        }
         if !self.tabs.iter().any(|tab| tab.open) {
             if !self.window_recovery.is_empty() {
                 self.tabs = std::mem::take(&mut self.window_recovery);
-                for tab in &mut self.tabs { tab.open = true; }
+                for tab in &mut self.tabs {
+                    tab.open = true;
+                }
                 self.tab = 0;
-            } else if self.tabs[self.tab].sql.is_empty() && self.tabs[self.tab].source_path.is_none()
-                && let Some(tab) = self.closed_tabs.pop() {
+            } else if self.tabs[self.tab].sql.is_empty()
+                && self.tabs[self.tab].source_path.is_none()
+                && let Some(tab) = self.closed_tabs.pop()
+            {
                 self.tabs = vec![tab];
                 self.tab = 0;
             }
@@ -4433,7 +5377,9 @@ Right-click to inspect or remove individual changes",
 
     fn workspace_tab_shortcuts(&mut self, ctx: &egui::Context) {
         #[cfg(unix)]
-        if self.matrix_interaction_locked() || self.matrix_connector_open() { return; }
+        if self.matrix_interaction_locked() || self.matrix_connector_open() {
+            return;
+        }
         if self.connections
             || self.review.is_some()
             || self.history
@@ -4441,6 +5387,7 @@ Right-click to inspect or remove individual changes",
             || self.add_column.is_some()
             || self.alter_column.is_some()
             || self.index_draft.is_some()
+            || self.create_table.is_some()
             || self.csv_preview.is_some()
             || self.csv_review.is_some()
             || self.sidebar_export.is_some()
@@ -4488,11 +5435,26 @@ Right-click to inspect or remove individual changes",
     fn navigate_workspace_tab(&mut self, next: bool) {
         self.remember_table_tab();
         // Table workspaces precede SQL editors, matching the visible strip.
-        let mut visible: Vec<(bool, usize)> = (0..self.table_tabs.len()).map(|i| (false, i)).collect();
-        visible.extend(self.tabs.iter().enumerate().filter(|(_, tab)| tab.open).map(|(i, _)| (true, i)));
-        if visible.len() < 2 { return; }
-        let active = if self.view == View::Query { Some((true, self.tab)) }
-            else { self.table_tabs.iter().position(|tab| Some(tab.id) == self.active_table_tab).map(|i| (false, i)) };
+        let mut visible: Vec<(bool, usize)> =
+            (0..self.table_tabs.len()).map(|i| (false, i)).collect();
+        visible.extend(
+            self.tabs
+                .iter()
+                .enumerate()
+                .filter(|(_, tab)| tab.open)
+                .map(|(i, _)| (true, i)),
+        );
+        if visible.len() < 2 {
+            return;
+        }
+        let active = if self.view == View::Query {
+            Some((true, self.tab))
+        } else {
+            self.table_tabs
+                .iter()
+                .position(|tab| Some(tab.id) == self.active_table_tab)
+                .map(|i| (false, i))
+        };
         let target = match active.and_then(|active| visible.iter().position(|tab| *tab == active)) {
             Some(i) if next => (i + 1) % visible.len(),
             Some(i) => (i + visible.len() - 1) % visible.len(),
@@ -4500,14 +5462,22 @@ Right-click to inspect or remove individual changes",
             None => visible.len() - 1,
         };
         let (query, index) = visible[target];
-        if query { self.activate_query(index); }
-        else { self.activate_table_tab_id(self.table_tabs[index].id); }
+        if query {
+            self.activate_query(index);
+        } else {
+            self.activate_table_tab_id(self.table_tabs[index].id);
+        }
     }
 
     fn activate_query(&mut self, index: usize) {
-        if index >= self.tabs.len() { return; }
+        if index >= self.tabs.len() {
+            return;
+        }
         if (self.view != View::Query || self.tab != index)
-            && self.defer_navigation(NavigationAction::Query(index)) { return; }
+            && self.defer_navigation(NavigationAction::Query(index))
+        {
+            return;
+        }
         self.compact_panel = 0;
         if index >= self.tabs.len() || !self.finish_cell_edit() {
             return;
@@ -4540,11 +5510,15 @@ Right-click to inspect or remove individual changes",
 
     fn close_table_tab(&mut self) {
         self.remember_table_tab();
-        if let Some(id) = self.active_table_tab { self.close_table_tab_id(id); }
+        if let Some(id) = self.active_table_tab {
+            self.close_table_tab_id(id);
+        }
     }
 
     fn new_tab(&mut self) {
-        if self.defer_navigation(NavigationAction::NewQuery) { return; }
+        if self.defer_navigation(NavigationAction::NewQuery) {
+            return;
+        }
         if !self.finish_cell_edit() {
             return;
         }
@@ -4580,7 +5554,11 @@ Right-click to inspect or remove individual changes",
     fn trim_closed_tabs(&mut self) {
         let scratchpad = self.scratchpad().map(|tab| tab.id);
         while self.closed_tabs.len() > 20 {
-            let index = self.closed_tabs.iter().position(|tab| Some(tab.id) != scratchpad).unwrap();
+            let index = self
+                .closed_tabs
+                .iter()
+                .position(|tab| Some(tab.id) != scratchpad)
+                .unwrap();
             self.closed_tabs.remove(index);
         }
     }
@@ -4636,9 +5614,12 @@ Right-click to inspect or remove individual changes",
     }
 
     fn reopen_tab(&mut self) {
-        if self.tabs.len() == 1 && !self.tabs[0].open
-            && (!self.tabs[0].sql.trim().is_empty() || self.tabs[0].source_path.is_some()
-                || (self.closed_tabs.is_empty() && self.window_recovery.is_empty())) {
+        if self.tabs.len() == 1
+            && !self.tabs[0].open
+            && (!self.tabs[0].sql.trim().is_empty()
+                || self.tabs[0].source_path.is_some()
+                || (self.closed_tabs.is_empty() && self.window_recovery.is_empty()))
+        {
             self.show_query();
             return;
         }
@@ -4658,7 +5639,9 @@ Right-click to inspect or remove individual changes",
         if let Some(message) = tab.formatter.status.clone() {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(message).color(ui.visuals().warn_fg_color));
-                if ui.small_button("Dismiss").clicked() { tab.formatter.status = None; }
+                if ui.small_button("Dismiss").clicked() {
+                    tab.formatter.status = None;
+                }
             });
         }
         tab.completion.prepare_input(ui.ctx());
@@ -4693,11 +5676,22 @@ Right-click to inspect or remove individual changes",
         };
         // Reserve every control below the viewport. Under-reserving causes the
         // resizable panel to grow each frame after result tabs appear.
-        let has_result_tabs = self.tabs[self.tab].results.len() > 1 || !self.tabs[self.tab].pins.items.is_empty();
+        let has_result_tabs =
+            self.tabs[self.tab].results.len() > 1 || !self.tabs[self.tab].pins.items.is_empty();
         let compact_footer = ui.available_width() < 600.0;
-        let footer_height = 4.0 + 28.0 + ui.spacing().item_spacing.y
-            + if compact_footer { 28.0 + ui.spacing().item_spacing.y } else { 0.0 }
-            + if has_result_tabs { 4.0 + query_result_tabs::STRIP_HEIGHT + ui.spacing().item_spacing.y } else { 0.0 };
+        let footer_height = 4.0
+            + 28.0
+            + ui.spacing().item_spacing.y
+            + if compact_footer {
+                28.0 + ui.spacing().item_spacing.y
+            } else {
+                0.0
+            }
+            + if has_result_tabs {
+                4.0 + query_result_tabs::STRIP_HEIGHT + ui.spacing().item_spacing.y
+            } else {
+                0.0
+            };
         let editor_height = (ui.available_height() - footer_height).max(0.0);
         let line_index = crate::editor::line_index(ui.ctx(), &self.tabs[self.tab].sql);
         let digits = line_index.line_count().to_string().len().max(2);
@@ -4770,13 +5764,20 @@ Right-click to inspect or remove individual changes",
                             }
                             let was_formatting = tab.formatter.busy();
                             if let Some(formatted) = tab.formatter.poll(&tab.sql) {
-                                let mut state = egui::TextEdit::load_state(ui.ctx(), editor_id).unwrap_or_default();
+                                let mut state = egui::TextEdit::load_state(ui.ctx(), editor_id)
+                                    .unwrap_or_default();
                                 apply_formatted_sql(tab, formatted, &mut state);
                                 state.store(ui.ctx(), editor_id);
                             }
-                            if was_formatting && !tab.formatter.busy() { ui.ctx().request_repaint(); }
-                            let accepted = if ui.is_enabled() { tab.completion.before(ui.ctx(), editor_id) }
-                                else { tab.completion.dismiss(); None };
+                            if was_formatting && !tab.formatter.busy() {
+                                ui.ctx().request_repaint();
+                            }
+                            let accepted = if ui.is_enabled() {
+                                tab.completion.before(ui.ctx(), editor_id)
+                            } else {
+                                tab.completion.dismiss();
+                                None
+                            };
                             if let Some(value) = accepted {
                                 let mut state = egui::TextEdit::load_state(ui.ctx(), editor_id)
                                     .unwrap_or_default();
@@ -4835,7 +5836,9 @@ Right-click to inspect or remove individual changes",
                             if output.response.changed() && !typed {
                                 tab.completion.dismiss();
                             }
-                            if (output.response.changed() && typed && tab.cursor.is_empty()) || explicit_completion {
+                            if (output.response.changed() && typed && tab.cursor.is_empty())
+                                || explicit_completion
+                            {
                                 if explicit_completion {
                                     self.language.request_again();
                                     ui.ctx().request_repaint();
@@ -4967,16 +5970,30 @@ Right-click to inspect or remove individual changes",
         let (line, column) = current.line_column(active_caret);
         let cursor_status = |ui: &mut egui::Ui, status: &str| {
             ui.add_space((text_left - ui.cursor().left()).max(0.0));
-            ui.add(egui::Label::new(RichText::new(format!("Line {line}, column {column}"))
-                .size(11.0).color(ui.visuals().weak_text_color())).truncate())
-                .on_hover_text(status);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!("Line {line}, column {column}"))
+                        .size(11.0)
+                        .color(ui.visuals().weak_text_color()),
+                )
+                .truncate(),
+            )
+            .on_hover_text(status);
         };
         if compact_footer {
-            ui.horizontal(|ui| { ui.set_height(28.0); cursor_status(ui, &self.language.status); });
+            ui.horizontal(|ui| {
+                ui.set_height(28.0);
+                cursor_status(ui, &self.language.status);
+            });
         }
         let run_enabled = self.pending.is_none();
         #[cfg(unix)]
-        let run_enabled = run_enabled && !self.matrix.as_ref().and_then(|b|b.edit.as_ref()).is_some_and(|e|e.streaming);
+        let run_enabled = run_enabled
+            && !self
+                .matrix
+                .as_ref()
+                .and_then(|b| b.edit.as_ref())
+                .is_some_and(|e| e.streaming);
         ui.horizontal(|ui| {
             ui.set_height(28.0);
             if !compact_footer { cursor_status(ui, &self.language.status); }
@@ -5122,10 +6139,23 @@ Right-click to inspect or remove individual changes",
     }
 
     fn apply_filter_rules(&mut self, rules: Vec<db::filters::Filter>) {
-        if self.pending.is_some() || self.browse.table.is_empty() || !self.finish_cell_edit() { return; }
-        let dialect = self.session_dialect.unwrap_or_else(|| crate::sql::Dialect::for_engine(&self.engine));
-        if let Err(error) = db::filters::predicate(&rules, &self.columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>(), dialect) {
-            self.error = Some(error); return;
+        if self.pending.is_some() || self.browse.table.is_empty() || !self.finish_cell_edit() {
+            return;
+        }
+        let dialect = self
+            .session_dialect
+            .unwrap_or_else(|| crate::sql::Dialect::for_engine(&self.engine));
+        if let Err(error) = db::filters::predicate(
+            &rules,
+            &self
+                .columns
+                .iter()
+                .map(|c| c.name.clone())
+                .collect::<Vec<_>>(),
+            dialect,
+        ) {
+            self.error = Some(error);
+            return;
         }
         self.browse.filters = rules;
         self.browse.filter_column = None;
@@ -5135,11 +6165,16 @@ Right-click to inspect or remove individual changes",
     }
 
     fn remove_filter_rule(&mut self, index: usize) {
-        if self.pending.is_some() || !self.finish_cell_edit() { return; }
+        if self.pending.is_some() || !self.finish_cell_edit() {
+            return;
+        }
         if self.filter_rules.len() == 1 {
             // Clear through the normal edit guard before discarding the draft.
             self.apply_filter_rules(Vec::new());
-            if !self.browse.filters.is_empty() || self.browse.filter_column.is_some() || self.edit.is_some() {
+            if !self.browse.filters.is_empty()
+                || self.browse.filter_column.is_some()
+                || self.edit.is_some()
+            {
                 return;
             }
             self.filters_visible = false;
@@ -5154,11 +6189,20 @@ Right-click to inspect or remove individual changes",
             self.filter_rules = self.browse.filters.clone();
             self.filter_rules_original = self.filter_rules.iter().cloned().map(Some).collect();
             if let Some(column) = &self.browse.filter_column {
-                self.filter_rules.push(db::filters::Filter { enabled: true, column: column.clone(), operator: "Contains".into(), value: self.browse.filter.clone() });
+                self.filter_rules.push(db::filters::Filter {
+                    enabled: true,
+                    column: column.clone(),
+                    operator: "Contains".into(),
+                    value: self.browse.filter.clone(),
+                });
                 self.filter_rules_original.push(None);
             }
         }
-        if self.filter_rules.is_empty() { self.filter_rules.push(db::filters::Filter::new(self.filter_column.clone())); self.filter_rules_original.push(None); }
+        if self.filter_rules.is_empty() {
+            self.filter_rules
+                .push(db::filters::Filter::new(self.filter_column.clone()));
+            self.filter_rules_original.push(None);
+        }
         let mut apply = None;
         let mut remove = None;
         let mut insert = None;
@@ -5225,8 +6269,8 @@ Right-click to inspect or remove individual changes",
                     ui.scope(|ui| {
                     ui.spacing_mut().interact_size.x = 61.0;
                     ui.menu_button("Export", |ui| {
-                        if ui.add_enabled(self.supports_table_export(), egui::Button::new("Applied filters as CSV…")).clicked() { self.export_table_dialog(ui.ctx(), db::ExportFormat::Csv); ui.close(); }
-                        if ui.add_enabled(self.supports_table_export(), egui::Button::new("Applied filters as JSON…")).clicked() { self.export_table_dialog(ui.ctx(), db::ExportFormat::Json); ui.close(); }
+                        if ui.add_enabled(self.supports_table_export(), egui::Button::new("Applied filters as CSV…")).on_disabled_hover_text(self.capabilities.export_reason()).clicked() { self.export_table_dialog(ui.ctx(), db::ExportFormat::Csv); ui.close(); }
+                        if ui.add_enabled(self.supports_table_export(), egui::Button::new("Applied filters as JSON…")).on_disabled_hover_text(self.capabilities.export_reason()).clicked() { self.export_table_dialog(ui.ctx(), db::ExportFormat::Json); ui.close(); }
                     });
                     });
                     ui.label(RichText::new("Match all enabled conditions").small().color(MUTED));
@@ -5237,18 +6281,39 @@ Right-click to inspect or remove individual changes",
                 });
             });
         });
-        if let Some(index) = remove { self.remove_filter_rule(index); }
-        if let Some(index) = insert { self.filter_rules.insert(index, db::filters::Filter::new(self.filter_column.clone())); self.filter_rules_original.insert(index, None); }
-        if clear { self.apply_filter_rules(Vec::new()); if self.browse.filters.is_empty() { self.filter_rules.clear(); self.filter_rules_original.clear(); } }
-        else if apply_all { self.apply_filter_rules(self.filter_rules.clone()); if self.browse.filters == self.filter_rules { self.filter_rules_original = self.filter_rules.iter().cloned().map(Some).collect(); } }
-        else if let Some(index) = apply {
+        if let Some(index) = remove {
+            self.remove_filter_rule(index);
+        }
+        if let Some(index) = insert {
+            self.filter_rules
+                .insert(index, db::filters::Filter::new(self.filter_column.clone()));
+            self.filter_rules_original.insert(index, None);
+        }
+        if clear {
+            self.apply_filter_rules(Vec::new());
+            if self.browse.filters.is_empty() {
+                self.filter_rules.clear();
+                self.filter_rules_original.clear();
+            }
+        } else if apply_all {
+            self.apply_filter_rules(self.filter_rules.clone());
+            if self.browse.filters == self.filter_rules {
+                self.filter_rules_original = self.filter_rules.iter().cloned().map(Some).collect();
+            }
+        } else if let Some(index) = apply {
             let mut rules = self.browse.filters.clone();
             let original = self.filter_rules_original[index].as_ref();
-            if let Some(position) = original.and_then(|original| rules.iter().position(|rule| rule == original)) {
+            if let Some(position) =
+                original.and_then(|original| rules.iter().position(|rule| rule == original))
+            {
                 rules[position] = self.filter_rules[index].clone();
-            } else { rules.push(self.filter_rules[index].clone()); }
+            } else {
+                rules.push(self.filter_rules[index].clone());
+            }
             self.apply_filter_rules(rules.clone());
-            if self.browse.filters == rules { self.filter_rules_original[index] = Some(self.filter_rules[index].clone()); }
+            if self.browse.filters == rules {
+                self.filter_rules_original[index] = Some(self.filter_rules[index].clone());
+            }
         }
     }
 
@@ -5439,7 +6504,9 @@ Right-click to inspect or remove individual changes",
             }
             self.tabs[self.tab].result_pages.rendering = false;
             if let Some((selected, selection)) = retained
-                && self.tabs[self.tab].result_pages.selection_outside_viewport()
+                && self.tabs[self.tab]
+                    .result_pages
+                    .selection_outside_viewport()
                 && self.selected.is_none()
                 && self.row_selection.rows.is_empty()
             {
@@ -5517,7 +6584,11 @@ Right-click to inspect or remove individual changes",
         }
         if self.view == View::Data && self.focus_page_grid && self.pending.is_none() {
             self.focus_page_grid = false;
-            if ui.is_enabled() && ui.ctx().memory(|m| m.focused().is_none() || m.has_focus(grid_focus.id)) {
+            if ui.is_enabled()
+                && ui
+                    .ctx()
+                    .memory(|m| m.focused().is_none() || m.has_focus(grid_focus.id))
+            {
                 grid_focus.request_focus();
             }
         }
@@ -5569,7 +6640,10 @@ Right-click to inspect or remove individual changes",
         // they exactly reproduce one base table's rows.
         let edit_table = self.staged_table().unwrap_or_default().to_owned();
         let edit_columns = self.edit_columns().to_vec();
-        let missing_result_key = self.query_edit_target().is_some_and(|target| target.missing_key);
+        let missing_result_key = self.capabilities.row_edits
+            && self
+                .query_edit_target()
+                .is_some_and(|target| target.missing_key);
         let start_edit_key = (editable || missing_result_key || menu_can_insert)
             && grid_focus.has_focus()
             && self.edit.is_none()
@@ -5605,7 +6679,14 @@ Right-click to inspect or remove individual changes",
         let defaults = ui
             .ctx()
             .data(|data| data.get_temp::<(std::sync::Weak<Grid>, Arc<Vec<f32>>)>(defaults_id))
-            .filter(|(source, _)| std::ptr::eq(source.as_ptr(), Arc::as_ptr(&grid)) || (grid.stream_id != 0 && ui.ctx().data(|data| data.get_temp::<u64>(defaults_id.with("stream"))) == Some(grid.stream_id)))
+            .filter(|(source, _)| {
+                std::ptr::eq(source.as_ptr(), Arc::as_ptr(&grid))
+                    || (grid.stream_id != 0
+                        && ui
+                            .ctx()
+                            .data(|data| data.get_temp::<u64>(defaults_id.with("stream")))
+                            == Some(grid.stream_id))
+            })
             .map(|(_, widths)| widths)
             .unwrap_or_else(|| {
                 let widths = Arc::new(content_column_widths(ui, &grid));
@@ -5628,25 +6709,39 @@ Right-click to inspect or remove individual changes",
             "grid-column-sizing",
             &self.browse.table,
             self.view == View::Query,
-            if self.view == View::Query { self.tabs[self.tab].id } else { self.active_table_tab.unwrap_or(0) },
+            if self.view == View::Query {
+                self.tabs[self.tab].id
+            } else {
+                self.active_table_tab.unwrap_or(0)
+            },
             &grid.columns,
         ));
         let restored_widths_id = ui.make_persistent_id((
             "restored-grid-widths",
             &width_scope,
             &grid.columns,
-            if self.view == View::Query { self.tabs[self.tab].id } else { self.active_table_tab.unwrap_or(0) },
+            if self.view == View::Query {
+                self.tabs[self.tab].id
+            } else {
+                self.active_table_tab.unwrap_or(0)
+            },
         ));
+        let session_widths_id = restored_widths_id.with("manual-session-widths");
+        if prepared_widths.is_none() {
+            ui.ctx().data(|data| {
+                if let Some(manual) = data.get_temp::<Vec<Option<f32>>>(session_widths_id) {
+                    for (width, saved) in initial_widths.iter_mut().zip(manual) {
+                        if let Some(saved) = saved {
+                            *width = saved;
+                        }
+                    }
+                }
+            });
+        }
         let previous_widths = ui
             .ctx()
             .data(|data| data.get_temp::<Vec<f32>>(restored_widths_id));
-        let mut restore_widths = previous_widths.as_ref() != Some(&initial_widths);
-        if prepared_widths.is_none()
-            && let Some(previous) = &previous_widths
-        {
-            initial_widths.clone_from(previous);
-            restore_widths = false;
-        }
+        let restore_widths = previous_widths.as_ref() != Some(&initial_widths);
         let fit_columns = ui
             .ctx()
             .data_mut(|data| data.remove_temp::<bool>(sizing_id).unwrap_or(false));
@@ -5780,6 +6875,16 @@ Right-click to inspect or remove individual changes",
                         if !body.ui_mut().is_sizing_pass() {
                             if !restore_widths && let (Some(keys), Some(previous)) = (&prepared_widths, &previous_widths) {
                                 self.shared_preferences_dirty |= self.prefs.column_widths.record_changed(keys, &widths[1..], previous, &resized_columns);
+                            }
+                            if prepared_widths.is_none() && !restore_widths && !resized_columns.is_empty() {
+                                body.ui_mut().ctx().data_mut(|data| {
+                                    let manual = data.get_temp_mut_or_insert_with(session_widths_id, || vec![None::<f32>; grid.columns.len()]);
+                                    for index in &resized_columns {
+                                        if let (Some(slot), Some(width)) = (manual.get_mut(*index), widths.get(index + 1)) {
+                                            *slot = Some(*width);
+                                        }
+                                    }
+                                });
                             }
                             body.ui_mut().ctx().data_mut(|data| data.insert_temp(restored_widths_id, widths[1..].to_vec()));
                         }
@@ -6193,7 +7298,7 @@ Right-click to inspect or remove individual changes",
                                 if json_cell {
                                     menu_action = Some(("json", column, index));
                                 } else if double_clicked && !editable && !missing_result_key && self.view == View::Query {
-                                    self.status = if grid.is_stored() { "Large result snapshots are read-only. Open the table browser or run a narrower query to edit rows.".into() } else { read_only_result_hint(self.safe, edit_table.is_empty()) };
+                                    self.status = if grid.is_stored() { "Large result snapshots are read-only. Open the table browser or run a narrower query to edit rows.".into() } else { self.capabilities.read_only_reason().map(str::to_owned).unwrap_or_else(|| read_only_result_hint(self.safe, edit_table.is_empty())) };
                                 }
                                 if activated && !json_cell
                                     && editable
@@ -6256,28 +7361,44 @@ Right-click to inspect or remove individual changes",
         }
         // The empty portion of the grid still owns table keyboard shortcuts.
         // Child cells and inputs win hit testing, so this does not steal editing focus.
-        if grid_focus.clicked() && self.edit.is_none()
+        if grid_focus.clicked()
+            && self.edit.is_none()
             && !self.dialog_owns_workspace_shortcuts()
             && !egui::Popup::is_any_open(ui.ctx())
         {
             grid_focus.request_focus();
         }
         self.page_grid_shortcut(&grid_focus);
-        let focused_row = self.row_selection.focused.filter(|i| *i < grid.rows.len()).unwrap_or(0);
+        let focused_row = self
+            .row_selection
+            .focused
+            .filter(|i| *i < grid.rows.len())
+            .unwrap_or(0);
         // A newly opened table may have no focused widget yet. Its grid owns
         // Select All in that case; an editor/search field or another focused
         // control keeps its own shortcut. Query views still require grid focus.
         let select_all_focused = grid_focus.has_focus()
-            || (self.view == View::Data && ui.is_enabled()
+            || (self.view == View::Data
+                && ui.is_enabled()
                 && ui.input(|input| input.focused)
                 && ui.memory(|memory| memory.focused().is_none()));
-        if self.select_all_rows_shortcut(&grid_focus.ctx, select_all_focused.then_some(focused_row)) {
+        if self.select_all_rows_shortcut(&grid_focus.ctx, select_all_focused.then_some(focused_row))
+        {
             grid_focus.request_focus();
         }
-        if let Some(index) = self.row_selection.focused.or(self.selected).filter(|i| *i < grid.rows.len() + insert_ids.len()) {
+        if let Some(index) = self
+            .row_selection
+            .focused
+            .or(self.selected)
+            .filter(|i| *i < grid.rows.len() + insert_ids.len())
+        {
             self.navigate_rows_shortcut(&grid_focus, index, insert_ids.len());
         }
-        if self.row_selection.focused.is_some_and(|i| i < grid.rows.len()) {
+        if self
+            .row_selection
+            .focused
+            .is_some_and(|i| i < grid.rows.len())
+        {
             self.copy_rows_shortcut(&grid_focus.ctx, grid_focus.has_focus());
             if self.row_delete_shortcut(&grid_focus.ctx, grid_focus.has_focus()) {
                 bulk_delete = Some(true);
@@ -6289,7 +7410,14 @@ Right-click to inspect or remove individual changes",
         }
         if let Some(rule) = quick_filter {
             let mut rules = self.browse.filters.clone();
-            if let Some(column) = &self.browse.filter_column { rules.push(db::filters::Filter { enabled: true, column: column.clone(), operator: "Contains".into(), value: self.browse.filter.clone() }); }
+            if let Some(column) = &self.browse.filter_column {
+                rules.push(db::filters::Filter {
+                    enabled: true,
+                    column: column.clone(),
+                    operator: "Contains".into(),
+                    value: self.browse.filter.clone(),
+                });
+            }
             rules.push(rule);
             self.filter_rules_table = self.browse.table.clone();
             self.filter_rules = rules.clone();
@@ -6311,15 +7439,27 @@ Right-click to inspect or remove individual changes",
                 "export_json" => self.json_export_dialog(ui.ctx()),
                 "duplicate" => {
                     let indices = self.row_selection.copy_indices(index);
-                    for index in indices { self.selected = Some(index); self.duplicate_selected(); }
+                    for index in indices {
+                        self.selected = Some(index);
+                        self.duplicate_selected();
+                    }
                 }
                 _ => {
                     if self.finish_cell_edit() {
                         self.inspector = true;
-                        if action == "paste" { self.selected = self.row_selection.click(index, false, false, None); }
+                        if action == "paste" {
+                            self.selected = self.row_selection.click(index, false, false, None);
+                        }
                         let multiple = self.row_selection.rows.len() > 1;
-                        if multiple { self.start_bulk_edit(column); }
-                        else if editable && !edit_columns.as_slice().get(column).is_some_and(|c| c.generated) && !matches!(grid.rows[index][column], Value::Blob(_)) {
+                        if multiple {
+                            self.start_bulk_edit(column);
+                        } else if editable
+                            && !edit_columns
+                                .as_slice()
+                                .get(column)
+                                .is_some_and(|c| c.generated)
+                            && !matches!(grid.rows[index][column], Value::Blob(_))
+                        {
                             let original = &grid.rows[index][column];
                             let value = self
                                 .changes
@@ -6344,7 +7484,30 @@ Right-click to inspect or remove individual changes",
                                 })
                                 .unwrap_or(original);
                             if !matches!(value, Value::Text(t) if t.len() > 65536) {
-                                self.edit = Some(CellEdit { bulk_rows: Vec::new(), bulk_changed: false, undo_initialized: false, insert_id: None, advance: 0, table: edit_table.clone(), row: grid.rows[index].clone(), original_value: original.clone(), column: grid.columns[column].clone(), text: if matches!(value, Value::Null) { String::new() } else { db::display(value) }, kind: match value { Value::Null => 0, Value::Integer(_) => 1, Value::Real(_) => 2, _ => 3 }, focus: true, inspector: true });
+                                self.edit = Some(CellEdit {
+                                    bulk_rows: Vec::new(),
+                                    bulk_changed: false,
+                                    undo_initialized: false,
+                                    insert_id: None,
+                                    advance: 0,
+                                    table: edit_table.clone(),
+                                    row: grid.rows[index].clone(),
+                                    original_value: original.clone(),
+                                    column: grid.columns[column].clone(),
+                                    text: if matches!(value, Value::Null) {
+                                        String::new()
+                                    } else {
+                                        db::display(value)
+                                    },
+                                    kind: match value {
+                                        Value::Null => 0,
+                                        Value::Integer(_) => 1,
+                                        Value::Real(_) => 2,
+                                        _ => 3,
+                                    },
+                                    focus: true,
+                                    inspector: true,
+                                });
                             }
                         }
                         if matches!(action, "null" | "empty" | "now") {
@@ -6364,7 +7527,8 @@ Right-click to inspect or remove individual changes",
                             self.finish_cell_edit();
                         } else if action.starts_with("paste") && self.edit.is_some() {
                             self.paste_requested = true;
-                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                            ui.ctx()
+                                .send_viewport_cmd(egui::ViewportCommand::RequestPaste);
                         }
                     }
                 }
@@ -6427,7 +7591,8 @@ Right-click to inspect or remove individual changes",
             self.edit = cell_action;
             self.finish_cell_edit();
         }
-        if empty_body_double_click && menu_can_insert
+        if empty_body_double_click
+            && menu_can_insert
             && !self.dialog_owns_workspace_shortcuts()
             && !egui::Popup::is_any_open(ui.ctx())
         {
@@ -6454,6 +7619,7 @@ Right-click to inspect or remove individual changes",
             _ => None,
         });
         let (preview, has_changes) = column_preview(column, &self.browse.table, &self.changes);
+        let mut drop_column = None;
         egui::ScrollArea::vertical().show(ui, |ui| {
             for (label, value) in [
                 ("Ordinal position", (index + 1).to_string()),
@@ -6464,7 +7630,7 @@ Right-click to inspect or remove individual changes",
                 ("Data type", preview.data_type.clone()),
                 (
                     "Nullable",
-                    if preview.not_null || preview.pk {
+                    if preview.not_null || (preview.pk && self.engine != "Cloudflare D1") {
                         "NO"
                     } else {
                         "YES"
@@ -6490,7 +7656,14 @@ Right-click to inspect or remove individual changes",
             if has_changes {
                 ui.label(RichText::new(format!("Changes staged · {} to review", crate::icons::shortcut(ui.ctx(), false, "S"))).color(Color32::from_rgb(210,150,50)));
             }
-            if ui.add_enabled(schema_editable && !self.safe && self.pending.is_none(),egui::Button::new("Edit properties…")).clicked() {
+            if self.capabilities.column_drop {
+                let staged=self.changes.iter().any(|change|matches!(change,Change::DropColumn{table,column:name} if table==&self.browse.table && name==&column.name));
+                if staged {ui.colored_label(Color32::from_rgb(220,100,90),"Column removal staged · its stored values will be deleted on save.");}
+                if ui.add_enabled(schema_editable && !staged && !column.pk && self.columns.len()>1 && !self.safe && self.pending.is_none(),egui::Button::new("Drop column…")).on_hover_text("Stage permanent removal. Review SQL before applying; dependent constraints and indexes are preserved or the operation fails.").clicked() {
+                    drop_column=Some(column.name.clone());
+                }
+            }
+            if ui.add_enabled(schema_editable && !(self.engine == "DuckDB" && column.generated) && !self.safe && self.pending.is_none(),egui::Button::new("Edit properties…")).on_disabled_hover_text(if self.engine == "DuckDB" && column.generated { "Generated column expressions are preserved; use explicit SQL to change them" } else { "Turn off Safe mode and open a supported table to edit properties" }).clicked() {
                 let mut draft = AlterDraft { table:self.browse.table.clone(),column:column.name.clone(),data_type:column.data_type.clone(),original_type:column.data_type.clone(),not_null:column.not_null,original_not_null:column.not_null,default_kind:0,default_text:String::new(),error:None };
                 if let Some(Change::AlterColumn { data_type, not_null, default, .. }) = self.changes.iter().find(|c|matches!(c,Change::AlterColumn {table,column: name,..} if table == &draft.table && name == &draft.column)) {
                     if let Some(value) = data_type { draft.data_type = value.clone(); }
@@ -6517,19 +7690,34 @@ Right-click to inspect or remove individual changes",
                 ));
             }
         });
+        if let Some(column) = drop_column {
+            self.changes.push(Change::DropColumn {
+                table: self.browse.table.clone(),
+                column,
+            });
+            self.review = None;
+            self.record_changes();
+        }
     }
 
     fn index_view(&mut self, ui: &mut egui::Ui) {
         ui.style_mut().interaction.selectable_labels = false;
-        let schema_editable = self.supports_schema_changes();
+        let schema_editable = self.supports_index_changes();
+        if matches!(self.engine.as_str(), "DuckDB" | "SQL Server")
+            && !schema_editable
+            && !self.changes.is_empty()
+        {
+            ui.weak("Review the pending changes before staging index changes.");
+        }
         egui::Frame::new().fill(ui.visuals().panel_fill)
             .inner_margin(egui::Margin::symmetric(10, 7)).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().interact_size.y = 26.0;
             ui.label(RichText::new(format!("{} indexes", self.indexes.len())).weak());
             if ui.add_enabled(schema_editable && !self.safe && self.pending.is_none() && !self.columns.is_empty(),egui::Button::new("+ Index").min_size(egui::vec2(78.0, 26.0)).corner_radius(7)).clicked() {
-                let first = self.columns[0].name.clone();
-                self.index_draft = Some(IndexDraft {table:self.browse.table.clone(),name:format!("{}_{}_idx",self.current_table_name(),first),available_columns:self.columns.iter().map(|c|c.name.clone()).collect(),keys:vec![(first,false)],unique:false});
+                let available_columns: Vec<_> = self.columns.iter().filter(|c| self.engine != "DuckDB" || !c.generated).map(|c|c.name.clone()).collect();
+                let first = available_columns.first().cloned().unwrap_or_default();
+                self.index_draft = Some(IndexDraft {table:self.browse.table.clone(),name:format!("{}_{}_idx",self.current_table_name(),first),available_columns,keys:vec![(first,false)],unique:false});
             }
             if let Some(index) = self.selected_index.and_then(|i|self.indexes.get(i)) {
                 let staged = self.changes.iter().any(|c|matches!(c,Change::DropIndex {table,name} if table == &self.browse.table && name == &index.name));
@@ -6541,8 +7729,7 @@ Right-click to inspect or remove individual changes",
         });
         });
         if self.indexes.is_empty() {
-            ui.label(if self.engine == "SQLite" { "This table has no separate indexes. SQLite rowid primary keys do not create a separate index." } else { "This table has no indexes." });
-            return;
+            ui.label(if self.engine == "SQLite" { "This table has no separate indexes. SQLite rowid primary keys do not create a separate index." } else if self.engine == "DuckDB" { "No explicit or constraint-backed indexes for this object." } else { "This table has no indexes." });
         }
         ui.scope(|ui| {
             // Overlay the scrollbar instead of reserving an empty rail beside short lists.
@@ -6553,7 +7740,9 @@ Right-click to inspect or remove individual changes",
                 .show(ui, |ui| {
                     TableBuilder::new(ui)
                         .id_salt(("indexes", self.active_table_tab, &self.browse.table))
-                        .striped(true)
+                        .striped(false)
+                        .auto_shrink([false, false])
+                        .min_scrolled_height(0.0)
                         .resizable(true)
                         .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                         .sense(egui::Sense::click())
@@ -6569,8 +7758,10 @@ Right-click to inspect or remove individual changes",
                                 });
                             }
                         })
-                        .body(|body| {
-                            body.rows(24.0, self.indexes.len(), |mut row| {
+                        .body(|mut body| {
+                            let widths = body.widths().to_vec();
+                            paint_table_backdrop(body.ui_mut(), &widths, false);
+                            body.rows(22.0, self.indexes.len(), |mut row| {
                                 let i = row.index();
                                 let index = &self.indexes[i];
                                 row.set_hovered(false);
@@ -6596,6 +7787,7 @@ Right-click to inspect or remove individual changes",
                                         RichText::new(match index.origin.as_str() {
                                             "pk" => "Primary key",
                                             "u" => "Constraint",
+                                            "fk" => "Foreign key",
                                             _ => "Index",
                                         }),
                                     );
@@ -6657,8 +7849,15 @@ Right-click to inspect or remove individual changes",
             && matches!(current, Value::Text(_) | Value::Null);
         let strict = metadata.is_some_and(|c| crate::json_editor::is_json_type(&c.data_type));
         let nullable = metadata.is_some_and(|c| !c.not_null);
-        let target = crate::json_editor::Target { table, row: values.clone(), column: name.clone(), original };
-        self.json_editor = Some(crate::json_editor::JsonEditor::new(target, &current, writable, nullable, strict));
+        let target = crate::json_editor::Target {
+            table,
+            row: values.clone(),
+            column: name.clone(),
+            original,
+        };
+        self.json_editor = Some(crate::json_editor::JsonEditor::new(
+            target, &current, writable, nullable, strict,
+        ));
     }
 
     fn json_window(&mut self, ctx: &egui::Context) {
@@ -6727,8 +7926,15 @@ Right-click to inspect or remove individual changes",
         {
             return;
         }
-        let target = crate::json_editor::Target { table, row: values.clone(), column: name.clone(), original };
-        self.date_picker = Some(crate::date_picker::DatePicker::new(target, &current, kind, nullable));
+        let target = crate::json_editor::Target {
+            table,
+            row: values.clone(),
+            column: name.clone(),
+            original,
+        };
+        self.date_picker = Some(crate::date_picker::DatePicker::new(
+            target, &current, kind, nullable,
+        ));
     }
 
     fn date_window(&mut self, ctx: &egui::Context) {
@@ -6749,13 +7955,25 @@ Right-click to inspect or remove individual changes",
     fn stage_picked_value(&mut self, target: crate::json_editor::Target, value: Value, what: &str) {
         // The target was captured on open; refuse if editing state changed since.
         if !self.can_edit_rows() || self.staged_table() != Some(target.table.as_str()) {
-            self.error = Some("This result can no longer be edited. Reopen the editor from the grid.".into());
+            self.error = Some(
+                "This result can no longer be edited. Reopen the editor from the grid.".into(),
+            );
             return;
         }
         let edit = CellEdit {
-            bulk_rows: Vec::new(), bulk_changed: true, undo_initialized: false, insert_id: None, advance: 0,
-            table: target.table, row: target.row, original_value: target.original,
-            column: target.column, text: String::new(), kind: 3, focus: false, inspector: false,
+            bulk_rows: Vec::new(),
+            bulk_changed: true,
+            undo_initialized: false,
+            insert_id: None,
+            advance: 0,
+            table: target.table,
+            row: target.row,
+            original_value: target.original,
+            column: target.column,
+            text: String::new(),
+            kind: 3,
+            focus: false,
+            inspector: false,
         };
         let names = (self.view == View::Query).then(|| {
             self.edit_columns()
@@ -6770,12 +7988,18 @@ Right-click to inspect or remove individual changes",
     }
 
     fn ddl_window(&mut self, ctx: &egui::Context) {
-        let Some((name, sql)) = self.ddl_preview.as_ref() else { return; };
+        let Some((name, sql)) = self.ddl_preview.as_ref() else {
+            return;
+        };
         let mut close = false;
         let modal = egui::Modal::new(egui::Id::new("table-ddl")).show(ctx, |ui| {
             ui.set_width((ctx.content_rect().width() - 64.0).clamp(240.0, 760.0));
             ui.horizontal(|ui| {
-                ui.strong("Table definition");
+                ui.strong(if self.view == View::Triggers {
+                    "Trigger definition"
+                } else {
+                    "Table definition"
+                });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     close = ui.button("Close").clicked();
                     if clipboard_button(ui).clicked() {
@@ -6788,7 +8012,14 @@ Right-click to inspect or remove individual changes",
             egui::ScrollArea::both()
                 .max_height((ctx.content_rect().height() - 160.0).max(100.0))
                 .show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(sql).monospace()).selectable(true));
+                    ui.add(
+                        egui::Label::new(crate::editor::editor_layout(
+                            ui,
+                            &sql.as_str(),
+                            ui.available_width(),
+                        ))
+                        .selectable(true),
+                    );
                 });
         });
         if close || modal.should_close() {
@@ -6799,20 +8030,43 @@ Right-click to inspect or remove individual changes",
     fn structure(&mut self, ui: &mut egui::Ui) {
         ui.style_mut().interaction.selectable_labels = false;
         let schema_editable = self.supports_schema_changes();
-        egui::Frame::new().fill(ui.visuals().panel_fill)
-            .inner_margin(egui::Margin::symmetric(10, 7)).show(ui, |ui| {
+        if self.engine == "DuckDB" && !schema_editable && !self.changes.is_empty() {
+            ui.weak("Review the pending changes before staging column changes.");
+        }
+        egui::Frame::new()
+            .fill(ui.visuals().panel_fill)
+            .inner_margin(egui::Margin::symmetric(10, 7))
+            .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add_enabled(self.pending.is_none(), egui::Button::new("Show DDL")
-                            .min_size(egui::vec2(82.0, 26.0)).corner_radius(7.0))
-                            .on_hover_text("View the database definition").clicked() {
-                            self.dispatch(Command::Definition(self.browse.table.clone()), Pending::Export);
+                        if ui
+                            .add_enabled(
+                                self.pending.is_none(),
+                                egui::Button::new("Show DDL")
+                                    .min_size(egui::vec2(82.0, 26.0))
+                                    .corner_radius(7.0),
+                            )
+                            .on_hover_text("View the database definition")
+                            .clicked()
+                        {
+                            self.dispatch(
+                                Command::Definition(self.browse.table.clone()),
+                                Pending::Export,
+                            );
                         }
                         let width = ui.available_width();
-                        ui.allocate_ui_with_layout(egui::vec2(width, 26.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            sidebar_search(ui, &mut self.structure_search, "Search for column…");
-                        });
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(width, 26.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                sidebar_search(
+                                    ui,
+                                    &mut self.structure_search,
+                                    "Search for column…",
+                                );
+                            },
+                        );
                     });
                 });
             });
@@ -6828,24 +8082,69 @@ Right-click to inspect or remove individual changes",
             .into_iter()
             .map(|(index, _)| index)
             .collect();
+        let pending_columns: Vec<usize> = self
+            .changes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| {
+                matches!(c, Change::AddColumn {table, ..} if table == &self.browse.table)
+                    .then_some(i)
+            })
+            .collect();
+        let has_draft = self
+            .add_column
+            .as_ref()
+            .is_some_and(|d| d.table == self.browse.table);
+        if let Some(draft) = self.add_column.as_ref().filter(|_| has_draft) {
+            if let Some(error) = &draft.error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            } else {
+                ui.weak("New column · edit below, then review and save. Required columns need a default when existing rows must be filled.");
+            }
+        }
+        let mut defaults = structure_widths::content(ui, &self.columns);
+        if has_draft {
+            for (width, minimum) in defaults.iter_mut().zip([140.0, 120.0, 85.0, 220.0, 90.0]) {
+                *width = width.max(minimum);
+            }
+        }
+        let sizing_id = ui.make_persistent_id((
+            "structure-widths",
+            self.active_table_tab,
+            &self.browse.table,
+        ));
+        let resized = ui.ctx().data_mut(|d| {
+            d.remove_temp::<Vec<usize>>(sizing_id.with("resize"))
+                .unwrap_or_default()
+        });
+        let manual = ui
+            .ctx()
+            .data(|d| d.get_temp::<[Option<f32>; 5]>(sizing_id.with("manual")))
+            .unwrap_or([None; 5]);
+        let initial: [f32; 5] = std::array::from_fn(|i| manual[i].unwrap_or(defaults[i]));
+        let restore = resized.is_empty()
+            && ui.ctx().data(|d| d.get_temp::<[f32; 5]>(sizing_id)) != Some(initial);
         egui::ScrollArea::horizontal().show(ui, |ui| {
-            TableBuilder::new(ui)
-                .id_salt(("structure-grid", self.active_table_tab, &self.browse.table))
+            let salt = ("structure-grid-v2", self.active_table_tab, &self.browse.table);
+            let table_id = ui.id().with(egui::Id::new(salt));
+            let reveal_draft = ui.ctx().data_mut(|d| d.remove_temp::<bool>(egui::Id::new("reveal-inline-column")).unwrap_or(false));
+            let mut builder = TableBuilder::new(ui)
+                .id_salt(salt)
                 .striped(false)
                 .auto_shrink([false, false])
                 .min_scrolled_height(0.0)
                 .resizable(true)
                 .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                 .sense(egui::Sense::click())
-                .column(TableColumn::exact(38.0).clip(true))
-                .column(TableColumn::initial(200.0).at_least(80.0).clip(true))
-                .column(TableColumn::initial(200.0).at_least(80.0).clip(true))
-                .column(TableColumn::initial(90.0).at_least(70.0).clip(true))
-                .column(TableColumn::initial(240.0).at_least(80.0).clip(true))
-                .column(TableColumn::initial(130.0).at_least(80.0).clip(true))
-                .header(25.0, |mut row| {
+                .column(TableColumn::exact(38.0).clip(true));
+            for width in initial { builder = builder.column(TableColumn::initial(width).at_least(60.0).at_most(640.0).clip(true)); }
+            if restore { builder.reset(); }
+            if reveal_draft {
+                builder = builder.scroll_to_row(visible.len() + pending_columns.len(), None);
+            }
+            builder.header(25.0, |mut row| {
                     row.col(paint_grid_corner);
-                    for title in ["Column name", "Data type", "Nullable", "Default", "Key"] {
+                    for title in structure_widths::HEADINGS {
                         row.col(|ui| {
                             schema_cell(ui, RichText::new(title).strong());
                         });
@@ -6853,9 +8152,24 @@ Right-click to inspect or remove individual changes",
                 })
                 .body(|mut body| {
                     let widths = body.widths().to_vec();
+                    if !body.ui_mut().is_sizing_pass() {
+                        let measured: [f32; 5] = std::array::from_fn(|i| widths[i + 1]);
+                        body.ui_mut().ctx().data_mut(|d| {
+                            d.insert_temp(sizing_id, measured);
+                            if !resized.is_empty() {
+                                let manual = d.get_temp_mut_or_insert_with(sizing_id.with("manual"), || [None::<f32>; 5]);
+                                for i in &resized { manual[*i] = Some(measured[*i]); }
+                            }
+                        });
+                    }
                     paint_grid_backdrop(body.ui_mut(), &widths);
                     let table_clip = body.ui_mut().clip_rect();
-                    body.rows(22.0, visible.len(), |mut row| {
+                    body.rows(22.0, visible.len() + pending_columns.len() + usize::from(has_draft), |mut row| {
+                        if row.index() >= visible.len() {
+                            let pending = pending_columns.get(row.index() - visible.len()).copied();
+                            self.inline_column_row(&mut row, pending);
+                            return;
+                        }
                         let index = visible[row.index()];
                         row.set_hovered(false);
                         row.set_selected(false);
@@ -6911,6 +8225,7 @@ Right-click to inspect or remove individual changes",
                             if pending_name.is_some() {
                                 text = text.color(Color32::from_rgb(210, 150, 50));
                             }
+                            if self.changes.iter().any(|change|matches!(change,Change::DropColumn{table,column:name} if table==&self.browse.table && name==&column.name)) {text=text.strikethrough().color(Color32::from_rgb(220,100,90));}
                             schema_cell(ui, text);
                         });
                         if same_target_double_click(&response, egui::Id::new(("structure-name", &self.browse.table, index)))
@@ -6945,7 +8260,8 @@ Right-click to inspect or remove individual changes",
                             if preview.not_null != column.not_null {
                                 paint_cell_background(ui, table_clip, pending_fill(ui));
                             }
-                            let mut required = preview.not_null || preview.pk;
+                            let declared_required = preview.not_null || (preview.pk && self.engine != "Cloudflare D1");
+                            let mut required = declared_required;
                             ui.add_enabled_ui(
                                 schema_editable
                                     && !self.safe
@@ -6977,7 +8293,7 @@ Right-click to inspect or remove individual changes",
                                         });
                                 },
                             );
-                            if required != (preview.not_null || preview.pk) {
+                            if required != declared_required {
                                 set_nullability = Some((index, required));
                             }
                         });
@@ -7002,6 +8318,9 @@ Right-click to inspect or remove individual changes",
                         }
                     });
                 });
+            let resized: Vec<usize> = (0..5).filter(|i| ui.ctx().read_response(table_id.with("resize_column").with(i + 1))
+                .is_some_and(|r| r.dragged() || r.double_clicked())).collect();
+            if !resized.is_empty() { ui.ctx().data_mut(|d| d.insert_temp(sizing_id.with("resize"), resized)); ui.ctx().request_repaint(); }
         });
         if cancel_rename {
             self.rename = None;
@@ -7101,8 +8420,15 @@ Right-click to inspect or remove individual changes",
     }
 
     fn finish_cell_edit(&mut self) -> bool {
-        if self.navigation_confirmation.is_some() { return false; }
-        if let Some(name) = self.edit.as_ref().map(|edit| edit.table.clone()) { self.keep_table_tab(&name); }
+        if self.navigation_confirmation.is_some() {
+            return false;
+        }
+        if !self.finish_inline_column() {
+            return false;
+        }
+        if let Some(name) = self.edit.as_ref().map(|edit| edit.table.clone()) {
+            self.keep_table_tab(&name);
+        }
         if !self.finish_inline_rename() {
             return false;
         }
@@ -7152,7 +8478,8 @@ Right-click to inspect or remove individual changes",
                         }
                     } else if source.advance > 0
                         && !source.inspector
-                        && self.view == View::Data && source.table == self.browse.table
+                        && self.view == View::Data
+                        && source.table == self.browse.table
                     {
                         self.focus_first_insert();
                     }
@@ -7183,11 +8510,16 @@ Right-click to inspect or remove individual changes",
         self.add_column = None;
         self.alter_column = None;
         self.index_draft = None;
+        self.create_table = None;
         self.status = "Changes discarded".into();
     }
 
     fn preview_changes(&mut self) {
-        if self.pending.is_some() || self.protection.modal_open() || !self.finish_cell_edit() || self.changes.is_empty() {
+        if self.pending.is_some()
+            || self.protection.modal_open()
+            || !self.finish_cell_edit()
+            || self.changes.is_empty()
+        {
             return;
         }
         // Preview is idempotent: pressing its shortcut again must never apply a plan.
@@ -7221,7 +8553,9 @@ Right-click to inspect or remove individual changes",
         if let Some(mut plan) = self.review.take() {
             plan.refresh_results = self.tabs.iter().any(|tab| {
                 tab.edit_target.as_ref().is_some_and(|target| {
-                    self.changes.iter().any(|change| change.table() == target.table)
+                    self.changes
+                        .iter()
+                        .any(|change| change.table() == target.table)
                 })
             });
             if let Some((command, pending)) =
@@ -7233,94 +8567,21 @@ Right-click to inspect or remove individual changes",
     }
 
     fn windows(&mut self, ctx: &egui::Context) {
+        self.new_table_window(ctx);
         let schema_editable = self.supports_schema_changes();
         if let Some(mut draft) = self.index_draft.take() {
-            let mut open = true;
-            let mut stage = false;
-            egui::Window::new("Create index")
-                .id(egui::Id::new((ctx.viewport_id(), "Create index")))
-                .open(&mut open)
-                .collapsible(false)
-                .default_width(460.0)
-                .show(ctx, |ui| {
-                    ui.strong(&draft.table);
-                    ui.horizontal(|ui| {
-                        ui.label("Name");
-                        ui.text_edit_singleline(&mut draft.name);
-                    });
-                    ui.checkbox(&mut draft.unique, "Unique · reject duplicate key values");
-                    ui.label("Index columns, in order");
-                    let mut remove = None;
-                    let mut movement = None;
-                    let key_count = draft.keys.len();
-                    for (i, (name, descending)) in draft.keys.iter_mut().enumerate() {
-                        ui.horizontal(|ui| {
-                            egui::ComboBox::from_id_salt(("index-key", i))
-                                .selected_text(name.as_str())
-                                .show_ui(ui, |ui| {
-                                    for column in &draft.available_columns {
-                                        ui.selectable_value(name, column.clone(), column);
-                                    }
-                                });
-                            ui.checkbox(descending, "Descending")
-                                .on_hover_text("Descending order");
-                            if ui
-                                .add_enabled_ui(i > 0, |ui| {
-                                    arrow_button(ui, false, "Move column earlier")
-                                })
-                                .inner
-                                .on_hover_text("Move column earlier")
-                                .clicked()
-                            {
-                                movement = Some((i, i - 1));
-                            }
-                            if ui
-                                .add_enabled_ui(i + 1 < key_count, |ui| {
-                                    arrow_button(ui, true, "Move column later")
-                                })
-                                .inner
-                                .on_hover_text("Move column later")
-                                .clicked()
-                            {
-                                movement = Some((i, i + 1));
-                            }
-                            if ui
-                                .add(crate::icons::widget("x"))
-                                .on_hover_text("Remove column from index")
-                                .clicked()
-                            {
-                                remove = Some(i);
-                            }
-                        });
-                    }
-                    if let Some(i) = remove {
-                        draft.keys.remove(i);
-                    }
-                    if let Some((a, b)) = movement {
-                        draft.keys.swap(a, b);
-                    }
-                    let next = draft
-                        .available_columns
-                        .iter()
-                        .find(|c| !draft.keys.iter().any(|(key, _)| key == *c))
-                        .cloned();
-                    if ui
-                        .add_enabled(next.is_some(), egui::Button::new("+ Column"))
-                        .clicked()
-                    {
-                        draft.keys.push((next.unwrap(), false));
-                    }
-                    stage = ui
-                        .add_enabled(
-                            schema_editable
-                                && !self.safe
-                                && self.pending.is_none()
-                                && !draft.name.trim().is_empty()
-                                && !draft.keys.is_empty(),
-                            egui::Button::new("Stage index"),
-                        )
-                        .clicked();
-                });
+            let index_editable =
+                self.capabilities.index_edits && (schema_editable || self.supports_index_changes());
+            let dialog = sql_schema_dialogs::index(
+                ctx,
+                &mut draft,
+                &self.engine,
+                index_editable,
+                self.safe,
+                self.pending.is_some(),
+            );
+            let open = dialog.open;
+            let stage = dialog.stage;
             if stage {
                 self.changes.push(Change::CreateIndex {
                     table: draft.table,
@@ -7335,23 +8596,16 @@ Right-click to inspect or remove individual changes",
             }
         }
         if let Some(mut draft) = self.alter_column.take() {
-            let mut open = true;
-            let mut stage = false;
-            egui::Window::new("Edit column properties").id(egui::Id::new((ctx.viewport_id(), "Edit column properties"))).open(&mut open).collapsible(false).show(ctx,|ui| {
-                ui.strong(format!("{}.{}",draft.table,draft.column));
-                ui.label(if self.engine == "SQLite" { format!("SQLite will rebuild this table and validate existing rows. Review the migration with {}.", crate::icons::shortcut(ui.ctx(), false, "S")) } else { format!("Review ALTER TABLE statements with {}. Existing rows must satisfy the new type and constraints.", crate::icons::shortcut(ui.ctx(), false, "S")) });
-                egui::Grid::new("alter-column-fields").num_columns(2).show(ui,|ui| {
-                    ui.label("Data type"); ui.text_edit_singleline(&mut draft.data_type); ui.end_row();
-                    ui.label("Required"); ui.checkbox(&mut draft.not_null,"NOT NULL"); ui.end_row();
-                    ui.label("Default");
-                    egui::ComboBox::from_id_salt("alter-default-kind").selected_text(["Keep existing","Remove default","NULL","Integer","Real","Text"][draft.default_kind]).show_ui(ui,|ui| {
-                        for (i,label) in ["Keep existing","Remove default","NULL","Integer","Real","Text"].iter().enumerate() { ui.selectable_value(&mut draft.default_kind,i,*label); }
-                    }); ui.end_row();
-                    if draft.default_kind >= 3 { ui.label("Default value"); ui.text_edit_singleline(&mut draft.default_text); ui.end_row(); }
-                });
-                if let Some(error) = &draft.error { ui.colored_label(Color32::from_rgb(220,100,90),error); }
-                stage = ui.add_enabled(schema_editable && !self.safe && self.pending.is_none(),egui::Button::new("Stage column changes")).clicked();
-            });
+            let dialog = sql_schema_dialogs::alter(
+                ctx,
+                &mut draft,
+                &self.engine,
+                schema_editable,
+                self.safe,
+                self.pending.is_some(),
+            );
+            let open = dialog.open;
+            let stage = dialog.stage;
             if stage {
                 match draft.change() {
                     Ok(change) => {
@@ -7377,81 +8631,6 @@ Right-click to inspect or remove individual changes",
                 }
             } else if open {
                 self.alter_column = Some(draft);
-            }
-        }
-        if let Some(mut draft) = self.add_column.take() {
-            let mut open = true;
-            let mut stage = false;
-            egui::Window::new("Add column")
-                .id(egui::Id::new((ctx.viewport_id(), "Add column")))
-                .open(&mut open)
-                .collapsible(false)
-                .show(ctx, |ui| {
-                    ui.label(format!("New column in {}", draft.table));
-                    egui::Grid::new("new-column-fields")
-                        .num_columns(2)
-                        .show(ui, |ui| {
-                            ui.label("Name");
-                            ui.text_edit_singleline(&mut draft.name);
-                            ui.end_row();
-                            ui.label("Data type");
-                            ui.text_edit_singleline(&mut draft.data_type);
-                            ui.end_row();
-                            ui.label("Required");
-                            ui.checkbox(&mut draft.not_null, "NOT NULL");
-                            ui.end_row();
-                            ui.label("Default");
-                            egui::ComboBox::from_id_salt("column-default-kind")
-                                .selected_text(
-                                    ["No default", "NULL", "Integer", "Real", "Text"]
-                                        [draft.default_kind],
-                                )
-                                .show_ui(ui, |ui| {
-                                    for (index, label) in
-                                        ["No default", "NULL", "Integer", "Real", "Text"]
-                                            .iter()
-                                            .enumerate()
-                                    {
-                                        ui.selectable_value(&mut draft.default_kind, index, *label);
-                                    }
-                                });
-                            ui.end_row();
-                            if draft.default_kind >= 2 {
-                                ui.label("Default value");
-                                ui.text_edit_singleline(&mut draft.default_text);
-                                ui.end_row();
-                            }
-                        });
-                    if draft.not_null {
-                        ui.label("Existing rows require a non-NULL constant default.");
-                    }
-                    if let Some(error) = &draft.error {
-                        ui.colored_label(Color32::from_rgb(220, 100, 90), error);
-                    }
-                    stage = ui
-                        .add_enabled(
-                            schema_editable && !self.safe && self.pending.is_none(),
-                            egui::Button::new("Stage column"),
-                        )
-                        .clicked();
-                });
-            if stage {
-                match draft.definition() {
-                    Ok(definition) => {
-                        self.changes.push(Change::AddColumn {
-                            table: draft.table,
-                            definition,
-                        });
-                        self.record_changes();
-                        self.review = None;
-                    }
-                    Err(error) => {
-                        draft.error = Some(error);
-                        self.add_column = Some(draft);
-                    }
-                }
-            } else if open {
-                self.add_column = Some(draft);
             }
         }
         if !self.rename_inline
@@ -7539,12 +8718,63 @@ Right-click to inspect or remove individual changes",
 }
 
 impl Rustable {
+    #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "qa")))]
+    pub(crate) fn specialized_preview(
+        ctx: &egui::Context,
+        scene: &str,
+        engine: crate::document_connection::Engine,
+    ) -> Self {
+        let prefs = Preferences {
+            appearance: if ctx.style().visuals.dark_mode {
+                Appearance::Dark
+            } else {
+                Appearance::Light
+            },
+            ..Preferences::default()
+        };
+        let mut app = Self::with_optional_connection(ctx, prefs, None, None);
+        app.child_window = true;
+        app.connections = false;
+        app.label = "Development".into();
+        if scene.starts_with("cassandra") {
+            app.engine = "Cassandra".into();
+            app.cassandra_workspace = Some(crate::cassandra_workspace::fixture(scene));
+        } else if scene.starts_with("influx") {
+            app.engine = "InfluxDB".into();
+            app.influx_workspace = Some(crate::influx_workspace::fixture(scene));
+        } else if scene.starts_with("dynamo") {
+            app.engine = "DynamoDB".into();
+            app.dynamodb_workspace = Some(crate::dynamodb_workspace::fixture(scene));
+        } else {
+            app.engine = engine.label().into();
+            app.document_workspace = Some(crate::document_workspace::fixture(engine, scene));
+        }
+        app
+    }
     pub(crate) fn begin_workspace_frame(&mut self, ctx: &egui::Context) {
+        #[cfg(target_os = "macos")]
+        self.native_menu_frame(ctx);
         self.settings_shortcut(ctx);
         #[cfg(target_arch = "wasm32")]
-        if self.redis_demo_active { return; }
+        if self.redis_demo_active {
+            return;
+        }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.redis_workspace.is_some() { return; }
+        if self.redis_workspace.is_some()
+            || self.document_workspace.is_some()
+            || self.dynamodb_workspace.is_some()
+            || self.influx_workspace.is_some()
+            || self.cassandra_workspace.is_some()
+        {
+            // Specialized views own execution shortcuts, but dialogs still own
+            // the keyboard just as they do in the SQL workspace.
+            if self.settings_open || crate::session_windows::close_confirmation_open(ctx) {
+                ctx.input_mut(|input| {
+                    input.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)
+                });
+            }
+            return;
+        }
         let start = Instant::now();
         self.poll_with_notifications(ctx);
         #[cfg(unix)]
@@ -7555,20 +8785,32 @@ impl Rustable {
     }
     fn workspace_error_toast(&mut self, ctx: &egui::Context) {
         // Query failures already have a persistent home in their results pane.
-        let duplicate = self.view == View::Query && self.tabs[self.tab].selected_pin.is_none()
-            && self.error.is_some() && self.error == self.tabs[self.tab].result_error;
-        if duplicate || self.review.is_some() || self.csv_review.is_some() || self.connections { return; }
+        let duplicate = self.view == View::Query
+            && self.tabs[self.tab].selected_pin.is_none()
+            && self.error.is_some()
+            && self.error == self.tabs[self.tab].result_error;
+        if duplicate || self.review.is_some() || self.csv_review.is_some() || self.connections {
+            return;
+        }
         if let Some(error) = self.error.clone() {
             let dismissed = error_toast(ctx, &error, |ui| {
                 #[cfg(target_arch = "wasm32")]
                 if self.worker.transaction_state() == db::TransactionState::Disconnected
-                    && ui.add_enabled(self.changes.is_empty() && self.edit.is_none(), egui::Button::new("Start fresh demo")).clicked() {
+                    && ui
+                        .add_enabled(
+                            self.changes.is_empty() && self.edit.is_none(),
+                            egui::Button::new("Start fresh demo"),
+                        )
+                        .clicked()
+                {
                     self.dispatch(Command::Open(None), Pending::Connect(None));
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 let _ = ui;
             });
-            if dismissed { self.error = None; }
+            if dismissed {
+                self.error = None;
+            }
         }
     }
 
@@ -7582,13 +8824,79 @@ impl Rustable {
         });
         #[cfg(target_arch = "wasm32")]
         if self.redis_demo_active {
-            if self.connections { self.connections_window(ctx); return; }
+            if self.connections {
+                self.connections_window(ctx);
+                return;
+            }
             if let Some(workspace) = &mut self.redis_workspace {
                 workspace.load_preferences(&self.prefs.redis_browser);
-                if workspace.show(ctx, "Redis demo · in memory", egui::Color32::from_rgb(140, 50, 45), &mut self.prefs.pane_sizes, &mut self.shared_preferences_dirty) {
+                if workspace.show(
+                    ctx,
+                    "Redis demo · in memory",
+                    egui::Color32::from_rgb(140, 50, 45),
+                    &mut self.prefs.pane_sizes,
+                    &mut self.shared_preferences_dirty,
+                ) {
                     self.connections = true;
                 }
-                self.shared_preferences_dirty |= workspace.store_preferences(&mut self.prefs.redis_browser);
+                self.shared_preferences_dirty |=
+                    workspace.store_preferences(&mut self.prefs.redis_browser);
+            }
+            self.settings_window(ctx);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(workspace) = &mut self.dynamodb_workspace {
+            let color = self.active_profile.as_ref().map_or(
+                egui::Color32::from_rgb(40, 83, 65),
+                |profile| {
+                    egui::Color32::from_rgb(profile.color[0], profile.color[1], profile.color[2])
+                },
+            );
+            if workspace.show(ctx, &self.label, color) {
+                self.manager_requested = true;
+            }
+            self.settings_window(ctx);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(workspace) = &mut self.cassandra_workspace {
+            let color = self.active_profile.as_ref().map_or(
+                egui::Color32::from_rgb(40, 83, 65),
+                |profile| {
+                    egui::Color32::from_rgb(profile.color[0], profile.color[1], profile.color[2])
+                },
+            );
+            if workspace.show(ctx, &self.label, color) {
+                self.manager_requested = true;
+            }
+            self.settings_window(ctx);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(workspace) = &mut self.influx_workspace {
+            let color = self.active_profile.as_ref().map_or(
+                egui::Color32::from_rgb(40, 83, 65),
+                |profile| {
+                    egui::Color32::from_rgb(profile.color[0], profile.color[1], profile.color[2])
+                },
+            );
+            if workspace.show(ctx, &self.label, color) {
+                self.manager_requested = true;
+            }
+            self.settings_window(ctx);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(workspace) = &mut self.document_workspace {
+            let color = self.active_profile.as_ref().map_or(
+                egui::Color32::from_rgb(40, 83, 65),
+                |profile| {
+                    egui::Color32::from_rgb(profile.color[0], profile.color[1], profile.color[2])
+                },
+            );
+            if workspace.show(ctx, &self.label, color) {
+                self.manager_requested = true;
             }
             self.settings_window(ctx);
             return;
@@ -7621,15 +8929,24 @@ impl Rustable {
             return;
         }
         let start = Instant::now();
-        if cfg!(feature = "qa") { self.footer(ctx); }
+        if cfg!(feature = "qa") {
+            self.footer(ctx);
+        }
         if ctx.content_rect().width() < 720.0 {
             match self.compact_panel {
                 1 => self.sidebar(ctx),
-                2 => { let visible = self.inspector; self.inspector = true; self.inspector(ctx); self.inspector = visible; },
+                2 => {
+                    let visible = self.inspector;
+                    self.inspector = true;
+                    self.inspector(ctx);
+                    self.inspector = visible;
+                }
                 _ => self.workspace(ctx),
             }
         } else {
-            if !self.prefs.sidebar_hidden { self.sidebar(ctx); }
+            if !self.prefs.sidebar_hidden {
+                self.sidebar(ctx);
+            }
             self.inspector(ctx);
             self.workspace(ctx);
         }
@@ -7657,22 +8974,32 @@ impl Rustable {
         self.workspace_error_toast(ctx);
         self.frame_ms += start.elapsed().as_secs_f32() * 1000.0;
     }
-
 }
 impl eframe::App for Rustable {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if self.edit.is_none() { self.paste_requested = false; }
+        if self.edit.is_none() {
+            self.paste_requested = false;
+        }
         if self.paste_requested {
             let pasted = ctx.input_mut(|input| {
-                let index = input.events.iter().position(|e| matches!(e, egui::Event::Paste(_)))?;
-                match input.events.remove(index) { egui::Event::Paste(text) => Some(text), _ => None }
+                let index = input
+                    .events
+                    .iter()
+                    .position(|e| matches!(e, egui::Event::Paste(_)))?;
+                match input.events.remove(index) {
+                    egui::Event::Paste(text) => Some(text),
+                    _ => None,
+                }
             });
             if let Some(text) = pasted {
                 self.paste_requested = false;
-                if text.len() > 65536 { self.error = Some("Pasted value exceeds the 64 KiB editor limit.".into()); }
-                else if let Some(edit) = &mut self.edit {
+                if text.len() > 65536 {
+                    self.error = Some("Pasted value exceeds the 64 KiB editor limit.".into());
+                } else if let Some(edit) = &mut self.edit {
                     edit.text = text;
-                    if edit.kind == 0 { edit.kind = 3; }
+                    if edit.kind == 0 {
+                        edit.kind = 3;
+                    }
                     edit.bulk_changed = true;
                     edit.focus = true;
                 }
@@ -7688,8 +9015,17 @@ impl eframe::App for Rustable {
     }
 }
 
-#[cfg(feature="qa")]
-pub(crate) fn apply_preview_theme(ctx:&egui::Context) {apply_theme(ctx, if std::env::var_os("RUSTABLE_REDIS_LIGHT_CAPTURE").is_some() {Appearance::Light} else {Appearance::Dark});}
+#[cfg(feature = "qa")]
+pub(crate) fn apply_preview_theme(ctx: &egui::Context) {
+    apply_theme(
+        ctx,
+        if std::env::var_os("RUSTABLE_REDIS_LIGHT_CAPTURE").is_some() {
+            Appearance::Light
+        } else {
+            Appearance::Dark
+        },
+    );
+}
 
 fn apply_theme(ctx: &egui::Context, appearance: Appearance) {
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
@@ -7725,7 +9061,9 @@ fn apply_theme(ctx: &egui::Context, appearance: Appearance) {
             visuals.widgets.noninteractive.bg_stroke =
                 Stroke::new(1.0_f32, Color32::from_rgb(225, 231, 240));
         }
-        if appearance.solarized() { crate::solarized::apply(&mut visuals); }
+        if appearance.solarized() {
+            crate::solarized::apply(&mut visuals);
+        }
         let mut style = (*ctx.style_of(theme)).clone();
         style.visuals = visuals;
         {
@@ -7737,37 +9075,76 @@ fn apply_theme(ctx: &egui::Context, appearance: Appearance) {
     ctx.set_theme(appearance.preference());
 }
 
-fn toolbar_group<R>(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> R) -> egui::InnerResponse<R> {
+fn toolbar_group<R>(
+    ui: &mut egui::Ui,
+    contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
     crate::icons::toolbar_group(ui, 3, contents)
 }
 
 fn toolbar_action(ui: &mut egui::Ui, kind: u8, selected: bool) -> egui::Response {
     if kind == 2 {
-        let (rect, response) = ui.allocate_exact_size(crate::icons::TOOLBAR_BUTTON, egui::Sense::click());
+        let (rect, response) =
+            ui.allocate_exact_size(crate::icons::TOOLBAR_BUTTON, egui::Sense::click());
         let visuals = ui.style().interact_selectable(&response, selected);
-        if selected || response.hovered() { ui.painter().rect_filled(rect, 12.0, visuals.weak_bg_fill); }
-        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "SQL", egui::FontId::proportional(12.0), visuals.fg_stroke.color);
+        if selected || response.hovered() {
+            ui.painter().rect_filled(rect, 12.0, visuals.weak_bg_fill);
+        }
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "SQL",
+            egui::FontId::proportional(12.0),
+            visuals.fg_stroke.color,
+        );
         response
     } else {
-        crate::icons::button(ui, match kind { 0 => "plug", 1 => "database", 3 => "refresh-cw", 4 => "command", _ => "sliders-horizontal" }, crate::icons::TOOLBAR_BUTTON, selected)
+        crate::icons::button(
+            ui,
+            match kind {
+                0 => "plug",
+                1 => "database",
+                3 => "refresh-cw",
+                4 => "command",
+                _ => "sliders-horizontal",
+            },
+            crate::icons::TOOLBAR_BUTTON,
+            selected,
+        )
     }
 }
 
-fn apply_formatted_sql(tab: &mut QueryTab, formatted: crate::sql_format::Formatted, state: &mut egui::text_edit::TextEditState) {
-    if tab.sql != formatted.original { return; }
+fn apply_formatted_sql(
+    tab: &mut QueryTab,
+    formatted: crate::sql_format::Formatted,
+    state: &mut egui::text_edit::TextEditState,
+) {
+    if tab.sql != formatted.original {
+        return;
+    }
     if tab.sql == formatted.text {
         tab.cursor = formatted.selection;
-        state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
-            egui::text::CCursor::new(tab.cursor.start), egui::text::CCursor::new(tab.cursor.end))));
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(tab.cursor.start),
+                egui::text::CCursor::new(tab.cursor.end),
+            )));
         tab.focus_editor = true;
         return;
     }
     let mut undoer = state.undoer();
-    let before = egui::text::CCursorRange::two(egui::text::CCursor::new(tab.cursor.start), egui::text::CCursor::new(tab.cursor.end));
+    let before = egui::text::CCursorRange::two(
+        egui::text::CCursor::new(tab.cursor.start),
+        egui::text::CCursor::new(tab.cursor.end),
+    );
     undoer.add_undo(&(before, tab.sql.clone()));
     tab.sql = formatted.text;
     tab.cursor = formatted.selection;
-    let after = egui::text::CCursorRange::two(egui::text::CCursor::new(tab.cursor.start), egui::text::CCursor::new(tab.cursor.end));
+    let after = egui::text::CCursorRange::two(
+        egui::text::CCursor::new(tab.cursor.start),
+        egui::text::CCursor::new(tab.cursor.end),
+    );
     state.cursor.set_char_range(Some(after));
     undoer.add_undo(&(after, tab.sql.clone()));
     state.set_undoer(undoer);
@@ -7816,20 +9193,46 @@ fn accept_completion(tab: &mut QueryTab, value: &str, state: &mut egui::text_edi
 }
 
 /// Shared item geometry and selection styling for SQL and Redis sidebars.
-pub(crate) fn paint_sidebar_item(ui: &egui::Ui, rect: egui::Rect, label: &str, selected: bool, changed: bool) {
+pub(crate) fn paint_sidebar_item(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    label: &str,
+    selected: bool,
+    changed: bool,
+) {
     if selected || changed {
-        ui.painter().rect_filled(rect, 4.0, if changed { pending_fill(ui) } else { ui.visuals().selection.bg_fill });
+        ui.painter().rect_filled(
+            rect,
+            4.0,
+            if changed {
+                pending_fill(ui)
+            } else {
+                ui.visuals().selection.bg_fill
+            },
+        );
     }
     ui.painter().with_clip_rect(rect).text(
         rect.left_center() + egui::vec2(27.0, 0.0),
-        egui::Align2::LEFT_CENTER, label, egui::FontId::monospace(12.0),
-        if selected && !changed { ui.visuals().selection.stroke.color } else { ui.visuals().text_color() },
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::monospace(12.0),
+        if selected && !changed {
+            ui.visuals().selection.stroke.color
+        } else {
+            ui.visuals().text_color()
+        },
     );
 }
 
-pub(crate) fn sidebar_section_button(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
+pub(crate) fn sidebar_section_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    selected: bool,
+) -> egui::Response {
     let mut button = egui::Button::new(label).corner_radius(5.0);
-    if selected { button = button.fill(ui.visuals().widgets.active.bg_fill); }
+    if selected {
+        button = button.fill(ui.visuals().widgets.active.bg_fill);
+    }
     ui.add_sized([ui.available_width().min(64.0), 23.0], button)
 }
 
@@ -7843,11 +9246,24 @@ pub(crate) fn sidebar_search(ui: &mut egui::Ui, text: &mut String, hint: &str) {
             ui.spacing_mut().interact_size.y = 18.0;
             ui.spacing_mut().item_spacing.x = 5.0;
             ui.horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(14.0, 18.0), egui::Sense::hover());
-                crate::icons::paint(ui.painter(), rect.center(), "search", 14.0, ui.visuals().weak_text_color());
-                ui.add_sized([ui.available_width(), 18.0], TextEdit::singleline(text)
-                    .frame(false).margin(egui::Margin::ZERO).vertical_align(egui::Align::Center)
-                    .font(egui::FontId::proportional(13.0)).hint_text(hint));
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(14.0, 18.0), egui::Sense::hover());
+                crate::icons::paint(
+                    ui.painter(),
+                    rect.center(),
+                    "search",
+                    14.0,
+                    ui.visuals().weak_text_color(),
+                );
+                ui.add_sized(
+                    [ui.available_width(), 18.0],
+                    TextEdit::singleline(text)
+                        .frame(false)
+                        .margin(egui::Margin::ZERO)
+                        .vertical_align(egui::Align::Center)
+                        .font(egui::FontId::proportional(13.0))
+                        .hint_text(hint),
+                );
             });
         });
 }
@@ -7910,11 +9326,7 @@ struct TableControlGeometry {
     right: egui::Rect,
 }
 
-fn table_control_geometry(
-    ui: &egui::Ui,
-    view: View,
-    page_range: &str,
-) -> TableControlGeometry {
+fn table_control_geometry(ui: &egui::Ui, view: View, page_range: &str) -> TableControlGeometry {
     let font = egui::TextStyle::Button.resolve(ui.style());
     let measure = |text: &str| {
         ui.painter()
@@ -8015,48 +9427,105 @@ fn query_result_control_geometry(width: f32) -> TableControlGeometry {
             right: rect(width - 234.0, 0.0, 234.0),
         }
     } else {
-        TableControlGeometry { height: 112.0, left: rect(0.0, 0.0, width), center: rect(0.0, 68.0, width), right: rect(0.0, 34.0, width) }
+        TableControlGeometry {
+            height: 112.0,
+            left: rect(0.0, 0.0, width),
+            center: rect(0.0, 68.0, width),
+            right: rect(0.0, 34.0, width),
+        }
     }
 }
 
-fn query_result_view_switch(ui: &mut egui::Ui, current: &mut ResultView) {
+fn query_result_view_switch(ui: &mut egui::Ui, current: &mut ResultView, execution_details: bool) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(210.0, 28.0), egui::Sense::hover());
-    ui.painter().rect_filled(rect, 6.0, ui.visuals().widgets.inactive.weak_bg_fill);
-    for (index, title) in ["Data", "Message", "Chart"].iter().enumerate() {
-        let segment = egui::Rect::from_min_size(rect.min + egui::vec2(index as f32 * 70.0, 0.0), egui::vec2(70.0, 28.0));
-        if ui.interact(segment, ui.id().with(("query-result-view", index)), egui::Sense::click()).clicked() {
+    ui.painter()
+        .rect_filled(rect, 6.0, ui.visuals().widgets.inactive.weak_bg_fill);
+    for (index, title) in [
+        "Data",
+        if execution_details {
+            "Details"
+        } else {
+            "Message"
+        },
+        "Chart",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let segment = egui::Rect::from_min_size(
+            rect.min + egui::vec2(index as f32 * 70.0, 0.0),
+            egui::vec2(70.0, 28.0),
+        );
+        if ui
+            .interact(
+                segment,
+                ui.id().with(("query-result-view", index)),
+                egui::Sense::click(),
+            )
+            .clicked()
+        {
             *current = [ResultView::Data, ResultView::Message, ResultView::Chart][index];
         }
-        let selected = *current == [ResultView::Data, ResultView::Message, ResultView::Chart][index];
+        let selected =
+            *current == [ResultView::Data, ResultView::Message, ResultView::Chart][index];
         if selected {
-            ui.painter().rect_filled(segment.shrink(1.0), 5.0, ui.visuals().selection.bg_fill);
+            ui.painter()
+                .rect_filled(segment.shrink(1.0), 5.0, ui.visuals().selection.bg_fill);
         }
-        ui.painter().text(segment.center(), egui::Align2::CENTER_CENTER, *title, egui::FontId::proportional(13.0),
-            if selected { ui.visuals().selection.stroke.color } else { ui.visuals().text_color() });
+        ui.painter().text(
+            segment.center(),
+            egui::Align2::CENTER_CENTER,
+            *title,
+            egui::FontId::proportional(13.0),
+            if selected {
+                ui.visuals().selection.stroke.color
+            } else {
+                ui.visuals().text_color()
+            },
+        );
     }
 }
 
+#[cfg(test)]
 fn table_view_switch(ui: &mut egui::Ui, current: &mut View) {
+    table_view_switch_with_capabilities(ui, current, true);
+}
+
+fn table_view_switch_with_capabilities(ui: &mut egui::Ui, current: &mut View, details: bool) {
     let segments = [
         (View::Data, "Data", 52.0),
         (View::Structure, "Structure", 76.0),
         (View::Indexes, "Index", 54.0),
         (View::Triggers, "Triggers", 66.0),
     ];
-    crate::controls::segments(ui, "table-view", current, &segments);
+    crate::controls::segments(
+        ui,
+        "table-view",
+        current,
+        if details { &segments } else { &segments[..2] },
+    );
 }
-
 
 fn filter_button(selected: bool) -> impl egui::Widget {
     move |ui: &mut egui::Ui| {
         let response = ui.add(result_search_button());
-        if selected { ui.painter().line_segment([response.rect.left_bottom(), response.rect.right_bottom()], Stroke::new(2.0_f32, ui.visuals().selection.bg_fill)); }
-        response.on_hover_text(format!("Show or hide table filters · {}", crate::icons::shortcut(ui.ctx(), false, "F")))
+        if selected {
+            ui.painter().line_segment(
+                [response.rect.left_bottom(), response.rect.right_bottom()],
+                Stroke::new(2.0_f32, ui.visuals().selection.bg_fill),
+            );
+        }
+        response.on_hover_text(format!(
+            "Show or hide table filters · {}",
+            crate::icons::shortcut(ui.ctx(), false, "F")
+        ))
     }
 }
 
 fn pagination_button() -> impl egui::Widget {
-    move |ui: &mut egui::Ui| { crate::icons::button(ui, "sliders-horizontal", egui::vec2(28.0, 28.0), false) }
+    move |ui: &mut egui::Ui| {
+        crate::icons::button(ui, "sliders-horizontal", egui::vec2(28.0, 28.0), false)
+    }
 }
 
 fn result_pin_button(pinned: bool) -> impl egui::Widget {
@@ -8068,7 +9537,19 @@ fn result_search_button() -> impl egui::Widget {
 }
 
 fn navigation_button(next: bool) -> impl egui::Widget {
-    move |ui: &mut egui::Ui| { crate::icons::button(ui, if next { "chevron-right" } else { "chevron-left" }, egui::vec2(28.0, 28.0), false).on_hover_text(if next { "Next page" } else { "Previous page" }) }
+    move |ui: &mut egui::Ui| {
+        crate::icons::button(
+            ui,
+            if next {
+                "chevron-right"
+            } else {
+                "chevron-left"
+            },
+            egui::vec2(28.0, 28.0),
+            false,
+        )
+        .on_hover_text(if next { "Next page" } else { "Previous page" })
+    }
 }
 
 fn workspace_tab_width(available: f32, count: usize, spacing: f32) -> f32 {
@@ -8080,7 +9561,9 @@ fn workspace_tab_width(available: f32, count: usize, spacing: f32) -> f32 {
 /// Preserve semantic identity when a recycled widget displays a different cell/tab.
 /// Timing, position, button and sequence classification belong to shared egui input.
 fn same_target_double_click(response: &egui::Response, target: egui::Id) -> bool {
-    if !response.clicked() { return false; }
+    if !response.clicked() {
+        return false;
+    }
     let key = egui::Id::new((response.ctx.viewport_id(), "last-workspace-click-target"));
     let same_target = response.ctx.data_mut(|data| {
         let previous = data.get_temp::<egui::Id>(key);
@@ -8107,9 +9590,21 @@ fn workspace_tab(
             egui::vec2(20.0, 22.0),
         );
         let close = ui.interact(close_rect, response.id.with("close"), egui::Sense::click());
-        crate::icons::paint(ui.painter(), close_rect.center(), "x", 12.0, ui.style().interact(&close).fg_stroke.color);
+        crate::icons::paint(
+            ui.painter(),
+            close_rect.center(),
+            "x",
+            12.0,
+            ui.style().interact(&close).fg_stroke.color,
+        );
         closed = close.clicked_by(egui::PointerButton::Middle)
-            || close.on_hover_text(format!("Close tab · {} · Reopen {}", crate::icons::shortcut(ui.ctx(), false, "W"), crate::icons::shortcut(ui.ctx(), true, "T"))).clicked();
+            || close
+                .on_hover_text(format!(
+                    "Close tab · {} · Reopen {}",
+                    crate::icons::shortcut(ui.ctx(), false, "W"),
+                    crate::icons::shortcut(ui.ctx(), true, "T")
+                ))
+                .clicked();
     }
     (response.on_hover_text(title), closed)
 }
@@ -8133,21 +9628,47 @@ fn paint_workspace_tab(
         (false, false, false) => (210, 210),
     };
     let (fill, outline) = if crate::solarized::is_active(ui.visuals()) {
-        (if selected || response.hovered() { ui.visuals().panel_fill } else { ui.visuals().faint_bg_color },
-         ui.visuals().widgets.noninteractive.bg_stroke.color)
-    } else { (Color32::from_gray(fill), Color32::from_gray(outline)) };
-    ui.painter().rect(rect, 10.0, fill,
-        if selected { Stroke::new(1.0_f32, outline) } else { Stroke::NONE }, egui::StrokeKind::Inside);
+        (
+            if selected || response.hovered() {
+                ui.visuals().panel_fill
+            } else {
+                ui.visuals().faint_bg_color
+            },
+            ui.visuals().widgets.noninteractive.bg_stroke.color,
+        )
+    } else {
+        (Color32::from_gray(fill), Color32::from_gray(outline))
+    };
+    ui.painter().rect(
+        rect,
+        10.0,
+        fill,
+        if selected {
+            Stroke::new(1.0_f32, outline)
+        } else {
+            Stroke::NONE
+        },
+        egui::StrokeKind::Inside,
+    );
     let text_rect = egui::Rect::from_min_max(
         rect.min + egui::vec2(text_inset, 0.0),
         rect.max - egui::vec2(text_inset, 0.0),
     );
     let mut job = egui::text::LayoutJob::simple_singleline(
         title.to_owned(),
-        egui::FontId::new(12.0, if selected { egui::TextStyle::Button.resolve(ui.style()).family } else { egui::FontFamily::Proportional }),
+        egui::FontId::new(
+            12.0,
+            if selected {
+                egui::TextStyle::Button.resolve(ui.style()).family
+            } else {
+                egui::FontFamily::Proportional
+            },
+        ),
         ui.visuals().text_color(),
     );
-    for section in &mut job.sections { section.format.italics = preview; }
+    for section in &mut job.sections {
+        section.format.italics = preview;
+    }
     job.wrap.max_width = text_rect.width();
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
@@ -8217,20 +9738,37 @@ fn primary_pressed(response: &egui::Response) -> bool {
 }
 
 // Bounded, softly shaded ribbons: activity, never a completion percentage.
-fn paint_connection_activity(painter: &egui::Painter, rect: egui::Rect, seconds: f32, ink: Color32) {
+fn paint_connection_activity(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    seconds: f32,
+    ink: Color32,
+) {
     let dark = ink.intensity() > 0.6;
-    painter.add(egui::Shape::mesh(connection_activity_mesh(rect, seconds, dark)));
+    painter.add(egui::Shape::mesh(connection_activity_mesh(
+        rect, seconds, dark,
+    )));
 }
 
 fn connection_activity_mesh(rect: egui::Rect, seconds: f32, dark: bool) -> egui::Mesh {
     let mut mesh = egui::Mesh::default();
-    if rect.width() < 28.0 || rect.height() < 12.0 || !seconds.is_finite() { return mesh; }
+    if rect.width() < 28.0 || rect.height() < 12.0 || !seconds.is_finite() {
+        return mesh;
+    }
     let segments = ((rect.width() / 12.0).ceil() as usize).clamp(12, 96);
     let height = rect.height().min(rect.width());
     let colors = if dark {
-        [Color32::from_rgb(54, 214, 245), Color32::from_rgb(154, 128, 255), Color32::from_rgb(92, 172, 255)]
+        [
+            Color32::from_rgb(54, 214, 245),
+            Color32::from_rgb(154, 128, 255),
+            Color32::from_rgb(92, 172, 255),
+        ]
     } else {
-        [Color32::from_rgb(0, 120, 160), Color32::from_rgb(111, 68, 190), Color32::from_rgb(24, 103, 190)]
+        [
+            Color32::from_rgb(0, 120, 160),
+            Color32::from_rgb(111, 68, 190),
+            Color32::from_rgb(24, 103, 190),
+        ]
     };
     for (band, color) in colors.into_iter().enumerate() {
         let start = mesh.vertices.len() as u32;
@@ -8238,18 +9776,22 @@ fn connection_activity_mesh(rect: egui::Rect, seconds: f32, dark: bool) -> egui:
             let u = step as f32 / segments as f32;
             let phase = u * std::f32::consts::TAU * 1.25 - seconds * 0.85 + band as f32 * 2.1;
             let envelope = (u * std::f32::consts::PI).sin().max(0.0);
-            let y = rect.center().y + height * (0.22 * phase.sin() + 0.08 * (phase * 1.7 + seconds * 0.4).cos());
-            let x = egui::lerp((rect.left()+13.0)..=(rect.right()-13.0), u);
+            let y = rect.center().y
+                + height * (0.22 * phase.sin() + 0.08 * (phase * 1.7 + seconds * 0.4).cos());
+            let x = egui::lerp((rect.left() + 13.0)..=(rect.right() - 13.0), u);
             // A traveling light crest within each ribbon, not a growing fill.
             let crest = ((u * 9.0 - seconds * 1.4 + band as f32).cos() * 0.5 + 0.5).powi(8);
             let strength = envelope * (0.20 + crest * 0.48);
             let half = height * 0.14;
             for (offset, alpha) in [(-half, 0.0), (0.0, strength), (half, 0.0)] {
-                mesh.colored_vertex(egui::pos2(x, y+offset), color.gamma_multiply(alpha));
+                mesh.colored_vertex(egui::pos2(x, y + offset), color.gamma_multiply(alpha));
             }
             if step > 0 {
                 let i = start + (step as u32 - 1) * 3;
-                for row in 0..2 { mesh.add_triangle(i+row, i+row+3, i+row+1); mesh.add_triangle(i+row+1, i+row+3, i+row+4); }
+                for row in 0..2 {
+                    mesh.add_triangle(i + row, i + row + 3, i + row + 1);
+                    mesh.add_triangle(i + row + 1, i + row + 3, i + row + 4);
+                }
             }
         }
     }
@@ -8272,8 +9814,17 @@ pub(crate) fn clipboard_button(ui: &mut egui::Ui) -> egui::Response {
         .data(|data| data.get_temp::<f64>(feedback_id))
         .unwrap_or(0.0);
     let copied = now < until;
-    crate::icons::paint(ui.painter(), rect.center(), if copied { "check" } else { "clipboard" }, 16.0, ui.style().interact(&response).fg_stroke.color);
-    if copied { ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(until - now)); }
+    crate::icons::paint(
+        ui.painter(),
+        rect.center(),
+        if copied { "check" } else { "clipboard" },
+        16.0,
+        ui.style().interact(&response).fg_stroke.color,
+    );
+    if copied {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(until - now));
+    }
     response.on_hover_text(if copied { "Copied" } else { "Copy full value" })
 }
 
@@ -8320,6 +9871,123 @@ fn column_preview(column: &Column, table: &str, changes: &[Change]) -> (Column, 
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn specialized_item_drafts_require_explicit_discard_before_close() {
+        for scene in [
+            "dynamo-write-edit-draft",
+            "dynamo-write-edit",
+            "dynamo-write-unknown",
+        ] {
+            let ctx = egui::Context::default();
+            let mut app = super::Rustable::specialized_preview(
+                &ctx,
+                scene,
+                crate::document_connection::Engine::Elasticsearch,
+            );
+            assert!(app.has_pending_edits(), "{scene}");
+            assert!(app.close_blocked(), "{scene}");
+            assert!(!app.close_work_blocked(), "{scene}");
+            app.discard_for_close();
+            assert!(!app.has_pending_edits(), "{scene}");
+            assert!(!app.close_blocked(), "{scene}");
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn specialized_frames_own_toolbar_and_run_shortcut() {
+        for scene in ["document", "dynamo", "influx", "cassandra"] {
+            let ctx = egui::Context::default();
+            let mut app = super::Rustable::specialized_preview(
+                &ctx,
+                scene,
+                crate::document_connection::Engine::Elasticsearch,
+            );
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(760.0, 760.0),
+                    )),
+                    events: vec![egui::Event::Key {
+                        key: egui::Key::Enter,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::COMMAND,
+                    }],
+                    ..Default::default()
+                },
+                |ctx| {
+                    let top = ctx.available_rect().top();
+                    app.begin_workspace_frame(ctx);
+                    assert_eq!(
+                        ctx.available_rect().top(),
+                        top,
+                        "SQL toolbar leaked into {scene}"
+                    );
+                    assert!(
+                        ctx.input(|input| input.key_pressed(egui::Key::Enter)),
+                        "SQL shortcuts consumed {scene} input"
+                    );
+                    app.render_workspace_frame(ctx);
+                    assert!(
+                        !ctx.input_mut(
+                            |input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)
+                        ),
+                        "Specialized workspace did not own its run key: {scene}"
+                    );
+                    assert!(
+                        app.pending.is_none(),
+                        "Specialized input dispatched a SQL job: {scene}"
+                    );
+                },
+            );
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn specialized_dialogs_suppress_run_shortcut() {
+        for scene in ["document", "dynamo", "influx", "cassandra"] {
+            for settings in [false, true] {
+                let ctx = egui::Context::default();
+                let mut app = super::Rustable::specialized_preview(
+                    &ctx,
+                    scene,
+                    crate::document_connection::Engine::Elasticsearch,
+                );
+                app.settings_open = settings;
+                let close_key = egui::Id::new((ctx.viewport_id(), "close-confirmation-open"));
+                ctx.data_mut(|data| data.insert_temp(close_key, !settings));
+                let _ = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(760.0, 760.0),
+                        )),
+                        events: vec![egui::Event::Key {
+                            key: egui::Key::Enter,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: egui::Modifiers::COMMAND,
+                        }],
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        app.begin_workspace_frame(ctx);
+                        assert!(
+                            !ctx.input(|input| input.key_pressed(egui::Key::Enter)),
+                            "Dialog leaked execution key to {scene} (settings={settings})"
+                        );
+                        app.render_workspace_frame(ctx);
+                        assert!(app.pending.is_none());
+                    },
+                );
+            }
+        }
+    }
     #[test]
     fn staged_schema_preview_combines_changes_without_mutating_loaded_metadata() {
         let column = super::Column {
@@ -8365,9 +10033,15 @@ mod tests {
             assert_eq!(restored, choice);
             apply_theme(&ctx, restored);
             let _ = ctx.run(egui::RawInput::default(), |_| {});
-            assert_eq!(crate::solarized::is_active(&ctx.style().visuals), choice.solarized());
+            assert_eq!(
+                crate::solarized::is_active(&ctx.style().visuals),
+                choice.solarized()
+            );
             if choice.solarized() {
-                assert_eq!(ctx.style().visuals.dark_mode, choice == Appearance::SolarizedDark);
+                assert_eq!(
+                    ctx.style().visuals.dark_mode,
+                    choice == Appearance::SolarizedDark
+                );
             }
         }
         apply_theme(&ctx, Appearance::System);
@@ -8431,11 +10105,12 @@ fn bounded_log_text(text: &str) -> String {
 }
 
 fn activity_shortcut_modifiers(ctx: &egui::Context) -> egui::Modifiers {
-    egui::Modifiers::COMMAND | if ctx.os() == egui::os::OperatingSystem::Mac {
-        egui::Modifiers::CTRL
-    } else {
-        egui::Modifiers::ALT
-    }
+    egui::Modifiers::COMMAND
+        | if ctx.os() == egui::os::OperatingSystem::Mac {
+            egui::Modifiers::CTRL
+        } else {
+            egui::Modifiers::ALT
+        }
 }
 
 #[cfg(test)]
@@ -8449,14 +10124,25 @@ mod query_notification_tests {
         app.show_query();
         let (sender, receiver) = mpsc::channel();
         app.worker.rx = receiver;
-        for (error, expected) in [(None, crate::query_notification::Outcome::Finished),
-            (Some("syntax error".to_owned()), crate::query_notification::Outcome::Failed)] {
+        for (error, expected) in [
+            (None, crate::query_notification::Outcome::Finished),
+            (
+                Some("syntax error".to_owned()),
+                crate::query_notification::Outcome::Failed,
+            ),
+        ] {
             app.pending = Some(Pending::Query(0));
-            sender.send(Ok(Payload::Query {
-                dialect: crate::sql::Dialect::Sqlite,
-                report: db::ScriptResult { error, ..Default::default() },
-                objects: None, schemas: Default::default(),
-            })).unwrap();
+            sender
+                .send(Ok(Payload::Query {
+                    dialect: crate::sql::Dialect::Sqlite,
+                    report: db::ScriptResult {
+                        error,
+                        ..Default::default()
+                    },
+                    objects: None,
+                    schemas: Default::default(),
+                }))
+                .unwrap();
             app.poll();
             assert_eq!(app.query_completion.take(), Some(expected));
             app.poll();
@@ -8470,26 +10156,43 @@ mod query_notification_tests {
         app.pending = Some(Pending::Query(0));
         sender.send(Err("connection lost".into())).unwrap();
         app.poll();
-        assert_eq!(app.query_completion.take(), Some(crate::query_notification::Outcome::Failed));
+        assert_eq!(
+            app.query_completion.take(),
+            Some(crate::query_notification::Outcome::Failed)
+        );
 
         app.pending = Some(Pending::Query(0));
         drop(sender);
         app.poll();
-        assert_eq!(app.query_completion.take(), Some(crate::query_notification::Outcome::Failed));
+        assert_eq!(
+            app.query_completion.take(),
+            Some(crate::query_notification::Outcome::Failed)
+        );
         app.poll();
         assert_eq!(app.query_completion, None);
     }
 }
 
-fn activity_description(command: &Command, dialect: crate::sql::Dialect) -> Option<String> {
+fn activity_description(
+    command: &Command,
+    dialect: crate::sql::Dialect,
+    engine: &str,
+) -> Option<String> {
     match command {
         Command::Query { sql, .. } => Some(bounded_log_text(sql)),
         Command::Apply(plan) => {
             let mut sql = String::from("BEGIN;\n");
             for statement in &plan.statements {
-                sql.push_str(&crate::review_sql::readable_dialect(&statement.sql, &statement.parameters, dialect));
+                sql.push_str(&crate::review_sql::readable_for_engine(
+                    &statement.sql,
+                    &statement.parameters,
+                    dialect,
+                    engine,
+                ));
                 sql.push('\n');
-                if sql.len() > 8192 { break; }
+                if sql.len() > 8192 {
+                    break;
+                }
             }
             // Logged on dispatch: these are submitted statements, not a claim of success.
             Some(bounded_log_text(&sql))
@@ -8504,7 +10207,11 @@ pub(crate) fn compact_inspector_spacing(ui: &mut egui::Ui) {
     ui.spacing_mut().interact_size.y = 14.0;
 }
 
-pub(crate) fn inspector_value_preview(ui: &mut egui::Ui, text: &str, is_null: bool) -> egui::Response {
+pub(crate) fn inspector_value_preview(
+    ui: &mut egui::Ui,
+    text: &str,
+    is_null: bool,
+) -> egui::Response {
     let label = if is_null || text.is_empty() {
         RichText::new(if is_null { "NULL" } else { "EMPTY" })
             .monospace()
@@ -8553,16 +10260,22 @@ fn index_cell(ui: &mut egui::Ui, text: RichText) -> egui::Response {
     let rect = ui.max_rect().shrink2(egui::vec2(8.0, 0.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
         schema_cell(ui, text)
-    }).inner
+    })
+    .inner
 }
 
 /// Metadata stays on one line; the complete value remains available on hover.
 fn schema_cell(ui: &mut egui::Ui, text: RichText) -> egui::Response {
     let full = text.text().to_owned();
-    ui.add(egui::Label::new(text).truncate()).on_hover_text(full)
+    ui.add(egui::Label::new(text).truncate())
+        .on_hover_text(full)
 }
 
-pub(crate) fn paint_column_header(ui: &mut egui::Ui, name: &str, direction: Option<bool>) -> egui::Response {
+pub(crate) fn paint_column_header(
+    ui: &mut egui::Ui,
+    name: &str,
+    direction: Option<bool>,
+) -> egui::Response {
     let rect = ui.max_rect();
     let response = ui.interact(rect, ui.id().with("sort-column"), egui::Sense::click());
     let color = ui.visuals().text_color();
@@ -8642,11 +10355,19 @@ fn content_column_widths(ui: &egui::Ui, grid: &Grid) -> Vec<f32> {
 }
 
 pub(crate) fn paint_grid_backdrop(ui: &egui::Ui, widths: &[f32]) {
+    paint_table_backdrop(ui, widths, true);
+}
+
+fn paint_table_backdrop(ui: &egui::Ui, widths: &[f32], row_numbers: bool) {
     let clip = ui.clip_rect();
     let spacing = ui.spacing().item_spacing;
     let origin = ui.cursor().min;
-    let gutter_right = (origin.x + widths.first().copied().unwrap_or(0.0) + spacing.x * 0.5)
-        .clamp(clip.left(), clip.right());
+    let gutter_right = if row_numbers {
+        (origin.x + widths.first().copied().unwrap_or(0.0) + spacing.x * 0.5)
+            .clamp(clip.left(), clip.right())
+    } else {
+        clip.left()
+    };
     ui.painter().rect_filled(
         egui::Rect::from_min_max(clip.min, egui::pos2(gutter_right, clip.bottom())),
         0.0,
@@ -8686,11 +10407,20 @@ pub(crate) fn paint_grid_backdrop(ui: &egui::Ui, widths: &[f32]) {
 
 // Rows arrive in selection order (BTreeSet). Separate runs must stay separate:
 // enclosing a gap would imply that copying includes unselected rows.
-fn grid_selection_rects(ui: &egui::Ui, widths: &[f32], columns: Option<(usize, usize)>, rows: impl Iterator<Item = usize>) -> Vec<egui::Rect> {
-    if widths.len() < 2 { return Vec::new(); }
+fn grid_selection_rects(
+    ui: &egui::Ui,
+    widths: &[f32],
+    columns: Option<(usize, usize)>,
+    rows: impl Iterator<Item = usize>,
+) -> Vec<egui::Rect> {
+    if widths.len() < 2 {
+        return Vec::new();
+    }
     let last = widths.len() - 2;
     let (first, end) = columns.unwrap_or((0, last));
-    if first > end || first > last { return Vec::new(); }
+    if first > end || first > last {
+        return Vec::new();
+    }
     let spacing = ui.spacing().item_spacing;
     let origin = ui.cursor().min;
     let edge = |column: usize| {
@@ -8710,7 +10440,10 @@ fn grid_selection_rects(ui: &egui::Ui, widths: &[f32], columns: Option<(usize, u
         if previous.is_some_and(|previous| row == previous + 1) {
             rects.last_mut().unwrap().max.y = top + pitch;
         } else {
-            rects.push(egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, top + pitch)));
+            rects.push(egui::Rect::from_min_max(
+                egui::pos2(left, top),
+                egui::pos2(right, top + pitch),
+            ));
         }
         previous = Some(row);
     }
@@ -8726,9 +10459,12 @@ fn paint_grid_selected_rows(ui: &egui::Ui, widths: &[f32], rows: impl Iterator<I
     let pitch = 22.0 + spacing.y;
     for index in rows {
         let y = origin.y + index as f32 * pitch - spacing.y * 0.5;
-        let rect = egui::Rect::from_min_max(egui::pos2(left, y), egui::pos2(clip.right(), y + pitch)).intersect(clip);
+        let rect =
+            egui::Rect::from_min_max(egui::pos2(left, y), egui::pos2(clip.right(), y + pitch))
+                .intersect(clip);
         if rect.is_positive() {
-            ui.painter().rect_filled(rect, 0.0, ui.visuals().selection.bg_fill);
+            ui.painter()
+                .rect_filled(rect, 0.0, ui.visuals().selection.bg_fill);
         }
     }
 }
@@ -8772,13 +10508,48 @@ fn paint_grid_text(ui: &mut egui::Ui, text: &str, color: Color32, fit: bool) {
 }
 
 fn numeric_column_type(data_type: &str) -> bool {
-    let base = data_type.split(['(', ' ']).next().unwrap_or("").to_ascii_lowercase();
-    matches!(base.as_str(), "tinyint" | "smallint" | "mediumint" | "int" | "integer" | "bigint" | "int2" | "int4" | "int8" | "real" | "float" | "float4" | "float8" | "double" | "decimal" | "numeric" | "number" | "serial" | "bigserial" | "smallserial" | "money")
+    let base = data_type
+        .split(['(', ' '])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        base.as_str(),
+        "tinyint"
+            | "smallint"
+            | "mediumint"
+            | "int"
+            | "integer"
+            | "bigint"
+            | "int2"
+            | "int4"
+            | "int8"
+            | "real"
+            | "float"
+            | "float4"
+            | "float8"
+            | "double"
+            | "decimal"
+            | "numeric"
+            | "number"
+            | "serial"
+            | "bigserial"
+            | "smallserial"
+            | "money"
+    )
 }
 
-fn paint_grid_text_aligned(ui: &mut egui::Ui, text: &str, color: Color32, fit: bool, numeric: bool) {
+fn paint_grid_text_aligned(
+    ui: &mut egui::Ui,
+    text: &str,
+    color: Color32,
+    fit: bool,
+    numeric: bool,
+) {
     let mut job = egui::text::LayoutJob::simple_singleline(
-        text.to_owned(), egui::FontId::monospace(12.0), color,
+        text.to_owned(),
+        egui::FontId::monospace(12.0),
+        color,
     );
     job.break_on_newline = true;
     if !fit {
@@ -8789,12 +10560,20 @@ fn paint_grid_text_aligned(ui: &mut egui::Ui, text: &str, color: Color32, fit: b
     let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
     let right = ui.max_rect().right();
     let (_, rect) = ui.allocate_space(galley.size());
-    let pos = if numeric && !fit { egui::pos2((right - galley.size().x - 3.0).max(rect.left()), rect.top()) } else { rect.min };
+    let pos = if numeric && !fit {
+        egui::pos2((right - galley.size().x - 3.0).max(rect.left()), rect.top())
+    } else {
+        rect.min
+    };
     ui.painter().galley(pos, galley, color);
 }
 
 fn grid_row_fill(ui: &egui::Ui, row: usize) -> Color32 {
-    if row.is_multiple_of(2) { ui.visuals().faint_bg_color } else { ui.visuals().panel_fill }
+    if row.is_multiple_of(2) {
+        ui.visuals().faint_bg_color
+    } else {
+        ui.visuals().panel_fill
+    }
 }
 
 fn paint_cell_background(ui: &egui::Ui, table_clip: egui::Rect, fill: Color32) {
@@ -8838,9 +10617,21 @@ fn cell_edit_id(ui: &egui::Ui, draft: &CellEdit) -> egui::Id {
     if draft.inspector {
         // Virtualized and active-editor scroll layouts have different UI IDs.
         // Keep the input identity stable when focus switches between them.
-        egui::Id::new((ui.ctx().viewport_id(), "inspector-cell-edit", &draft.table, &draft.column, draft.insert_id))
+        egui::Id::new((
+            ui.ctx().viewport_id(),
+            "inspector-cell-edit",
+            &draft.table,
+            &draft.column,
+            draft.insert_id,
+        ))
     } else {
-        ui.make_persistent_id(("cell-edit", &draft.table, &draft.column, draft.inspector, draft.insert_id))
+        ui.make_persistent_id((
+            "cell-edit",
+            &draft.table,
+            &draft.column,
+            draft.inspector,
+            draft.insert_id,
+        ))
     }
 }
 
@@ -8855,7 +10646,9 @@ fn inline_value(ui: &mut egui::Ui, edit: &mut Option<CellEdit>) -> bool {
         // Each cell editing session starts its own typing history.
         let mut state = egui::text_edit::TextEditState::default();
         let cursor = egui::text::CCursorRange::two(
-            egui::text::CCursor::new(0), egui::text::CCursor::new(draft.text.chars().count()));
+            egui::text::CCursor::new(0),
+            egui::text::CCursor::new(draft.text.chars().count()),
+        );
         state.cursor.set_char_range(Some(cursor));
         let mut undoer = state.undoer();
         undoer.add_undo(&(cursor, draft.text.clone()));
@@ -8877,13 +10670,28 @@ fn inline_value(ui: &mut egui::Ui, edit: &mut Option<CellEdit>) -> bool {
     } else {
         0
     };
-    if draft.focus { ui.memory_mut(|memory| memory.request_focus(id)); }
+    if draft.focus {
+        ui.memory_mut(|memory| memory.request_focus(id));
+    }
     let response = ui.add(
         TextEdit::singleline(&mut draft.text)
-            .hint_text(RichText::new(if draft.kind == 5 { "DEFAULT" } else if draft.kind == 0 { "NULL" } else { "" }).color(ui.visuals().weak_text_color()))
+            .hint_text(
+                RichText::new(if draft.kind == 5 {
+                    "DEFAULT"
+                } else if draft.kind == 0 {
+                    "NULL"
+                } else {
+                    ""
+                })
+                .color(ui.visuals().weak_text_color()),
+            )
             .frame(!draft.inspector)
             .cursor_vertical_padding(if draft.inspector { 0.0 } else { 1.5 })
-            .margin(if draft.inspector { egui::Margin::ZERO } else { egui::Margin::symmetric(4, 2) })
+            .margin(if draft.inspector {
+                egui::Margin::ZERO
+            } else {
+                egui::Margin::symmetric(4, 2)
+            })
             .vertical_align(egui::Align::Center)
             .id(id)
             .font(egui::TextStyle::Monospace)
@@ -8918,7 +10726,11 @@ fn inline_value(ui: &mut egui::Ui, edit: &mut Option<CellEdit>) -> bool {
 
 fn inspector_column_type(column: &Column) -> String {
     let data_type = column.data_type.to_lowercase();
-    if column.generated { format!("generated · {data_type}") } else { data_type }
+    if column.generated {
+        format!("generated · {data_type}")
+    } else {
+        data_type
+    }
 }
 
 fn parse_cell_value(edit: &CellEdit) -> Result<Value, String> {
@@ -8956,7 +10768,8 @@ mod inline_edit_tests {
     fn draft(kind: usize, text: &str) -> CellEdit {
         CellEdit {
             bulk_rows: Vec::new(),
-            bulk_changed: false, undo_initialized: false,
+            bulk_changed: false,
+            undo_initialized: false,
             insert_id: None,
             advance: 0,
             table: "customers".into(),
@@ -9055,7 +10868,8 @@ mod interaction_tests {
     fn draft() -> Option<CellEdit> {
         Some(CellEdit {
             bulk_rows: Vec::new(),
-            bulk_changed: false, undo_initialized: false,
+            bulk_changed: false,
+            undo_initialized: false,
             insert_id: None,
             advance: 0,
             table: "customers".into(),
@@ -9074,14 +10888,27 @@ mod interaction_tests {
         let mut app = Rustable::with_optional_connection(&ctx, Preferences::default(), None, None);
         app.ddl_preview = Some(("example".into(), "CREATE TABLE example(id INTEGER);".into()));
         assert!(app.dialog_owns_workspace_shortcuts());
-        for events in [vec![], vec![egui::Event::Key {
-            key: egui::Key::Escape, physical_key: None, pressed: true,
-            repeat: false, modifiers: egui::Modifiers::NONE,
-        }]] {
-            let _ = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 800.0))),
-                events, ..Default::default()
-            }, |ctx| app.ddl_window(ctx));
+        for events in [
+            vec![],
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        ] {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 800.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.ddl_window(ctx),
+            );
         }
         assert!(app.ddl_preview.is_none());
         assert!(app.pending.is_none());
@@ -9093,18 +10920,38 @@ mod interaction_tests {
         let mut app = Rustable::with_optional_connection(&ctx, Preferences::default(), None, None);
         app.pending = Some(Pending::Query(0));
         for frame in 0..40 {
-            if frame == 10 { app.pending = None; }
-            let output = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 760.0))),
-                time: Some(frame as f64), ..Default::default()
-            }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.connection_status(ui));
-            });
+            if frame == 10 {
+                app.pending = None;
+            }
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1280.0, 760.0),
+                    )),
+                    time: Some(frame as f64),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.connection_status(ui));
+                },
+            );
             let ribbons = output.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Mesh(mesh) if mesh.vertices.len() > 100));
-            if frame == 9 { assert!(ribbons); }
+            if frame == 9 {
+                assert!(ribbons);
+            }
             if frame == 39 {
-                assert!(!ribbons, "finished work must restore the ordinary connection pill");
-                assert!(output.viewport_output.values().all(|v| v.repaint_delay > std::time::Duration::from_secs(1)), "idle activity must not request redraws");
+                assert!(
+                    !ribbons,
+                    "finished work must restore the ordinary connection pill"
+                );
+                assert!(
+                    output
+                        .viewport_output
+                        .values()
+                        .all(|v| v.repaint_delay > std::time::Duration::from_secs(1)),
+                    "idle activity must not request redraws"
+                );
             }
         }
     }
@@ -9118,17 +10965,29 @@ mod interaction_tests {
                 let moved = connection_activity_mesh(rect, 2.5, dark);
                 assert!(first.vertices.len() <= 873);
                 assert!(first.is_valid());
-                if width >= 28.0 { assert_ne!(first.vertices, moved.vertices); }
+                if width >= 28.0 {
+                    assert_ne!(first.vertices, moved.vertices);
+                }
                 for vertex in first.vertices.iter().chain(&moved.vertices) {
                     assert!(rect.contains(vertex.pos));
-                    let radius = width.min(32.0)/2.0;
-                    let x = vertex.pos.x.clamp(rect.left()+radius, rect.right()-radius);
-                    let y = vertex.pos.y.clamp(rect.top()+radius, rect.bottom()-radius);
-                    assert!(vertex.pos.distance(egui::pos2(x, y)) <= radius+0.001);
+                    let radius = width.min(32.0) / 2.0;
+                    let x = vertex
+                        .pos
+                        .x
+                        .clamp(rect.left() + radius, rect.right() - radius);
+                    let y = vertex
+                        .pos
+                        .y
+                        .clamp(rect.top() + radius, rect.bottom() - radius);
+                    assert!(vertex.pos.distance(egui::pos2(x, y)) <= radius + 0.001);
                 }
             }
         }
-        assert!(connection_activity_mesh(egui::Rect::EVERYTHING, f32::NAN, true).vertices.is_empty());
+        assert!(
+            connection_activity_mesh(egui::Rect::EVERYTHING, f32::NAN, true)
+                .vertices
+                .is_empty()
+        );
     }
 
     #[test]
@@ -9206,9 +11065,18 @@ mod interaction_tests {
                 value.text = text.into();
                 edit_frame(&ctx, &mut edit, vec![]);
                 let id = ctx.memory(|m| m.focused()).unwrap();
-                let range = egui::TextEdit::load_state(&ctx, id).unwrap().cursor.char_range().unwrap().as_sorted_char_range();
+                let range = egui::TextEdit::load_state(&ctx, id)
+                    .unwrap()
+                    .cursor
+                    .char_range()
+                    .unwrap()
+                    .as_sorted_char_range();
                 assert_eq!(range, 0..text.chars().count());
-                edit_frame(&ctx, &mut edit, vec![egui::Event::Text("replacement".into())]);
+                edit_frame(
+                    &ctx,
+                    &mut edit,
+                    vec![egui::Event::Text("replacement".into())],
+                );
                 assert_eq!(edit.as_ref().unwrap().text, "replacement");
                 // A freshly opened session must not drop text queued before its first frame.
                 let mut next = draft();
@@ -9302,17 +11170,26 @@ mod interaction_tests {
             let mut left = 0.0;
             let output = ctx.run(Default::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    ui.scope_builder(egui::UiBuilder::new().max_rect(clip.translate(egui::vec2(-offset, -10.0))), |ui| {
-                        ui.set_clip_rect(clip);
-                        color = ui.visuals().selection.bg_fill;
-                        left = (ui.cursor().left() + 40.0 + ui.spacing().item_spacing.x * 0.5).max(clip.left());
-                        paint_grid_selected_rows(ui, &[40.0, 100.0], [0, 2, 100].into_iter());
-                    });
+                    ui.scope_builder(
+                        egui::UiBuilder::new().max_rect(clip.translate(egui::vec2(-offset, -10.0))),
+                        |ui| {
+                            ui.set_clip_rect(clip);
+                            color = ui.visuals().selection.bg_fill;
+                            left = (ui.cursor().left() + 40.0 + ui.spacing().item_spacing.x * 0.5)
+                                .max(clip.left());
+                            paint_grid_selected_rows(ui, &[40.0, 100.0], [0, 2, 100].into_iter());
+                        },
+                    );
                 });
             });
-            let rects: Vec<_> = output.shapes.iter().filter_map(|s| match &s.shape {
-                egui::Shape::Rect(r) if r.fill == color => Some(r.rect), _ => None,
-            }).collect();
+            let rects: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.fill == color => Some(r.rect),
+                    _ => None,
+                })
+                .collect();
             assert_eq!(rects.len(), 2);
             for rect in rects {
                 assert_eq!(rect.left(), left);
@@ -9423,22 +11300,45 @@ mod interaction_tests {
     #[test]
     fn painted_grid_text_preserves_label_layout() {
         for fit in [false, true] {
-            for text in ["日本語 with a long value that truncates", "first\nsecond", "", "123.45"] {
+            for text in [
+                "日本語 with a long value that truncates",
+                "first\nsecond",
+                "",
+                "123.45",
+            ] {
                 let ctx = egui::Context::default();
                 let _ = ctx.run(Default::default(), |ctx| {
                     egui::CentralPanel::default().show(ctx, |ui| {
                         let mut sizes = Vec::new();
                         for direct in [false, true] {
                             let response = ui.allocate_ui(egui::vec2(90.0, 22.0), |ui| {
-                                if direct { paint_grid_text(ui, text, Color32::WHITE, fit); }
-                                else { ui.add(egui::Label::new(RichText::new(text).monospace().size(12.0).color(Color32::WHITE))
-                                    .wrap_mode(if fit { egui::TextWrapMode::Extend } else { egui::TextWrapMode::Truncate })
-                                    .selectable(false).sense(egui::Sense::click())); }
+                                if direct {
+                                    paint_grid_text(ui, text, Color32::WHITE, fit);
+                                } else {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(text)
+                                                .monospace()
+                                                .size(12.0)
+                                                .color(Color32::WHITE),
+                                        )
+                                        .wrap_mode(if fit {
+                                            egui::TextWrapMode::Extend
+                                        } else {
+                                            egui::TextWrapMode::Truncate
+                                        })
+                                        .selectable(false)
+                                        .sense(egui::Sense::click()),
+                                    );
+                                }
                                 ui.min_size()
                             });
                             sizes.push(response.inner);
                         }
-                        assert!((sizes[0] - sizes[1]).length() < 0.1, "{fit} {text:?}: {sizes:?}");
+                        assert!(
+                            (sizes[0] - sizes[1]).length() < 0.1,
+                            "{fit} {text:?}: {sizes:?}"
+                        );
                     });
                 });
             }
@@ -9480,12 +11380,27 @@ mod interaction_tests {
         render(&mut app, vec![]);
         let output = render(&mut app, vec![]);
         let point = text_pos(&output.shapes, "right-click me").unwrap() + egui::vec2(5.0, 5.0);
-        render(&mut app, vec![egui::Event::PointerMoved(point), egui::Event::PointerButton {
-            pos: point, button: egui::PointerButton::Secondary, pressed: true, modifiers: egui::Modifiers::NONE,
-        }]);
-        render(&mut app, vec![egui::Event::PointerButton {
-            pos: point, button: egui::PointerButton::Secondary, pressed: false, modifiers: egui::Modifiers::NONE,
-        }]);
+        render(
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(point),
+                egui::Event::PointerButton {
+                    pos: point,
+                    button: egui::PointerButton::Secondary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+        render(
+            &mut app,
+            vec![egui::Event::PointerButton {
+                pos: point,
+                button: egui::PointerButton::Secondary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
         let output = render(&mut app, vec![]);
         assert!(text_pos(&output.shapes, "Copy cell").is_some());
     }
@@ -9505,7 +11420,11 @@ mod interaction_tests {
         app.view = View::Data;
         app.table = Arc::new(Grid {
             columns: (0..120).map(|c| format!("column_{c}")).collect(),
-            rows: vec![(0..120).map(|c| Value::Text(format!("value_{c}"))).collect()],
+            rows: vec![
+                (0..120)
+                    .map(|c| Value::Text(format!("value_{c}")))
+                    .collect(),
+            ],
             ..Default::default()
         });
         let mut last_visible = false;
@@ -9517,21 +11436,40 @@ mod interaction_tests {
                 app.row_selection.cell_column = 119;
                 app.row_selection.pending_cell_scroll = true;
             }
-            let output = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 400.0))),
-                time: Some(frame as f64 * 0.1),
-                ..Default::default()
-            }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui)); });
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 400.0),
+                    )),
+                    time: Some(frame as f64 * 0.1),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui));
+                },
+            );
             if frame == 2 {
                 assert!(output.shapes.iter().any(|s| has_text(&s.shape, "value_0")));
-                assert!(!output.shapes.iter().any(|s| has_text(&s.shape, "value_119")));
+                assert!(
+                    !output
+                        .shapes
+                        .iter()
+                        .any(|s| has_text(&s.shape, "value_119"))
+                );
             }
             if frame == 119 {
-                last_visible = output.shapes.iter().any(|s| has_text(&s.shape, "value_119"));
+                last_visible = output
+                    .shapes
+                    .iter()
+                    .any(|s| has_text(&s.shape, "value_119"));
             }
         }
         assert!(!app.row_selection.pending_cell_scroll);
-        assert!(last_visible, "keyboard navigation must reveal the last offscreen column");
+        assert!(
+            last_visible,
+            "keyboard navigation must reveal the last offscreen column"
+        );
     }
 
     #[test]
@@ -9571,27 +11509,76 @@ mod interaction_tests {
             });
             let mut positions = Vec::new();
             for frame in 0..65 {
-                let mut events = vec![egui::Event::PointerMoved(egui::pos2(400.0,200.0))];
-                if (4..4+ticks).contains(&frame) {
-                    events.push(egui::Event::MouseWheel { unit, delta:egui::vec2(0.0,-amount), modifiers:if horizontal { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE } });
+                let mut events = vec![egui::Event::PointerMoved(egui::pos2(400.0, 200.0))];
+                if (4..4 + ticks).contains(&frame) {
+                    events.push(egui::Event::MouseWheel {
+                        unit,
+                        delta: egui::vec2(0.0, -amount),
+                        modifiers: if horizontal {
+                            egui::Modifiers::SHIFT
+                        } else {
+                            egui::Modifiers::NONE
+                        },
+                    });
                 }
-                let output = ctx.run(egui::RawInput {
-                    screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(800.0,400.0))),
-                    time:Some(frame as f64 / 120.0), events, ..Default::default()
-                }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui)); });
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(800.0, 400.0),
+                        )),
+                        time: Some(frame as f64 / 120.0),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui));
+                    },
+                );
                 if frame >= 3 {
-                    assert_eq!(output.platform_output.num_completed_passes, 1, "scrolling must not force a second layout pass");
-                    positions.push(output.shapes.iter().find_map(|s| text_position(&s.shape, "r8_c2")).expect("reference cell remains visible"));
+                    assert_eq!(
+                        output.platform_output.num_completed_passes, 1,
+                        "scrolling must not force a second layout pass"
+                    );
+                    positions.push(
+                        output
+                            .shapes
+                            .iter()
+                            .find_map(|s| text_position(&s.shape, "r8_c2"))
+                            .expect("reference cell remains visible"),
+                    );
                 }
             }
             let axis = if horizontal { 0 } else { 1 };
-            let tick_distance = if unit == egui::MouseWheelUnit::Line { 40.0 } else { 20.0 };
-            assert!(positions[0][axis] > positions[1][axis], "scrolling starts in the event frame");
-            assert!((positions[0][axis] - positions.last().unwrap()[axis] - tick_distance*ticks as f32).abs() < 1.0);
-            assert!((positions[0][1-axis] - positions.last().unwrap()[1-axis]).abs() < 0.01);
-            let moving_frames = positions.windows(2).filter(|p| (p[0][axis]-p[1][axis]).abs() > 0.01).count();
-            assert!(moving_frames > ticks, "wheel movement should be spread across frames");
-            assert_eq!(positions[positions.len()-1], positions[positions.len()-2]);
+            let tick_distance = if unit == egui::MouseWheelUnit::Line {
+                40.0
+            } else {
+                20.0
+            };
+            assert!(
+                positions[0][axis] > positions[1][axis],
+                "scrolling starts in the event frame"
+            );
+            assert!(
+                (positions[0][axis]
+                    - positions.last().unwrap()[axis]
+                    - tick_distance * ticks as f32)
+                    .abs()
+                    < 1.0
+            );
+            assert!((positions[0][1 - axis] - positions.last().unwrap()[1 - axis]).abs() < 0.01);
+            let moving_frames = positions
+                .windows(2)
+                .filter(|p| (p[0][axis] - p[1][axis]).abs() > 0.01)
+                .count();
+            assert!(
+                moving_frames > ticks,
+                "wheel movement should be spread across frames"
+            );
+            assert_eq!(
+                positions[positions.len() - 1],
+                positions[positions.len() - 2]
+            );
         }
     }
 
@@ -9625,17 +11612,39 @@ mod interaction_tests {
             let mut event_samples = Vec::new();
             let mut tessellation_samples = Vec::new();
             for frame in 0..180 {
-                let mut events = vec![egui::Event::PointerMoved(egui::pos2(600.0,400.0))];
+                let mut events = vec![egui::Event::PointerMoved(egui::pos2(600.0, 400.0))];
                 let has_wheel = unit == egui::MouseWheelUnit::Point || frame % 6 == 0;
                 if has_wheel {
-                    let amount = if unit == egui::MouseWheelUnit::Point { 20.0 } else { 3.0 } * if frame < 90 { -1.0 } else { 1.0 };
-                    events.push(egui::Event::MouseWheel { unit, delta:egui::vec2(0.0, amount), modifiers:if horizontal { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE } });
+                    let amount = if unit == egui::MouseWheelUnit::Point {
+                        20.0
+                    } else {
+                        3.0
+                    } * if frame < 90 { -1.0 } else { 1.0 };
+                    events.push(egui::Event::MouseWheel {
+                        unit,
+                        delta: egui::vec2(0.0, amount),
+                        modifiers: if horizontal {
+                            egui::Modifiers::SHIFT
+                        } else {
+                            egui::Modifiers::NONE
+                        },
+                    });
                 }
                 let started = std::time::Instant::now();
-                let output = ctx.run(egui::RawInput {
-                    screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1200.0,800.0))),
-                    time:Some(frame as f64 / 120.0), events, ..Default::default()
-                }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui)); });
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1200.0, 800.0),
+                        )),
+                        time: Some(frame as f64 / 120.0),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui));
+                    },
+                );
                 let layout_ms = started.elapsed().as_secs_f64() * 1000.0;
                 let tessellation_start = std::time::Instant::now();
                 let _ = ctx.tessellate(output.shapes, output.pixels_per_point);
@@ -9643,7 +11652,9 @@ mod interaction_tests {
                 if frame >= 20 {
                     samples.push(layout_ms);
                     tessellation_samples.push(tessellation_ms);
-                    if has_wheel { event_samples.push(layout_ms); }
+                    if has_wheel {
+                        event_samples.push(layout_ms);
+                    }
                 }
             }
             samples.sort_by(f64::total_cmp);
@@ -9651,9 +11662,20 @@ mod interaction_tests {
             tessellation_samples.sort_by(f64::total_cmp);
             crate::ui_benchmark::report(&format!("grid/{name}/layout"), &samples);
             crate::ui_benchmark::report(&format!("grid/{name}/wheel_layout"), &event_samples);
-            crate::ui_benchmark::report(&format!("grid/{name}/tessellation"), &tessellation_samples);
-            println!("wide grid {name} CPU frame ms: p50={:.3} p95={:.3}",samples[samples.len()/2],samples[samples.len()*95/100]);
-            println!("  wheel-event layout p95={:.3} ms; tessellation p95={:.3} ms", event_samples[event_samples.len()*95/100], tessellation_samples[tessellation_samples.len()*95/100]);
+            crate::ui_benchmark::report(
+                &format!("grid/{name}/tessellation"),
+                &tessellation_samples,
+            );
+            println!(
+                "wide grid {name} CPU frame ms: p50={:.3} p95={:.3}",
+                samples[samples.len() / 2],
+                samples[samples.len() * 95 / 100]
+            );
+            println!(
+                "  wheel-event layout p95={:.3} ms; tessellation p95={:.3} ms",
+                event_samples[event_samples.len() * 95 / 100],
+                tessellation_samples[tessellation_samples.len() * 95 / 100]
+            );
         }
     }
 
@@ -9800,10 +11822,23 @@ mod interaction_tests {
         let body_start = egui::pos2(edge, 100.0);
         let body_end = body_start + egui::vec2(80.25, 0.0);
         let hover = render(vec![egui::Event::PointerMoved(body_start)]);
-        assert_ne!(hover.platform_output.cursor_icon, egui::CursorIcon::ResizeColumn);
-        render(vec![egui::Event::PointerButton { pos: body_start, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE }]);
+        assert_ne!(
+            hover.platform_output.cursor_icon,
+            egui::CursorIcon::ResizeColumn
+        );
+        render(vec![egui::Event::PointerButton {
+            pos: body_start,
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        }]);
         render(vec![egui::Event::PointerMoved(body_end)]);
-        render(vec![egui::Event::PointerButton { pos: body_end, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE }]);
+        render(vec![egui::Event::PointerButton {
+            pos: body_end,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
         let start = egui::pos2(edge, 18.0);
         // A header-acquired resize must continue if the pointer enters the body.
         let end = start + egui::vec2(80.25, 100.0);
@@ -9971,6 +12006,140 @@ mod interaction_tests {
     }
 
     #[test]
+    #[ignore = "manual empty-to-populated grid refresh CPU workload"]
+    fn grid_content_refresh_frame_benchmark() {
+        for count in [2usize, 120] {
+            let ctx = egui::Context::default();
+            let mut app = Rustable::with_preferences(&ctx, Preferences::default());
+            app.pending = None;
+            app.view = View::Data;
+            app.browse.table = "refresh_fixture".into();
+            app.active_profile = None;
+            let columns = (0..count)
+                .map(|i| format!("column_{i}"))
+                .collect::<Vec<_>>();
+            let rows = (0..64)
+                .map(|r| {
+                    (0..count)
+                        .map(|c| Value::Text(format!("Customer {r} field {c} sample value")))
+                        .collect()
+                })
+                .collect::<Vec<Vec<Value>>>();
+            let mut samples = Vec::new();
+            for frame in 0..180 {
+                app.table = Arc::new(Grid {
+                    columns: columns.clone(),
+                    rows: if frame % 2 == 0 {
+                        Vec::new()
+                    } else {
+                        rows.clone()
+                    },
+                    ..Default::default()
+                });
+                let start = Instant::now();
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1200.0, 800.0),
+                        )),
+                        time: Some(frame as f64 / 120.0 + if frame >= 100 { 30.0 } else { 0.0 }),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui));
+                    },
+                );
+                let _ = ctx.tessellate(output.shapes, output.pixels_per_point);
+                let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+                if frame == 0 || frame == 100 {
+                    eprintln!("grid/content-refresh/{count} frame{frame}={elapsed:.6}ms");
+                }
+                if frame >= 20 {
+                    samples.push(elapsed);
+                }
+            }
+            samples.sort_by(f64::total_cmp);
+            crate::ui_benchmark::report(&format!("grid/content-refresh/{count}"), &samples);
+        }
+    }
+
+    #[test]
+    fn unprofiled_grid_remeasures_automatic_widths_after_empty_results() {
+        let ctx = egui::Context::default();
+        let mut app = Rustable::with_preferences(&ctx, Preferences::default());
+        app.pending = None;
+        app.active_profile = None;
+        app.view = View::Data;
+        app.browse.table = "imports".into();
+        let columns = vec!["id".to_owned(), "name".to_owned()];
+        app.table = Arc::new(Grid {
+            columns: columns.clone(),
+            ..Default::default()
+        });
+        let frame = |app: &mut Rustable, manual: Option<Vec<Option<f32>>>| {
+            let mut widths = Vec::new();
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(900.0, 500.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let id = ui.make_persistent_id((
+                            "restored-grid-widths",
+                            None::<crate::column_widths::Scope>,
+                            &app.table.columns,
+                            0usize,
+                        ));
+                        if let Some(manual) = manual.clone() {
+                            ctx.data_mut(|data| {
+                                data.insert_temp(id.with("manual-session-widths"), manual)
+                            });
+                        }
+                        app.data_grid(ui);
+                        widths = ctx.data(|data| data.get_temp::<Vec<f32>>(id).unwrap());
+                    });
+                },
+            );
+            widths
+        };
+        let empty = frame(&mut app, None);
+        app.table = Arc::new(Grid {
+            columns: columns.clone(),
+            rows: vec![vec![
+                Value::Integer(1),
+                Value::Text("Sofia Martinez".into()),
+            ]],
+            ..Default::default()
+        });
+        let populated = frame(&mut app, None);
+        assert!(populated[1] > empty[1] + 20.0, "{empty:?} -> {populated:?}");
+        frame(&mut app, Some(vec![Some(230.0), None]));
+        app.table = Arc::new(Grid {
+            columns,
+            rows: vec![vec![Value::Integer(2), Value::Text("x".into())]],
+            ..Default::default()
+        });
+        let refreshed = frame(&mut app, None);
+        assert_eq!(
+            refreshed[0], 230.0,
+            "manual width survives result replacement"
+        );
+        assert!(
+            refreshed[1] < populated[1],
+            "automatic columns still follow content"
+        );
+        assert!(
+            !app.shared_preferences_dirty,
+            "temporary widths must not create profile preferences"
+        );
+    }
+
+    #[test]
     fn content_defaults_keep_ids_compact_without_persisting_automatic_geometry() {
         let ctx = egui::Context::default();
         let mut app = Rustable::with_preferences(&ctx, Preferences::default());
@@ -10095,7 +12264,8 @@ mod interaction_tests {
                             &app.table.columns,
                         ));
                         app.data_grid(ui);
-                        extent = ctx.data(|data| data.get_temp::<f32>(id.with("widths")).unwrap_or(extent));
+                        extent = ctx
+                            .data(|data| data.get_temp::<f32>(id.with("widths")).unwrap_or(extent));
                     });
                 },
             );
@@ -10173,18 +12343,38 @@ mod interaction_tests {
             render(&mut app, vec![]);
             app.browse.offset = 500;
             for pressed in [true, false] {
-                render(&mut app, vec![egui::Event::PointerMoved(header_blank), egui::Event::PointerButton {
-                    pos: header_blank, button: egui::PointerButton::Secondary, pressed,
-                    modifiers: egui::Modifiers::NONE,
-                }]);
+                render(
+                    &mut app,
+                    vec![
+                        egui::Event::PointerMoved(header_blank),
+                        egui::Event::PointerButton {
+                            pos: header_blank,
+                            button: egui::PointerButton::Secondary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
             }
             let (output, _) = render(&mut app, vec![]);
-            let point = output.shapes.iter().find_map(|shape| text_center(&shape.shape, label)).expect("sort menu item");
+            let point = output
+                .shapes
+                .iter()
+                .find_map(|shape| text_center(&shape.shape, label))
+                .expect("sort menu item");
             for pressed in [true, false] {
-                render(&mut app, vec![egui::Event::PointerMoved(point), egui::Event::PointerButton {
-                    pos: point, button: egui::PointerButton::Primary, pressed,
-                    modifiers: egui::Modifiers::NONE,
-                }]);
+                render(
+                    &mut app,
+                    vec![
+                        egui::Event::PointerMoved(point),
+                        egui::Event::PointerButton {
+                            pos: point,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
             }
             assert_eq!(app.browse.sort, expected);
             assert_eq!(app.browse.offset, 0);
@@ -10309,9 +12499,14 @@ mod interaction_tests {
         assert_eq!(app.selected, None, "hover must not select");
         let pressed_output = frame(&mut app, pointer(first, true, egui::Modifiers::NONE));
         let selected_fill = ctx.style().visuals.selection.bg_fill;
-        assert!(pressed_output.shapes.iter().any(|shape| matches!(&shape.shape,
+        assert!(
+            pressed_output
+                .shapes
+                .iter()
+                .any(|shape| matches!(&shape.shape,
             egui::Shape::Rect(rect) if rect.fill == selected_fill && rect.rect.contains(first))),
-            "selection highlight must be painted in the mouse-press frame");
+            "selection highlight must be painted in the mouse-press frame"
+        );
         assert_eq!(pressed_output.platform_output.num_completed_passes, 1);
         assert_eq!(app.selected, Some(0), "text label must select on press");
         frame(&mut app, pointer(first, false, egui::Modifiers::NONE));
@@ -10442,7 +12637,8 @@ mod interaction_tests {
         assert!(app.changes.is_empty());
 
         app.edit = None;
-        app.changes.push(Change::Cell { original_columns: None,
+        app.changes.push(Change::Cell {
+            original_columns: None,
             table: "customers".into(),
             column: "name".into(),
             original: vec![Value::Text("old".into())],
@@ -10612,7 +12808,12 @@ mod interaction_tests {
 fn stage_cell_value(changes: &mut Vec<Change>, edit: CellEdit, value: Value) {
     stage_cell_value_with_columns(changes, edit, value, None);
 }
-fn stage_cell_value_with_columns(changes: &mut Vec<Change>, edit: CellEdit, value: Value, names: Option<Vec<String>>) {
+fn stage_cell_value_with_columns(
+    changes: &mut Vec<Change>,
+    edit: CellEdit,
+    value: Value,
+    names: Option<Vec<String>>,
+) {
     if changes.iter().any(|change| matches!(change,
         Change::Cell { table, column, original, value: staged, original_columns}
         if original_columns == &names && table == &edit.table && column == &edit.column && original == &edit.row && staged == &value
@@ -10622,7 +12823,8 @@ fn stage_cell_value_with_columns(changes: &mut Vec<Change>, edit: CellEdit, valu
         if original_columns == &names && table == &edit.table && column == &edit.column && original == &edit.row)
     });
     if edit.original_value != value {
-        changes.push(Change::Cell { original_columns: names,
+        changes.push(Change::Cell {
+            original_columns: names,
             table: edit.table,
             column: edit.column,
             original: edit.row,
@@ -10637,7 +12839,8 @@ mod staging_tests {
     fn draft(table: &str) -> CellEdit {
         CellEdit {
             bulk_rows: Vec::new(),
-            bulk_changed: false, undo_initialized: false,
+            bulk_changed: false,
+            undo_initialized: false,
             insert_id: None,
             advance: 0,
             table: table.into(),
@@ -10693,7 +12896,23 @@ mod staging_tests {
 
 /// "Set Value" helper label for date/time columns.
 fn now_label(kind: crate::date_picker::Kind) -> &'static str {
-    if kind == crate::date_picker::Kind::Date { "Set today" } else { "Set now" }
+    if kind == crate::date_picker::Kind::Date {
+        "Set today"
+    } else {
+        "Set now"
+    }
+}
+
+fn result_scope_hint(truncated: bool, read_only: Option<&str>) -> String {
+    let scope = if truncated {
+        "Partial result: a result limit was reached. Search, charts and result export include only loaded rows; they do not fetch the remaining rows or rerun the query."
+    } else {
+        "Rows in the selected result."
+    };
+    match read_only {
+        Some(reason) => format!("{scope}\n{reason}"),
+        None => scope.into(),
+    }
 }
 
 fn read_only_result_hint(safe: bool, untargeted: bool) -> String {
@@ -10706,11 +12925,19 @@ fn read_only_result_hint(safe: bool, untargeted: bool) -> String {
     }
 }
 
-fn saved_query_rows(grid: &Grid, table: &str, saved: &[Change], refreshed: &[db::RefreshedRow]) -> Result<Option<Grid>, String> {
+fn saved_query_rows(
+    grid: &Grid,
+    table: &str,
+    saved: &[Change],
+    refreshed: &[db::RefreshedRow],
+) -> Result<Option<Grid>, String> {
     let mut changed = false;
     let mut rows = Vec::with_capacity(grid.rows.len());
     for row in &grid.rows {
-        if row_is_deleted(saved, table, row) { changed = true; continue; }
+        if row_is_deleted(saved, table, row) {
+            changed = true;
+            continue;
+        }
         let edited = saved.iter().any(|change| matches!(change,
             Change::Cell { table: t, original, original_columns, .. } if t == table && original == row && original_columns.as_ref().is_none_or(|names| names == &grid.columns)));
         if edited {
@@ -10720,12 +12947,19 @@ fn saved_query_rows(grid: &Grid, table: &str, saved: &[Change], refreshed: &[db:
                     saved.table == table && saved.original == *row && saved.columns == grid.columns
                 })
                 .ok_or("A saved row could not be located")?;
-            if refreshed.values.len() != grid.columns.len() { return Err("Saved row columns changed".into()); }
+            if refreshed.values.len() != grid.columns.len() {
+                return Err("Saved row columns changed".into());
+            }
             rows.push(refreshed.values.clone());
             changed = true;
-        } else { rows.push(row.clone()); }
+        } else {
+            rows.push(row.clone());
+        }
     }
-    Ok(changed.then(|| Grid { rows, ..grid.clone() }))
+    Ok(changed.then(|| Grid {
+        rows,
+        ..grid.clone()
+    }))
 }
 
 fn row_is_deleted(changes: &[Change], table: &str, row: &[Value]) -> bool {
@@ -10750,7 +12984,8 @@ mod deletion_staging_tests {
     #[test]
     fn restoring_deletion_keeps_previously_staged_cell_edits() {
         let row = vec![Value::Integer(1), Value::Text("old".into())];
-        let mut changes = vec![Change::Cell { original_columns: None,
+        let mut changes = vec![Change::Cell {
+            original_columns: None,
             table: "t".into(),
             column: "name".into(),
             original: row.clone(),
@@ -10785,7 +13020,8 @@ fn saved_row_identity(
                     column: c,
                     original,
                     value: v,
-                 ..} if t == table && *c == column.name && original == row => value = v.clone(),
+                    ..
+                } if t == table && *c == column.name && original == row => value = v.clone(),
                 Change::RenameColumn { table: t, from, to }
                     if t == table && *from == column.name =>
                 {
@@ -10828,7 +13064,8 @@ mod selection_restore_tests {
         };
         let row = vec![Value::Integer(1)];
         let changes = vec![
-            Change::Cell { original_columns: None,
+            Change::Cell {
+                original_columns: None,
                 table: "t".into(),
                 column: "id".into(),
                 original: row.clone(),
@@ -10920,10 +13157,14 @@ fn cell_edit_from_slot(
     loop {
         if source.inspector {
             inspector_position += isize::from(source.advance.signum());
-            if inspector_position < 0 { return None; }
+            if inspector_position < 0 {
+                return None;
+            }
             let column = visible.get(inspector_position as usize)?.0;
             slot = (slot / width as isize) * width as isize + column as isize;
-        } else { slot += isize::from(source.advance.signum()); }
+        } else {
+            slot += isize::from(source.advance.signum());
+        }
         if slot < 0 || slot >= limit {
             return None;
         }
@@ -10971,7 +13212,8 @@ fn cell_edit_from_slot(
         }
         return Some(CellEdit {
             bulk_rows: Vec::new(),
-            bulk_changed: false, undo_initialized: false,
+            bulk_changed: false,
+            undo_initialized: false,
             insert_id: None,
             advance: 0,
             table: source.table.clone(),
@@ -11026,7 +13268,8 @@ mod cell_navigation_tests {
         };
         let mut source = CellEdit {
             bulk_rows: Vec::new(),
-            bulk_changed: false, undo_initialized: false,
+            bulk_changed: false,
+            undo_initialized: false,
             insert_id: None,
             advance: 1,
             table: "t".into(),
@@ -11039,7 +13282,8 @@ mod cell_navigation_tests {
             inspector: false,
         };
         let changes = vec![
-            Change::Cell { original_columns: None,
+            Change::Cell {
+                original_columns: None,
                 table: "t".into(),
                 column: "name".into(),
                 original: row(1),
@@ -11094,15 +13338,22 @@ mod workspace_layout_tests {
     fn lazy_details_load_in_workspace_without_inspector_and_do_not_retry_each_frame() {
         for view in [View::Indexes, View::Triggers] {
             let ctx = egui::Context::default();
-            let mut app = Rustable::with_optional_connection(&ctx, Preferences::default(), None, None);
+            let mut app =
+                Rustable::with_optional_connection(&ctx, Preferences::default(), None, None);
             app.browse.table = "details_fixture".into();
             app.table_loaded = true;
             app.details_loaded = false;
             let frame = |app: &mut Rustable| {
-                ctx.run(egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
-                    ..Default::default()
-                }, |ctx| app.workspace(ctx))
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1000.0, 700.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| app.workspace(ctx),
+                )
             };
             app.view = View::Data;
             let _ = frame(&mut app);
@@ -11111,15 +13362,25 @@ mod workspace_layout_tests {
             let output = frame(&mut app);
             assert!(matches!(app.pending, Some(Pending::Export)));
             let mut text = Vec::new();
-            for shape in &output.shapes { text_positions(&shape.shape, &mut text); }
-            assert!(text.iter().any(|(text,_)| text == "Loading table details…"));
+            for shape in &output.shapes {
+                text_positions(&shape.shape, &mut text);
+            }
+            assert!(
+                text.iter()
+                    .any(|(text, _)| text == "Loading table details…")
+            );
             // A failed response must offer a retry, never loop requests.
             app.pending = None;
             let output = frame(&mut app);
             assert!(app.pending.is_none());
             text.clear();
-            for shape in &output.shapes { text_positions(&shape.shape, &mut text); }
-            assert!(text.iter().any(|(text,_)| text == "Retry loading table details"));
+            for shape in &output.shapes {
+                text_positions(&shape.shape, &mut text);
+            }
+            assert!(
+                text.iter()
+                    .any(|(text, _)| text == "Retry loading table details")
+            );
         }
     }
 
@@ -11168,7 +13429,13 @@ mod workspace_layout_tests {
 
         frame(&mut app, vec![key(egui::Key::Z, egui::Modifiers::COMMAND)]);
         assert_eq!(app.tabs[0].sql, original);
-        frame(&mut app, vec![key(egui::Key::Z, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT)]);
+        frame(
+            &mut app,
+            vec![key(
+                egui::Key::Z,
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            )],
+        );
         assert_eq!(app.tabs[0].sql, formatted);
     }
     #[test]
@@ -11205,9 +13472,15 @@ mod workspace_layout_tests {
         let end = original.chars().count();
         assert_eq!(app.tabs[0].cursor, end..end);
         // MySQL `#` on the caret line counts as a comment, so the first press uncomments.
-        frame(&mut app, vec![key(egui::Key::Slash, egui::Modifiers::COMMAND)]);
+        frame(
+            &mut app,
+            vec![key(egui::Key::Slash, egui::Modifiers::COMMAND)],
+        );
         assert_eq!(app.tabs[0].sql, "SELECT 1;\nSELECT 2;");
-        frame(&mut app, vec![key(egui::Key::Slash, egui::Modifiers::COMMAND)]);
+        frame(
+            &mut app,
+            vec![key(egui::Key::Slash, egui::Modifiers::COMMAND)],
+        );
         assert_eq!(app.tabs[0].sql, "SELECT 1;\n-- SELECT 2;");
         frame(&mut app, vec![key(egui::Key::Z, egui::Modifiers::COMMAND)]);
         assert_eq!(app.tabs[0].sql, "SELECT 1;\nSELECT 2;");
@@ -11344,29 +13617,55 @@ mod workspace_layout_tests {
                         .collect(),
                     ..Default::default()
                 });
-                app.columns = app.table.columns.iter().enumerate().map(|(c, name)| Column {
-                    name:name.clone(), data_type:"varchar(100)".into(), not_null:false,
-                    default:String::new(), pk:c == 0, generated:false,
-                }).collect();
+                app.columns = app
+                    .table
+                    .columns
+                    .iter()
+                    .enumerate()
+                    .map(|(c, name)| Column {
+                        name: name.clone(),
+                        data_type: "varchar(100)".into(),
+                        not_null: false,
+                        default: String::new(),
+                        pk: c == 0,
+                        generated: false,
+                    })
+                    .collect();
                 let mut samples = Vec::new();
                 for frame in 0..120 {
                     app.selected = Some(frame % 20);
                     let started = std::time::Instant::now();
-                    let output = ctx.run(egui::RawInput {
-                        screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(1440.0,900.0))),
-                        time:Some(frame as f64 / 120.0), ..Default::default()
-                    }, |ctx| {
-                        app.toolbar(ctx);
-                        app.sidebar(ctx);
-                        app.inspector(ctx);
-                        app.workspace(ctx);
-                    });
+                    let output = ctx.run(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(1440.0, 900.0),
+                            )),
+                            time: Some(frame as f64 / 120.0),
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            app.toolbar(ctx);
+                            app.sidebar(ctx);
+                            app.inspector(ctx);
+                            app.workspace(ctx);
+                        },
+                    );
                     let _ = ctx.tessellate(output.shapes, output.pixels_per_point);
-                    if frame >= 20 { samples.push(started.elapsed().as_secs_f64()*1000.0); }
+                    if frame >= 20 {
+                        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+                    }
                 }
                 samples.sort_by(f64::total_cmp);
-                crate::ui_benchmark::report(&format!("workspace/{column_count}/{inspector}"), &samples);
-                println!("workspace selection {column_count} columns inspector={inspector}: CPU layout+tessellation p50={:.3} p95={:.3} ms", samples[samples.len()/2], samples[samples.len()*95/100]);
+                crate::ui_benchmark::report(
+                    &format!("workspace/{column_count}/{inspector}"),
+                    &samples,
+                );
+                println!(
+                    "workspace selection {column_count} columns inspector={inspector}: CPU layout+tessellation p50={:.3} p95={:.3} ms",
+                    samples[samples.len() / 2],
+                    samples[samples.len() * 95 / 100]
+                );
             }
         }
     }
@@ -11377,36 +13676,79 @@ mod workspace_layout_tests {
         crate::scroll_response::install(&ctx);
         let mut app = Rustable::with_preferences(&ctx, Preferences::default());
         app.pending = None;
-        app.objects = (0..200).map(|i| Object {
-            name: format!("table_{i:04}"), kind: "table".into(), schema: None,
-            display_name: None, metadata_error: None, columns: Vec::new(), ddl: String::new(),
-        }).collect();
+        app.objects = (0..200)
+            .map(|i| Object {
+                name: format!("table_{i:04}"),
+                kind: "table".into(),
+                schema: None,
+                display_name: None,
+                metadata_error: None,
+                columns: Vec::new(),
+                ddl: String::new(),
+            })
+            .collect();
         let render = |app: &mut Rustable, events| {
-            let output = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 600.0))),
-                events, ..Default::default()
-            }, |ctx| app.sidebar(ctx));
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1440.0, 600.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.sidebar(ctx),
+            );
             let mut text = Vec::new();
-            for shape in output.shapes { text_positions(&shape.shape, &mut text); }
+            for shape in output.shapes {
+                text_positions(&shape.shape, &mut text);
+            }
             text
         };
         render(&mut app, vec![]);
         let visible = render(&mut app, vec![]);
         assert!(visible.iter().any(|(text, _)| text == "table_0000"));
         assert!(!visible.iter().any(|(text, _)| text == "table_0199"));
-        assert!(visible.iter().filter(|(text, _)| text.starts_with("table_")).count() < 30);
-        render(&mut app, vec![egui::Event::PointerMoved(egui::pos2(100.0, 300.0)),
-            egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point,
-                delta: egui::vec2(0.0, -10000.0), modifiers: egui::Modifiers::NONE }]);
+        assert!(
+            visible
+                .iter()
+                .filter(|(text, _)| text.starts_with("table_"))
+                .count()
+                < 30
+        );
+        render(
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(egui::pos2(100.0, 300.0)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -10000.0),
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
         // Let the wheel interpolation settle before checking the final viewport.
-        for _ in 0..90 { render(&mut app, vec![]); }
+        for _ in 0..90 {
+            render(&mut app, vec![]);
+        }
         let bottom = render(&mut app, vec![]);
-        let (_, last_y) = bottom.iter().find(|(text, _)| text == "table_0199").expect("last table reachable by scrolling");
+        let (_, last_y) = bottom
+            .iter()
+            .find(|(text, _)| text == "table_0199")
+            .expect("last table reachable by scrolling");
         let point = egui::pos2(100.0, last_y + 6.0);
-        render(&mut app, vec![egui::Event::PointerMoved(point), egui::Event::PointerButton {
-            pos: point, button: egui::PointerButton::Primary, pressed: true,
-            modifiers: egui::Modifiers::NONE,
-        }]);
+        render(
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(point),
+                egui::Event::PointerButton {
+                    pos: point,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
         assert_eq!(app.browse.table, "table_0199");
         app.pending = None;
         app.search = "table_0199".into();
@@ -11422,23 +13764,42 @@ mod workspace_layout_tests {
             let ctx = egui::Context::default();
             let mut app = Rustable::with_preferences(&ctx, Preferences::default());
             app.pending = None;
-            app.objects = (0..count).map(|i| Object {
-                name: format!("table_{i:04}"), kind: "table".into(), schema: None,
-                display_name: None, metadata_error: None, columns: Vec::new(), ddl: String::new(),
-            }).collect();
+            app.objects = (0..count)
+                .map(|i| Object {
+                    name: format!("table_{i:04}"),
+                    kind: "table".into(),
+                    schema: None,
+                    display_name: None,
+                    metadata_error: None,
+                    columns: Vec::new(),
+                    ddl: String::new(),
+                })
+                .collect();
             let mut times = Vec::new();
             for frame in 0..120 {
                 let start = std::time::Instant::now();
-                let output = ctx.run(egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 900.0))),
-                    time: Some(frame as f64 / 120.0), ..Default::default()
-                }, |ctx| app.sidebar(ctx));
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1440.0, 900.0),
+                        )),
+                        time: Some(frame as f64 / 120.0),
+                        ..Default::default()
+                    },
+                    |ctx| app.sidebar(ctx),
+                );
                 let _ = ctx.tessellate(output.shapes, output.pixels_per_point);
-                if frame >= 20 { times.push(start.elapsed().as_secs_f64() * 1000.0); }
+                if frame >= 20 {
+                    times.push(start.elapsed().as_secs_f64() * 1000.0);
+                }
             }
             times.sort_by(f64::total_cmp);
             crate::ui_benchmark::report(&format!("sidebar/{count}"), &times);
-            println!("sidebar {count} objects p50={:.3} p95={:.3} ms", times[50], times[95]);
+            println!(
+                "sidebar {count} objects p50={:.3} p95={:.3} ms",
+                times[50], times[95]
+            );
         }
     }
 
@@ -11453,27 +13814,57 @@ mod workspace_layout_tests {
         app.selected = Some(0);
         app.table = Arc::new(Grid {
             columns: (0..120).map(|c| format!("field_{c}")).collect(),
-            rows: vec![(0..120).map(|c| Value::Text(format!("value_{c}"))).collect()],
+            rows: vec![
+                (0..120)
+                    .map(|c| Value::Text(format!("value_{c}")))
+                    .collect(),
+            ],
             ..Default::default()
         });
         let render = |app: &mut Rustable, events| {
-            let output = ctx.run(egui::RawInput {
-                screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 600.0))),
-                events, ..Default::default()
-            }, |ctx| app.inspector(ctx));
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1440.0, 600.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.inspector(ctx),
+            );
             let mut text = Vec::new();
-            for shape in output.shapes { text_positions(&shape.shape, &mut text); }
+            for shape in output.shapes {
+                text_positions(&shape.shape, &mut text);
+            }
             text.into_iter().map(|(text, _)| text).collect::<Vec<_>>()
         };
         render(&mut app, vec![]);
         let initial = render(&mut app, vec![]);
         assert!(initial.iter().any(|text| text == "field_0"));
         assert!(!initial.iter().any(|text| text == "field_119"));
-        assert!(initial.iter().filter(|text| text.starts_with("field_")).count() < 25);
-        render(&mut app, vec![egui::Event::PointerMoved(egui::pos2(1350.0, 300.0)),
-            egui::Event::MouseWheel { unit:egui::MouseWheelUnit::Point, delta:egui::vec2(0.0,-10000.0), modifiers:egui::Modifiers::NONE }]);
+        assert!(
+            initial
+                .iter()
+                .filter(|text| text.starts_with("field_"))
+                .count()
+                < 25
+        );
+        render(
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(egui::pos2(1350.0, 300.0)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -10000.0),
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
         // Let the wheel interpolation settle before checking the final viewport.
-        for _ in 0..90 { render(&mut app, vec![]); }
+        for _ in 0..90 {
+            render(&mut app, vec![]);
+        }
         let bottom = render(&mut app, vec![]);
         assert!(bottom.iter().any(|text| text == "field_119"));
         assert!(bottom.iter().any(|text| text == "value_119"));
@@ -11491,12 +13882,32 @@ mod workspace_layout_tests {
         app.pending = None;
         app.safe = false;
         app.engine = "SQLite".into();
+        app.capabilities = db::ConnectorCapabilities::SQLITE;
         app.inspector = true;
         app.view = View::Data;
         app.browse.table = "people".into();
-        app.objects = vec![Object { name: "people".into(), kind: "table".into(), schema: None, display_name: None, metadata_error: None, columns: vec![], ddl: String::new() }];
-        app.columns = vec![Column { name: "name".into(), data_type: "text".into(), not_null: false, default: String::new(), pk: true, generated: false }];
-        app.table = Arc::new(Grid { columns: vec!["name".into()], rows: vec![vec![Value::Text("Alice".into())]], ..Default::default() });
+        app.objects = vec![Object {
+            name: "people".into(),
+            kind: "table".into(),
+            schema: None,
+            display_name: None,
+            metadata_error: None,
+            columns: vec![],
+            ddl: String::new(),
+        }];
+        app.columns = vec![Column {
+            name: "name".into(),
+            data_type: "text".into(),
+            not_null: false,
+            default: String::new(),
+            pk: true,
+            generated: false,
+        }];
+        app.table = Arc::new(Grid {
+            columns: vec!["name".into()],
+            rows: vec![vec![Value::Text("Alice".into())]],
+            ..Default::default()
+        });
         app.selected = Some(0);
         let frame = |app: &mut Rustable, events| {
             ctx.run(
@@ -11522,15 +13933,32 @@ mod workspace_layout_tests {
         }
         frame(&mut app, vec![]);
         let output = frame(&mut app, vec![]);
-        let pos = output.shapes.iter().find_map(|shape| text_pos(&shape.shape)).unwrap();
+        let pos = output
+            .shapes
+            .iter()
+            .find_map(|shape| text_pos(&shape.shape))
+            .unwrap();
         for pressed in [true, false] {
-            frame(&mut app, vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }]);
+            frame(
+                &mut app,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ],
+            );
         }
         frame(&mut app, vec![egui::Event::Text("Z".into())]);
         assert_eq!(app.edit.as_ref().unwrap().text, "ZAlice");
         assert!(app.changes.is_empty());
         assert!(app.finish_cell_edit());
-        assert!(matches!(&app.changes[0], Change::Cell { value: Value::Text(value), .. } if value == "ZAlice"));
+        assert!(
+            matches!(&app.changes[0], Change::Cell { value: Value::Text(value), .. } if value == "ZAlice")
+        );
     }
 
     #[test]
@@ -11586,15 +14014,33 @@ mod workspace_layout_tests {
             app.view = View::Query;
             app.tabs[0].sql = "SELECT 1".into();
             for state in 0..4 {
-                app.pending = if state == 1 || state == 2 { Some(Pending::Query(0)) } else { None };
-                if state == 2 { app.request_query_cancel(&ctx); }
-                let output = ctx.run(egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 760.0))),
-                    ..Default::default()
-                }, |ctx| { app.toolbar(ctx); app.workspace(ctx); });
+                app.pending = if state == 1 || state == 2 {
+                    Some(Pending::Query(0))
+                } else {
+                    None
+                };
+                if state == 2 {
+                    app.request_query_cancel(&ctx);
+                }
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 760.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        app.toolbar(ctx);
+                        app.workspace(ctx);
+                    },
+                );
                 let mut positions = Vec::new();
-                for clipped in output.shapes { text_positions(&clipped.shape, &mut positions); }
-                let count = |label: &str| positions.iter().filter(|(text, _)| text == label).count();
+                for clipped in output.shapes {
+                    text_positions(&clipped.shape, &mut positions);
+                }
+                let count =
+                    |label: &str| positions.iter().filter(|(text, _)| text == label).count();
                 assert_eq!(count("Cancel"), 0);
                 assert_eq!(count("Cancel query"), usize::from(state == 1));
                 assert_eq!(count("Cancelling…"), usize::from(state == 2));
@@ -11692,9 +14138,14 @@ mod workspace_layout_tests {
             for clipped in &output.shapes {
                 text_positions(&clipped.shape, &mut texts);
                 if let egui::Shape::Text(text) = &clipped.shape
-                    && text.galley.text() == "Export…" {
+                    && text.galley.text() == "Export…"
+                {
                     let right = text.pos.x + text.galley.size().x + 8.0;
-                    assert!(right <= clipped.clip_rect.right(), "Export button escaped panel: {right} > {}", clipped.clip_rect.right());
+                    assert!(
+                        right <= clipped.clip_rect.right(),
+                        "Export button escaped panel: {right} > {}",
+                        clipped.clip_rect.right()
+                    );
                 }
             }
             assert!(texts.iter().any(|(text, _)| text == "Export…"));
@@ -11708,7 +14159,11 @@ mod workspace_layout_tests {
         let mut app = Rustable::with_preferences(&ctx, Preferences::default());
         app.pending = None;
         app.view = View::Query;
-        app.tabs[0].grid = Arc::new(Grid { columns: vec!["id".into()], rows: vec![vec![Value::Integer(42)]], ..Default::default() });
+        app.tabs[0].grid = Arc::new(Grid {
+            columns: vec!["id".into()],
+            rows: vec![vec![Value::Integer(42)]],
+            ..Default::default()
+        });
         app.tabs[0].results = vec![Arc::default(), app.tabs[0].grid.clone()];
         app.tabs[0].result_index = 1;
         app.tabs[0].result_view = ResultView::Message;
@@ -11717,8 +14172,14 @@ mod workspace_layout_tests {
             egui::CentralPanel::default().show(ctx, |ui| app.query_result_message(ui));
         });
         let mut positions = Vec::new();
-        for clipped in output.shapes { text_positions(&clipped.shape, &mut positions); }
-        assert!(positions.iter().any(|(text, _)| text == "Statement 2 completed in 0.0 ms."));
+        for clipped in output.shapes {
+            text_positions(&clipped.shape, &mut positions);
+        }
+        assert!(
+            positions
+                .iter()
+                .any(|(text, _)| text == "Statement 2 completed in 0.0 ms.")
+        );
         assert!(positions.iter().any(|(text, _)| text == "1 row returned."));
         assert!(Arc::ptr_eq(&selected, &app.tabs[0].grid));
         assert_eq!(app.tabs[0].result_index, 1);
@@ -11730,7 +14191,9 @@ mod workspace_layout_tests {
         assert!(output.shapes.iter().any(|clipped| matches!(&clipped.shape,
             egui::Shape::Text(text) if text.galley.text() == "syntax error" && text.pos.x >= 22.0 && text.pos.y >= 20.0)));
         positions.clear();
-        for clipped in output.shapes { text_positions(&clipped.shape, &mut positions); }
+        for clipped in output.shapes {
+            text_positions(&clipped.shape, &mut positions);
+        }
         assert!(positions.iter().any(|(text, _)| text == "syntax error"));
         assert!(!positions.iter().any(|(text, _)| text.contains("completed")));
     }
@@ -11743,7 +14206,8 @@ mod workspace_layout_tests {
             app.pending = None;
             app.view = View::Data;
             app.prefs.activity_visible = false;
-            app.changes.push(Change::Cell { original_columns: None,
+            app.changes.push(Change::Cell {
+                original_columns: None,
                 table: "t".into(),
                 column: "name".into(),
                 original: vec![],
@@ -11766,8 +14230,8 @@ mod workspace_layout_tests {
                     .iter()
                     .filter_map(|shape| match &shape.shape {
                         egui::Shape::Text(text)
-                            if ["Data", "Import / Export"]
-                                .contains(&text.galley.text()) && text.pos.y > 500.0 =>
+                            if ["Data", "Import / Export"].contains(&text.galley.text())
+                                && text.pos.y > 500.0 =>
                         {
                             Some((
                                 text.galley.text().to_owned(),
@@ -11819,7 +14283,8 @@ mod workspace_layout_tests {
                 ..Default::default()
             });
             app.selected = Some(0);
-            app.changes.push(Change::Cell { original_columns: None,
+            app.changes.push(Change::Cell {
+                original_columns: None,
                 table: "t".into(),
                 column: "id".into(),
                 original: vec![Value::Integer(1)],
@@ -12008,14 +14473,24 @@ mod workspace_layout_tests {
         frame(&mut app);
         let before = frame(&mut app);
         app.pending = Some(Pending::Query(0));
-        for _ in 0..3 { assert_eq!(frame(&mut app), before, "starting a query must not shift the text"); }
+        for _ in 0..3 {
+            assert_eq!(
+                frame(&mut app),
+                before,
+                "starting a query must not shift the text"
+            );
+        }
         app.pending = None;
         app.tabs[0].results.push(Arc::new(Grid::default()));
-        for _ in 0..3 { assert_eq!(frame(&mut app), before, "results must not shift the text"); }
+        for _ in 0..3 {
+            assert_eq!(frame(&mut app), before, "results must not shift the text");
+        }
         app.error = Some("query failed".into());
         app.tabs[0].result_error = app.error.clone();
         app.tabs[0].result_view = ResultView::Message;
-        for _ in 0..3 { assert_eq!(frame(&mut app), before, "errors must not shift the text"); }
+        for _ in 0..3 {
+            assert_eq!(frame(&mut app), before, "errors must not shift the text");
+        }
         app.connections = false;
         for _ in 0..2 {
             let output = ctx.run(Default::default(), |ctx| {
@@ -12023,11 +14498,22 @@ mod workspace_layout_tests {
                 app.workspace_error_toast(ctx);
             });
             let mut texts = Vec::new();
-            for clipped in output.shapes { text_positions(&clipped.shape, &mut texts); }
-            assert_eq!(texts.iter().filter(|(text, _)| text == "query failed").count(), 1);
-            assert!(!texts.iter().any(|(text, _)| text == "Unable to complete action"));
+            for clipped in output.shapes {
+                text_positions(&clipped.shape, &mut texts);
+            }
+            assert_eq!(
+                texts
+                    .iter()
+                    .filter(|(text, _)| text == "query failed")
+                    .count(),
+                1
+            );
+            assert!(
+                !texts
+                    .iter()
+                    .any(|(text, _)| text == "Unable to complete action")
+            );
         }
-
     }
 
     #[test]
@@ -12147,9 +14633,26 @@ mod workspace_layout_tests {
         let clipped = bounded_log_text(&text);
         assert!(clipped.len() < 8250);
         assert!(clipped.ends_with("[log truncated]"));
-        assert!(activity_description(&Command::RefreshSchema, crate::sql::Dialect::Sqlite).is_none());
-        assert!(activity_description(&Command::SelectSchema("public".into()), crate::sql::Dialect::Postgres).is_none());
-        assert!(activity_description(&Command::Open(None), crate::sql::Dialect::Sqlite).is_none());
+        assert!(
+            activity_description(
+                &Command::RefreshSchema,
+                crate::sql::Dialect::Sqlite,
+                "SQLite"
+            )
+            .is_none()
+        );
+        assert!(
+            activity_description(
+                &Command::SelectSchema("public".into()),
+                crate::sql::Dialect::Postgres,
+                "PostgreSQL"
+            )
+            .is_none()
+        );
+        assert!(
+            activity_description(&Command::Open(None), crate::sql::Dialect::Sqlite, "SQLite")
+                .is_none()
+        );
         let ctx = egui::Context::default();
         let mut app = Rustable::with_preferences(&ctx, Preferences::default());
         for i in 0..300 {
@@ -12239,10 +14742,16 @@ mod review_recovery_tests {
             app.submit_changes(true);
             let mut output = None;
             for _ in 0..3 {
-                output = Some(ctx.run(egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 800.0))),
-                    ..Default::default()
-                }, |ctx| app.protection_confirmation(ctx)));
+                output = Some(ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 800.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ctx| app.protection_confirmation(ctx),
+                ));
             }
             let shapes = output.unwrap().shapes;
             let rect = |text| {
@@ -12259,7 +14768,6 @@ mod review_recovery_tests {
             assert!(rect("SQL preview").bottom() < save.top());
         }
     }
-
 }
 
 #[cfg(test)]
@@ -12349,7 +14857,10 @@ mod tab_lifecycle_tests {
         let ctx = egui::Context::default();
         let mut app = Rustable::with_preferences(&ctx, Preferences::default());
         app.pending = None;
-        app.tabs = vec![QueryTab::new("SELECT 'first';".into()), QueryTab::new("SELECT 'temporary';".into())];
+        app.tabs = vec![
+            QueryTab::new("SELECT 'first';".into()),
+            QueryTab::new("SELECT 'temporary';".into()),
+        ];
         app.close_tab(0);
         for _ in 0..25 {
             app.new_tab();
@@ -12370,7 +14881,10 @@ mod tab_lifecycle_tests {
     #[test]
     fn empty_first_editor_does_not_promote_a_temporary_tab() {
         let mut app = Rustable::with_preferences(&egui::Context::default(), Preferences::default());
-        app.tabs = vec![QueryTab::new(String::new()), QueryTab::new("SELECT 'temporary';".into())];
+        app.tabs = vec![
+            QueryTab::new(String::new()),
+            QueryTab::new("SELECT 'temporary';".into()),
+        ];
         let documents = app.recovery_documents();
         assert_eq!(documents.len(), 1);
         assert!(documents[0].sql.is_empty());
@@ -12457,7 +14971,8 @@ mod tab_lifecycle_tests {
         app.view = View::Data;
         app.edit = Some(CellEdit {
             bulk_rows: vec![],
-            bulk_changed: false, undo_initialized: false,
+            bulk_changed: false,
+            undo_initialized: false,
             insert_id: None,
             advance: 0,
             table: "customers".into(),
@@ -12621,7 +15136,8 @@ mod close_workspace_keyboard_tests {
         app.pending = Some(Pending::Query(0));
         assert!(command_w(&ctx, &mut app));
         app.pending = None;
-        app.changes.push(Change::Cell { original_columns: None,
+        app.changes.push(Change::Cell {
+            original_columns: None,
             table: "customers".into(),
             column: "name".into(),
             original: vec![],
@@ -12761,11 +15277,27 @@ mod csv_review_keyboard_tests {
                 let ctx = egui::Context::default();
                 let mut app = setup(&ctx);
                 app.engine = engine.into();
+                app.capabilities = match engine {
+                    "SQLite" => db::ConnectorCapabilities::SQLITE,
+                    "PostgreSQL" => db::ConnectorCapabilities::POSTGRES,
+                    "MySQL" | "MariaDB" => db::ConnectorCapabilities::MYSQL,
+                    _ => db::ConnectorCapabilities::default(),
+                };
                 app.safe = false;
-                let modifiers = egui::Modifiers { command:true, mac_cmd:true, ..Default::default() };
+                let modifiers = egui::Modifiers {
+                    command: true,
+                    mac_cmd: true,
+                    ..Default::default()
+                };
                 key(&ctx, &mut app, shortcut, modifiers);
-                assert!(app.csv_review.is_some(), "{engine} review remains available");
-                assert!(app.pending.is_none(), "{engine} must not dispatch an unsupported import");
+                assert!(
+                    app.csv_review.is_some(),
+                    "{engine} review remains available"
+                );
+                assert!(
+                    app.pending.is_none(),
+                    "{engine} must not dispatch an unsupported import"
+                );
             }
         }
     }
@@ -12773,49 +15305,107 @@ mod csv_review_keyboard_tests {
     #[ignore = "requires disposable MySQL/MariaDB fixture"]
     fn live_mysql_csv_review_imports_and_retains_failed_mapping() {
         use ::mysql::prelude::Queryable;
-        let port = std::env::var("RUSTABLE_MYSQL_TEST_PORT").unwrap().parse().unwrap();
-        assert!([43316,43317].contains(&port));
-        let config = crate::connection::MysqlConfig { host:"127.0.0.1".into(),port,
-            user:"rustable".into(),password:"rustable-test-only".into(),
-            database:"rustable_test".into(),tls:false,..Default::default() };
-        let mut observer = ::mysql::Conn::new(::mysql::OptsBuilder::default()
-            .ip_or_hostname(Some("127.0.0.1")).tcp_port(port).user(Some("rustable"))
-            .pass(Some("rustable-test-only")).db_name(Some("rustable_test"))).unwrap();
-        observer.query_drop("DROP TABLE IF EXISTS ui_csv_probe").unwrap();
-        observer.query_drop("CREATE TABLE ui_csv_probe(id INT PRIMARY KEY,label VARCHAR(40)) ENGINE=InnoDB").unwrap();
+        let port = std::env::var("RUSTABLE_MYSQL_TEST_PORT")
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!([43316, 43317].contains(&port));
+        let config = crate::connection::MysqlConfig {
+            host: "127.0.0.1".into(),
+            port,
+            user: "rustable".into(),
+            password: "rustable-test-only".into(),
+            database: "rustable_test".into(),
+            tls: false,
+            ..Default::default()
+        };
+        let mut observer = ::mysql::Conn::new(
+            ::mysql::OptsBuilder::default()
+                .ip_or_hostname(Some("127.0.0.1"))
+                .tcp_port(port)
+                .user(Some("rustable"))
+                .pass(Some("rustable-test-only"))
+                .db_name(Some("rustable_test")),
+        )
+        .unwrap();
+        observer
+            .query_drop("DROP TABLE IF EXISTS ui_csv_probe")
+            .unwrap();
+        observer
+            .query_drop(
+                "CREATE TABLE ui_csv_probe(id INT PRIMARY KEY,label VARCHAR(40)) ENGINE=InnoDB",
+            )
+            .unwrap();
         let ctx = egui::Context::default();
-        let mut app = Rustable::with_initial_connection(&ctx,Preferences::default(),Command::OpenMysql(config),None);
+        let mut app = Rustable::with_initial_connection(
+            &ctx,
+            Preferences::default(),
+            Command::OpenMysql(config),
+            None,
+        );
         wait_for_worker(&mut app);
         assert!(app.supports_csv_import());
-        assert!(matches!(app.engine.as_str(),"MySQL" | "MariaDB"));
+        assert!(matches!(app.engine.as_str(), "MySQL" | "MariaDB"));
         app.safe = false;
-        for (id,shortcut) in [(1,egui::Key::Enter),(2,egui::Key::S)] {
+        for (id, shortcut) in [(1, egui::Key::Enter), (2, egui::Key::S)] {
             let file = tempfile::NamedTempFile::new().unwrap();
-            std::fs::write(file.path(),format!("label,id\n日本,{id}\n")).unwrap();
-            app.dispatch(Command::PreviewCsv {path:file.path().into(),options:Default::default(),source:None},Pending::Export);
+            std::fs::write(file.path(), format!("label,id\n日本,{id}\n")).unwrap();
+            app.dispatch(
+                Command::PreviewCsv {
+                    path: file.path().into(),
+                    options: Default::default(),
+                    source: None,
+                },
+                Pending::Export,
+            );
             wait_for_worker(&mut app);
-            app.dispatch(Command::ImportTarget("ui_csv_probe".into()),Pending::ImportMetadata);
+            app.dispatch(
+                Command::ImportTarget("ui_csv_probe".into()),
+                Pending::ImportMetadata,
+            );
             wait_for_worker(&mut app);
-            assert_eq!(app.csv_mapping.schema.as_deref(),Some("rustable_test"));
-            assert_eq!(app.csv_mapping.destinations,vec![Some(1),Some(0)]);
+            assert_eq!(app.csv_mapping.schema.as_deref(), Some("rustable_test"));
+            assert_eq!(app.csv_mapping.destinations, vec![Some(1), Some(0)]);
             let preview = app.csv_preview.as_ref().unwrap();
             let request = db::csv_import::Request {
-                schema:app.csv_mapping.schema.clone(),source:preview.source.clone().unwrap(),
-                options:preview.options,table:app.csv_mapping.table.clone(),columns:app.csv_mapping.columns.clone(),
-                destinations:app.csv_mapping.destinations.clone(),empty_as_null:false,postgres_inserts:false,
+                schema: app.csv_mapping.schema.clone(),
+                source: preview.source.clone().unwrap(),
+                options: preview.options,
+                table: app.csv_mapping.table.clone(),
+                columns: app.csv_mapping.columns.clone(),
+                destinations: app.csv_mapping.destinations.clone(),
+                empty_as_null: false,
+                postgres_inserts: false,
             };
-            let sample = crate::review_sql::readable_dialect(&request.mysql_sql().unwrap(),
-                &request.values(&preview.rows[0]),app.session_dialect.unwrap());
+            let sample = crate::review_sql::readable_dialect(
+                &request.mysql_sql().unwrap(),
+                &request.values(&preview.rows[0]),
+                app.session_dialect.unwrap(),
+            );
             assert!(sample.contains("`rustable_test`.`ui_csv_probe`"));
             assert!(sample.contains("日本"));
-            let review = (request,vec![sample]);
+            let review = (request, vec![sample]);
             app.csv_review = Some(review.clone());
-            key(&ctx,&mut app,shortcut,egui::Modifiers {command:true,mac_cmd:true,..Default::default()});
+            key(
+                &ctx,
+                &mut app,
+                shortcut,
+                egui::Modifiers {
+                    command: true,
+                    mac_cmd: true,
+                    ..Default::default()
+                },
+            );
             wait_for_worker(&mut app);
-            assert!(app.error.is_none(),"{:?}",app.error);
+            assert!(app.error.is_none(), "{:?}", app.error);
             assert!(app.csv_review.is_none());
             assert!(app.csv_preview.is_none());
-            assert_eq!(observer.query_first::<u64,_>("SELECT COUNT(*) FROM ui_csv_probe").unwrap(),Some(id));
+            assert_eq!(
+                observer
+                    .query_first::<u64, _>("SELECT COUNT(*) FROM ui_csv_probe")
+                    .unwrap(),
+                Some(id)
+            );
             // Retrying the same snapshot causes a PK conflict; keep it reviewable.
             app.csv_review = Some(review);
             app.commit_csv_import();
@@ -12824,7 +15414,12 @@ mod csv_review_keyboard_tests {
             assert!(error.contains("1062 (23000)"), "{error}");
             assert!(!error.contains("MySqlError"), "{error}");
             assert!(app.csv_review.is_some());
-            assert_eq!(observer.query_first::<u64,_>("SELECT COUNT(*) FROM ui_csv_probe").unwrap(),Some(id));
+            assert_eq!(
+                observer
+                    .query_first::<u64, _>("SELECT COUNT(*) FROM ui_csv_probe")
+                    .unwrap(),
+                Some(id)
+            );
             app.csv_review = None;
             app.error = None;
         }
@@ -12874,10 +15469,17 @@ mod refresh_shortcut_tests {
     #[test]
     fn activity_shortcut_does_not_consume_copy_on_windows_or_linux() {
         let ctx = egui::Context::default();
-        for os in [egui::os::OperatingSystem::Windows, egui::os::OperatingSystem::Nix] {
+        for os in [
+            egui::os::OperatingSystem::Windows,
+            egui::os::OperatingSystem::Nix,
+        ] {
             ctx.set_os(os);
             let shortcut = activity_shortcut_modifiers(&ctx);
-            let copy = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
+            let copy = egui::Modifiers {
+                ctrl: true,
+                command: true,
+                ..Default::default()
+            };
             for alt in [false, true] {
                 let modifiers = egui::Modifiers { alt, ..copy };
                 let _ = ctx.run(
@@ -12958,7 +15560,10 @@ mod session_window_tests {
         let ctx = egui::Context::default();
         let mut app = Rustable::with_launcher_preferences(&ctx, Preferences::default());
         let mut file = QueryTab::new(String::new());
-        file.saved(PathBuf::from("/tmp/recovery-empty-file.sql"), "SELECT 1;".into());
+        file.saved(
+            PathBuf::from("/tmp/recovery-empty-file.sql"),
+            "SELECT 1;".into(),
+        );
         app.tabs = vec![file, QueryTab::new("SELECT 42;".into())];
         let documents = app.recovery_documents();
         assert_eq!(documents.len(), 1);
@@ -12968,7 +15573,10 @@ mod session_window_tests {
         root.save_with_window_documents(&mut storage, documents);
         let mut prefs: Preferences = eframe::get_value(&storage, "workspace").unwrap();
         // Migrate older snapshots containing several editors for the same connection.
-        prefs.window_documents.push(QueryDocument { sql: "SELECT 99;".into(), ..Default::default() });
+        prefs.window_documents.push(QueryDocument {
+            sql: "SELECT 99;".into(),
+            ..Default::default()
+        });
         let restored = Rustable::with_launcher_preferences(&ctx, prefs);
         assert_eq!(restored.window_recovery.len(), 1);
         assert!(restored.window_recovery[0].sql.is_empty());
@@ -13119,7 +15727,14 @@ mod session_window_tests {
         child.prefs.favorites.push("SELECT 'favorite'".into());
         child.prefs.redis_browser.tree = false;
         child.prefs.redis_browser.separator = "/".into();
-        child.prefs.redis_browser.snippets.push(crate::redis_preferences::Snippet {name:"Profile".into(),command:"GET profile".into()});
+        child
+            .prefs
+            .redis_browser
+            .snippets
+            .push(crate::redis_preferences::Snippet {
+                name: "Profile".into(),
+                command: "GET profile".into(),
+            });
         child.prefs.history.insert(0, "SELECT 'latest'".into());
         child.shared_preferences_dirty = true;
         assert!(root.merge_window_preferences(&mut child));
@@ -13182,12 +15797,21 @@ mod session_window_tests {
         let mut root = Rustable::with_launcher_preferences(&ctx, Preferences::default());
         let request = |id| WindowRequest {
             recover_sql: false,
-            identity: Some(ProfileIdentity { id: crate::connection_profiles::ProfileId(id), name: "Test".into(), environment: "Local".into(), color: [0; 3] }),
-            title: "Test".into(), connection: WindowConnection::Demo,
+            identity: Some(ProfileIdentity {
+                id: crate::connection_profiles::ProfileId(id),
+                name: "Test".into(),
+                environment: "Local".into(),
+                color: [0; 3],
+            }),
+            title: "Test".into(),
+            connection: WindowConnection::Demo,
         };
         let mut child = root.new_window(&ctx, request(42));
         wait(&mut child);
-        child.tabs = vec![QueryTab::new("SELECT 'unsent'".into()), QueryTab::new("SELECT 'second'".into())];
+        child.tabs = vec![
+            QueryTab::new("SELECT 'unsent'".into()),
+            QueryTab::new("SELECT 'second'".into()),
+        ];
         let mut live_storage = Storage::default();
         root.save_with_window_documents(&mut live_storage, child.recovery_documents());
         let live_prefs = eframe::get_value(&live_storage, "workspace").unwrap();
@@ -13302,6 +15926,7 @@ mod schema_display_tests {
         let ctx = egui::Context::default();
         let mut app = Rustable::with_launcher_preferences(&ctx, Preferences::default());
         app.engine = "SQLite".into();
+        app.capabilities = db::ConnectorCapabilities::SQLITE;
         app.safe = false;
         app.browse.table = "customers".into();
         app.objects.push(db::Object {
@@ -13539,16 +16164,89 @@ mod schema_display_tests {
         }];
         for engine in ["SQLite", "PostgreSQL"] {
             app.engine = engine.into();
+            app.capabilities = match engine {
+                "SQLite" => db::ConnectorCapabilities::SQLITE,
+                "PostgreSQL" => db::ConnectorCapabilities::POSTGRES,
+                "MySQL" | "MariaDB" => db::ConnectorCapabilities::MYSQL,
+                _ => db::ConnectorCapabilities::default(),
+            };
             assert!(app.supports_schema_changes());
             app.objects[0].kind = "view".into();
             assert!(!app.supports_schema_changes());
             app.objects[0].kind = "table".into();
         }
         app.engine = "Unimplemented".into();
+        app.capabilities = db::ConnectorCapabilities::default();
         assert!(!app.supports_schema_changes());
         app.engine = "PostgreSQL".into();
+        app.capabilities = db::ConnectorCapabilities::POSTGRES;
         app.objects.clear();
         assert!(!app.supports_schema_changes());
+    }
+
+    #[test]
+    fn separate_staged_kinds_gate_incompatible_actions_without_affecting_other_engines() {
+        let ctx = egui::Context::default();
+        let mut app = Rustable::with_launcher_preferences(&ctx, Preferences::default());
+        for engine in ["DuckDB", "SQL Server"] {
+            app.changes.clear();
+            app.engine = engine.into();
+            app.capabilities = db::ConnectorCapabilities::SQLITE;
+            app.browse.table = "items".into();
+            app.columns = vec![Column {
+                name: "id".into(),
+                data_type: "INTEGER".into(),
+                not_null: true,
+                default: String::new(),
+                pk: true,
+                generated: false,
+            }];
+            app.objects = vec![Object {
+                name: "items".into(),
+                schema: None,
+                display_name: None,
+                metadata_error: None,
+                kind: "table".into(),
+                ddl: String::new(),
+                columns: app.columns.clone(),
+            }];
+            assert!(
+                app.supports_schema_changes()
+                    && app.supports_index_changes()
+                    && app.supports_data_changes()
+            );
+            app.changes = vec![Change::CreateIndex {
+                table: "items".into(),
+                name: "idx".into(),
+                columns: vec![("id".into(), false)],
+                unique: false,
+            }];
+            assert!(app.supports_index_changes());
+            assert!(!app.supports_schema_changes());
+            assert!(!app.supports_data_changes());
+            app.changes = vec![Change::RenameColumn {
+                table: "items".into(),
+                from: "id".into(),
+                to: "key".into(),
+            }];
+            assert!(app.supports_schema_changes());
+            assert!(!app.supports_index_changes());
+            assert!(!app.supports_data_changes());
+            app.changes = vec![Change::InsertRow {
+                id: 1,
+                table: "items".into(),
+                fields: vec![],
+            }];
+            assert!(app.supports_data_changes());
+            assert!(!app.supports_schema_changes());
+            assert!(!app.supports_index_changes());
+        }
+        app.engine = "PostgreSQL".into();
+        assert!(
+            app.supports_schema_changes()
+                && app.supports_index_changes()
+                && app.supports_data_changes()
+        );
     }
 
     #[test]
@@ -13633,7 +16331,8 @@ mod bracket_tab_navigation_tests {
         let (_ctx, mut app) = fixture();
         app.edit = Some(CellEdit {
             bulk_rows: Vec::new(),
-            bulk_changed: false, undo_initialized: false,
+            bulk_changed: false,
+            undo_initialized: false,
             insert_id: None,
             advance: 0,
             table: "table".into(),
@@ -13758,13 +16457,23 @@ mod result_pin_tests {
         app.table = Arc::new(Grid {
             columns: vec!["id".into()],
             rows: vec![vec![Value::Integer(1)]; db::PAGE_SIZE],
-            truncated: true, ..Default::default()
+            truncated: true,
+            ..Default::default()
         });
         app.edit = Some(CellEdit {
-            bulk_rows: Vec::new(), bulk_changed: false, undo_initialized: false, insert_id: None, advance: 0,
-            table: "customers".into(), row: vec![Value::Integer(1)],
-            original_value: Value::Integer(1), column: "id".into(),
-            text: "invalid".into(), kind: 1, focus: false, inspector: false,
+            bulk_rows: Vec::new(),
+            bulk_changed: false,
+            undo_initialized: false,
+            insert_id: None,
+            advance: 0,
+            table: "customers".into(),
+            row: vec![Value::Integer(1)],
+            original_value: Value::Integer(1),
+            column: "id".into(),
+            text: "invalid".into(),
+            kind: 1,
+            focus: false,
+            inspector: false,
         });
         let grid = app.table.clone();
         for next in [true, false] {
@@ -13785,7 +16494,10 @@ mod result_pin_tests {
         assert!(matches!(app.pending, Some(Pending::Table)));
         wait(&mut app);
         app.change_table_page(false);
-        assert!(app.pending.is_none(), "previous at the first page is a no-op");
+        assert!(
+            app.pending.is_none(),
+            "previous at the first page is a no-op"
+        );
     }
     #[test]
     fn removing_last_filter_clears_results_and_closes_filter_bar() {
@@ -13819,7 +16531,8 @@ mod result_pin_tests {
         child.prefs.pane_sizes.query_editor = Some(330.0);
         child.shared_preferences_dirty = true;
         assert!(root.merge_window_preferences(&mut child));
-        let restored: Preferences = serde_json::from_str(&serde_json::to_string(&root.prefs).unwrap()).unwrap();
+        let restored: Preferences =
+            serde_json::from_str(&serde_json::to_string(&root.prefs).unwrap()).unwrap();
         assert!(restored.activity_visible);
         assert_eq!(restored.pane_sizes.activity, Some(245.0));
         assert_eq!(restored.pane_sizes.query_editor, Some(330.0));
@@ -13841,14 +16554,27 @@ mod result_pin_tests {
         app.filter_column = "email".into();
         app.filter = "draft filter".into();
         app.edit = Some(CellEdit {
-            bulk_rows: Vec::new(), bulk_changed: false, undo_initialized: false, insert_id: None, advance: 0,
-            table: "customers".into(), row: vec![Value::Integer(1)],
-            original_value: Value::Integer(1), column: "id".into(),
-            text: "not an integer".into(), kind: 1, focus: false, inspector: false,
+            bulk_rows: Vec::new(),
+            bulk_changed: false,
+            undo_initialized: false,
+            insert_id: None,
+            advance: 0,
+            table: "customers".into(),
+            row: vec![Value::Integer(1)],
+            original_value: Value::Integer(1),
+            column: "id".into(),
+            text: "not an integer".into(),
+            kind: 1,
+            focus: false,
+            inspector: false,
         });
         let grid = app.table.clone();
         for clear in [false, true] {
-            app.apply_filter_rules(if clear { Vec::new() } else { vec![db::filters::Filter::new("email".into())] });
+            app.apply_filter_rules(if clear {
+                Vec::new()
+            } else {
+                vec![db::filters::Filter::new("email".into())]
+            });
             assert_eq!(app.browse.offset, 500);
             assert_eq!(app.browse.filter_column.as_deref(), Some("name"));
             assert_eq!(app.browse.filter, "applied");
@@ -13878,14 +16604,26 @@ mod result_pin_tests {
         app.browse.filter = "applied".into();
         app.filter = "draft".into();
         let frame = |app: &mut Rustable| {
-            let _ = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
-                events: vec![egui::Event::Key {
-                    key: egui::Key::F, physical_key: None, pressed: true,
-                    repeat: false, modifiers: egui::Modifiers::COMMAND,
-                }],
-                ..Default::default()
-            }, |ctx| { app.workspace_shortcuts(ctx); app.workspace(ctx); });
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 800.0),
+                    )),
+                    events: vec![egui::Event::Key {
+                        key: egui::Key::F,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::COMMAND,
+                    }],
+                    ..Default::default()
+                },
+                |ctx| {
+                    app.workspace_shortcuts(ctx);
+                    app.workspace(ctx);
+                },
+            );
         };
         // A dialog owns Cmd+F even on its first frame.
         app.history = true;
@@ -13907,45 +16645,82 @@ mod result_pin_tests {
         for query in [false, true] {
             for pos in [egui::pos2(200.0, 250.0), egui::pos2(580.0, 50.0)] {
                 let ctx = egui::Context::default();
-                let mut app = Rustable::with_optional_connection(&ctx, Preferences::default(), None, None);
+                let mut app =
+                    Rustable::with_optional_connection(&ctx, Preferences::default(), None, None);
                 app.connections = false;
                 app.view = if query { View::Query } else { View::Data };
                 app.tabs[0].focus_editor = false;
                 let grid = Arc::new(Grid {
                     columns: vec!["id".into(), "name".into()],
-                    rows: (0..3).map(|n| vec![Value::Integer(n), Value::Text(format!("Item {n}"))]).collect(),
+                    rows: (0..3)
+                        .map(|n| vec![Value::Integer(n), Value::Text(format!("Item {n}"))])
+                        .collect(),
                     ..Default::default()
                 });
                 app.table = grid.clone();
                 app.tabs[0].grid = grid;
                 let frame = |app: &mut Rustable, events| {
-                    ctx.run(egui::RawInput {
-                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0))),
-                        events, ..Default::default()
-                    }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui)); })
+                    ctx.run(
+                        egui::RawInput {
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(600.0, 400.0),
+                            )),
+                            events,
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui));
+                        },
+                    )
                 };
                 frame(&mut app, vec![]);
                 app.selected = app.row_selection.click(1, false, false, None);
                 app.row_selection.cell_columns = Some((1, 1));
                 for pressed in [true, false] {
-                    frame(&mut app, vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton {
-                        pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
-                    }]);
+                    frame(
+                        &mut app,
+                        vec![
+                            egui::Event::PointerMoved(pos),
+                            egui::Event::PointerButton {
+                                pos,
+                                button: egui::PointerButton::Primary,
+                                pressed,
+                                modifiers: egui::Modifiers::NONE,
+                            },
+                        ],
+                    );
                 }
                 if pos.y < 100.0 {
-                    assert_eq!(app.selected, Some(0), "row tail selects its row, query={query}");
-                    assert_eq!(app.row_selection.rows.iter().copied().collect::<Vec<_>>(), vec![0]);
+                    assert_eq!(
+                        app.selected,
+                        Some(0),
+                        "row tail selects its row, query={query}"
+                    );
+                    assert_eq!(
+                        app.row_selection.rows.iter().copied().collect::<Vec<_>>(),
+                        vec![0]
+                    );
                 } else {
                     assert_eq!(app.selected, None, "space below rows clears, query={query}");
                     assert!(app.row_selection.rows.is_empty());
                 }
                 assert_eq!(app.row_selection.cell_columns, None);
-                frame(&mut app, vec![egui::Event::Key {
-                    key: egui::Key::A, physical_key: None, pressed: true, repeat: false,
-                    modifiers: egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND,
-                }]);
+                frame(
+                    &mut app,
+                    vec![egui::Event::Key {
+                        key: egui::Key::A,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND,
+                    }],
+                );
                 assert_eq!(app.row_selection.rows.len(), 3);
-                assert_eq!(app.row_selection.cell_columns, None, "Select All includes every column");
+                assert_eq!(
+                    app.row_selection.cell_columns, None,
+                    "Select All includes every column"
+                );
             }
         }
     }
@@ -13962,39 +16737,77 @@ mod result_pin_tests {
             ..Default::default()
         });
         let frame = |app: &mut Rustable, events| {
-            let _ = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0))),
-                events, ..Default::default()
-            }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui)); });
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(600.0, 400.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui));
+                },
+            );
         };
         frame(&mut app, vec![]);
         assert!(ctx.memory(|m| m.focused().is_none()));
-        frame(&mut app, vec![egui::Event::Key {
-            key: egui::Key::A, physical_key: None, pressed: true, repeat: false,
-            modifiers: egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND,
-        }]);
+        frame(
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND,
+            }],
+        );
         assert_eq!(app.row_selection.rows.len(), 3);
         app.row_selection.clear();
         app.selected = None;
         let field = egui::Id::new("selection-test-filter");
         let mut text = String::from("filter text");
         for key in [false, true] {
-            let _ = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0))),
-                events: if key { vec![egui::Event::Key {
-                    key: egui::Key::A, physical_key: None, pressed: true, repeat: false,
-                    modifiers: egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND,
-                }] } else { vec![] },
-                ..Default::default()
-            }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| {
-                let response = ui.add(TextEdit::singleline(&mut text).id(field));
-                if !key { response.request_focus(); }
-                app.data_grid(ui);
-            }); });
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(600.0, 400.0),
+                    )),
+                    events: if key {
+                        vec![egui::Event::Key {
+                            key: egui::Key::A,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND,
+                        }]
+                    } else {
+                        vec![]
+                    },
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let response = ui.add(TextEdit::singleline(&mut text).id(field));
+                        if !key {
+                            response.request_focus();
+                        }
+                        app.data_grid(ui);
+                    });
+                },
+            );
         }
-        assert!(app.row_selection.rows.is_empty(), "focused text field owns Cmd+A");
+        assert!(
+            app.row_selection.rows.is_empty(),
+            "focused text field owns Cmd+A"
+        );
         let state = TextEdit::load_state(&ctx, field).unwrap();
-        assert_eq!(state.cursor.char_range().unwrap().as_sorted_char_range(), 0..text.len());
+        assert_eq!(
+            state.cursor.char_range().unwrap().as_sorted_char_range(),
+            0..text.len()
+        );
     }
 
     #[test]
@@ -14005,18 +16818,35 @@ mod result_pin_tests {
         app.show_query();
         app.tabs[0].focus_editor = false;
         app.tabs[0].grid = Arc::new(Grid {
-            columns: vec!["answer".into()], rows: vec![vec![Value::Integer(42)]],
+            columns: vec!["answer".into()],
+            rows: vec![vec![Value::Integer(42)]],
             ..Default::default()
         });
         app.tabs[0].results = vec![app.tabs[0].grid.clone()];
         let frame = |app: &mut Rustable, key: Option<(egui::Key, egui::Modifiers)>| {
-            let _ = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
-                events: key.map(|(key, modifiers)| egui::Event::Key {
-                    key, physical_key: None, pressed: true, repeat: false, modifiers,
-                }).into_iter().collect(),
-                ..Default::default()
-            }, |ctx| { app.workspace_shortcuts(ctx); app.workspace(ctx); });
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 800.0),
+                    )),
+                    events: key
+                        .map(|(key, modifiers)| egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers,
+                        })
+                        .into_iter()
+                        .collect(),
+                    ..Default::default()
+                },
+                |ctx| {
+                    app.workspace_shortcuts(ctx);
+                    app.workspace(ctx);
+                },
+            );
         };
         frame(&mut app, None);
         let grid_id = app.tabs[0].result_grid_focus.expect("result grid rendered");
@@ -14058,7 +16888,10 @@ mod result_pin_tests {
         app.run_query(true);
         wait(&mut app);
         assert!(app.tabs[0].result_error.is_some());
-        assert_eq!(app.tabs[0].pins.items[0].grid.rows[0][0], Value::Integer(42));
+        assert_eq!(
+            app.tabs[0].pins.items[0].grid.rows[0][0],
+            Value::Integer(42)
+        );
         // Viewing an older snapshot must not claim the latest query failed.
         app.tabs[0].selected_pin = Some(0);
         app.tabs[0].grid = original.clone();
@@ -14066,13 +16899,25 @@ mod result_pin_tests {
             egui::CentralPanel::default().show(ctx, |ui| app.query_result_message(ui));
         });
         fn has(shape: &egui::Shape, needle: &str) -> bool {
-            match shape { egui::Shape::Text(text) => text.galley.text().contains(needle), egui::Shape::Vec(shapes) => shapes.iter().any(|s| has(s, needle)), _ => false }
+            match shape {
+                egui::Shape::Text(text) => text.galley.text().contains(needle),
+                egui::Shape::Vec(shapes) => shapes.iter().any(|s| has(s, needle)),
+                _ => false,
+            }
         }
-        assert!(output.shapes.iter().any(|s| has(&s.shape,"Statement 1 completed")));
-        assert!(!output.shapes.iter().any(|s| has(&s.shape,"missing_table")));
+        assert!(
+            output
+                .shapes
+                .iter()
+                .any(|s| has(&s.shape, "Statement 1 completed"))
+        );
+        assert!(!output.shapes.iter().any(|s| has(&s.shape, "missing_table")));
         drop(original);
         app.close_tab(0);
-        assert!(weak.upgrade().is_none(), "closing last editor retained snapshot");
+        assert!(
+            weak.upgrade().is_none(),
+            "closing last editor retained snapshot"
+        );
         assert!(app.tabs[0].pins.items.is_empty());
     }
     #[test]
@@ -14101,10 +16946,19 @@ mod result_pin_tests {
 mod dialog_shortcut_tests {
     use super::*;
     fn key(ctx: &egui::Context, app: &mut Rustable, key: egui::Key, modifiers: egui::Modifiers) {
-        let _ = ctx.run(egui::RawInput {
-            events: vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }],
-            ..Default::default()
-        }, |ctx| app.workspace_shortcuts(ctx));
+        let _ = ctx.run(
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }],
+                ..Default::default()
+            },
+            |ctx| app.workspace_shortcuts(ctx),
+        );
     }
     #[test]
     fn dialogs_block_workspace_commands_on_their_first_frame() {
@@ -14141,8 +16995,14 @@ mod dialog_shortcut_tests {
                 (egui::Key::R, egui::Modifiers::COMMAND),
                 (egui::Key::T, egui::Modifiers::COMMAND),
                 (egui::Key::W, egui::Modifiers::COMMAND),
-                (egui::Key::Enter, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT),
-                (egui::Key::Backspace, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT),
+                (
+                    egui::Key::Enter,
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                ),
+                (
+                    egui::Key::Backspace,
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                ),
                 (egui::Key::F, egui::Modifiers::COMMAND),
             ] {
                 key(&ctx, &mut app, key_code, modifiers);
@@ -14164,16 +17024,37 @@ mod dialog_shortcut_tests {
         app.show_query();
         app.tabs[0].sql = "select 1;".into();
         let frame = |app: &mut Rustable, events| {
-            let _ = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
-                events, ..Default::default()
-            }, |ctx| { app.workspace_shortcuts(ctx); app.workspace(ctx); });
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1200.0, 800.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    app.workspace_shortcuts(ctx);
+                    app.workspace(ctx);
+                },
+            );
         };
         frame(&mut app, vec![]);
         frame(&mut app, vec![]);
         app.review = Some(ChangePlan::default());
-        frame(&mut app, vec![egui::Event::Text("should not appear".into()),
-            egui::Event::Key { key: egui::Key::I, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND }]);
+        frame(
+            &mut app,
+            vec![
+                egui::Event::Text("should not appear".into()),
+                egui::Event::Key {
+                    key: egui::Key::I,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::COMMAND,
+                },
+            ],
+        );
         assert_eq!(app.tabs[0].sql, "select 1;");
         assert!(!app.tabs[0].formatter.busy());
         assert!(app.pending.is_none());
@@ -14185,7 +17066,13 @@ mod dialog_shortcut_tests {
         app.pending = None;
         app.connections = false;
         app.safe = true;
-        app.changes.push(Change::Cell { original_columns: None, table: "customers".into(), original: vec![Value::Integer(1)], column: "name".into(), value: Value::Text("pending".into()) });
+        app.changes.push(Change::Cell {
+            original_columns: None,
+            table: "customers".into(),
+            original: vec![Value::Integer(1)],
+            column: "name".into(),
+            value: Value::Text("pending".into()),
+        });
         app.review = Some(ChangePlan::default());
         key(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::COMMAND);
         assert!(app.error.as_deref().unwrap().contains("Safe mode"));
@@ -14201,19 +17088,24 @@ mod dialog_shortcut_tests {
 mod transaction_window_tests {
     use super::*;
 
-
     #[test]
     #[ignore = "requires opt-in disposable local PostgreSQL QA fixture"]
     fn disconnected_transaction_allows_recovery_without_claiming_commit_or_rollback() {
         assert_eq!(std::env::var("RUSTABLE_POSTGRES_QA").as_deref(), Ok("1"));
         let ctx = egui::Context::default();
         let config = crate::connection::PostgresConfig {
-            host: "127.0.0.1".into(), port: 54329, database: "rustable_qa".into(),
-            password: "rustable_qa_only".into(), tls: crate::connection::PostgresTlsMode::Disable, ..Default::default()
+            host: "127.0.0.1".into(),
+            port: 54329,
+            database: "rustable_qa".into(),
+            password: "rustable_qa_only".into(),
+            tls: crate::connection::PostgresTlsMode::Disable,
+            ..Default::default()
         };
         let mut observer = ::postgres::Client::connect(
             "host=127.0.0.1 port=54329 dbname=rustable_qa user=postgres password=rustable_qa_only",
-            ::postgres::NoTls).unwrap();
+            ::postgres::NoTls,
+        )
+        .unwrap();
         fn settle(app: &mut Rustable) {
             let deadline = Instant::now() + std::time::Duration::from_secs(5);
             while app.pending.is_some() {
@@ -14222,31 +17114,80 @@ mod transaction_window_tests {
                 std::thread::sleep(std::time::Duration::from_millis(2));
             }
         }
-        let mut app = Rustable::with_initial_connection(&ctx, Preferences::default(),
-            Command::OpenPostgres(config.clone()), None);
+        let mut app = Rustable::with_initial_connection(
+            &ctx,
+            Preferences::default(),
+            Command::OpenPostgres(config.clone()),
+            None,
+        );
         settle(&mut app);
-        for start in ["BEGIN; SELECT pg_backend_pid();", "SELECT pg_backend_pid();"] {
-            app.dispatch(Command::Query { sql: start.into(), safe: false }, Pending::Query(0));
+        for start in [
+            "BEGIN; SELECT pg_backend_pid();",
+            "SELECT pg_backend_pid();",
+        ] {
+            app.dispatch(
+                Command::Query {
+                    sql: start.into(),
+                    safe: false,
+                },
+                Pending::Query(0),
+            );
             settle(&mut app);
-            assert!(app.tabs[0].result_error.is_none(), "{:?}", app.tabs[0].result_error);
-            let Value::Integer(pid) = app.tabs[0].results.last().unwrap().rows[0][0] else { panic!("expected backend PID") };
-            let killed: bool = observer.query_one("SELECT pg_terminate_backend($1)", &[&(pid as i32)])
-                .unwrap().get(0);
+            assert!(
+                app.tabs[0].result_error.is_none(),
+                "{:?}",
+                app.tabs[0].result_error
+            );
+            let Value::Integer(pid) = app.tabs[0].results.last().unwrap().rows[0][0] else {
+                panic!("expected backend PID")
+            };
+            let killed: bool = observer
+                .query_one("SELECT pg_terminate_backend($1)", &[&(pid as i32)])
+                .unwrap()
+                .get(0);
             assert!(killed);
-            app.dispatch(Command::Query { sql: "SELECT 1".into(), safe: false }, Pending::Query(0));
+            app.dispatch(
+                Command::Query {
+                    sql: "SELECT 1".into(),
+                    safe: false,
+                },
+                Pending::Query(0),
+            );
             settle(&mut app);
             assert!(app.tabs[0].result_error.is_some());
-            assert_eq!(app.worker.transaction_state(), db::TransactionState::Disconnected);
-            assert!(app.worker.transaction_state().label().contains("VERIFY WRITES"));
-            assert!(!app.close_blocked(), "a dead connection cannot accept ROLLBACK");
+            assert_eq!(
+                app.worker.transaction_state(),
+                db::TransactionState::Disconnected
+            );
+            assert!(
+                app.worker
+                    .transaction_state()
+                    .label()
+                    .contains("VERIFY WRITES")
+            );
+            assert!(
+                !app.close_blocked(),
+                "a dead connection cannot accept ROLLBACK"
+            );
             // Local pending edits still prevent replacement, even on a dead socket.
-            app.changes.push(Change::Cell { original_columns: None, table: "t".into(), original: vec![Value::Integer(1)],
-                column: "id".into(), value: Value::Integer(2) });
+            app.changes.push(Change::Cell {
+                original_columns: None,
+                table: "t".into(),
+                original: vec![Value::Integer(1)],
+                column: "id".into(),
+                value: Value::Integer(2),
+            });
             assert!(app.close_blocked());
-            app.dispatch(Command::OpenPostgres(config.clone()), Pending::Connect(None));
+            app.dispatch(
+                Command::OpenPostgres(config.clone()),
+                Pending::Connect(None),
+            );
             assert!(app.pending.is_none());
             app.changes.clear();
-            app.dispatch(Command::OpenPostgres(config.clone()), Pending::Connect(None));
+            app.dispatch(
+                Command::OpenPostgres(config.clone()),
+                Pending::Connect(None),
+            );
             settle(&mut app);
             assert_eq!(app.worker.transaction_state(), db::TransactionState::Idle);
             assert_eq!(app.engine, "PostgreSQL");
@@ -14257,10 +17198,16 @@ mod transaction_window_tests {
     fn sqlite_transaction_survives_runs_errors_and_cancel_until_explicit_finish() {
         let file = tempfile::NamedTempFile::new().unwrap();
         let observer = rusqlite::Connection::open(file.path()).unwrap();
-        observer.execute_batch("CREATE TABLE t(id INTEGER PRIMARY KEY)").unwrap();
+        observer
+            .execute_batch("CREATE TABLE t(id INTEGER PRIMARY KEY)")
+            .unwrap();
         let ctx = egui::Context::default();
-        let mut app = Rustable::with_initial_connection(&ctx, Preferences::default(),
-            Command::Open(Some(file.path().into())), None);
+        let mut app = Rustable::with_initial_connection(
+            &ctx,
+            Preferences::default(),
+            Command::Open(Some(file.path().into())),
+            None,
+        );
         fn settle(app: &mut Rustable) {
             let deadline = Instant::now() + std::time::Duration::from_secs(5);
             while app.pending.is_some() {
@@ -14270,7 +17217,13 @@ mod transaction_window_tests {
             }
         }
         fn run(app: &mut Rustable, sql: &str, safe: bool) {
-            app.dispatch(Command::Query { sql: sql.into(), safe }, Pending::Query(0));
+            app.dispatch(
+                Command::Query {
+                    sql: sql.into(),
+                    safe,
+                },
+                Pending::Query(0),
+            );
             settle(app);
         }
         let count = || {
@@ -14285,28 +17238,76 @@ mod transaction_window_tests {
         assert!(app.close_blocked());
         assert_eq!(count(), 0, "other connections cannot see pending inserts");
         run(&mut app, "INSERT INTO t VALUES(1)", false);
-        assert!(app.error.as_deref().unwrap().contains("transaction remains open"));
+        assert!(
+            app.error
+                .as_deref()
+                .unwrap()
+                .contains("transaction remains open")
+        );
         assert_eq!(app.worker.transaction_state(), db::TransactionState::Active);
-        app.worker.send(Command::Apply(db::ChangePlan::default())).unwrap();
-        let error = app.worker.rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap().err().unwrap();
+        app.worker
+            .send(Command::Apply(db::ChangePlan::default()))
+            .unwrap();
+        let error = app
+            .worker
+            .rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .err()
+            .unwrap();
         assert!(error.contains("COMMIT or ROLLBACK"));
         let destination = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(destination.path(), "keep").unwrap();
-        app.worker.send(Command::ExportTable { path: destination.path().into(),
-            browse: db::Browse { table: "t".into(), ..Default::default() }, format: db::ExportFormat::Csv }).unwrap();
-        let error = app.worker.rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap().err().unwrap();
+        app.worker
+            .send(Command::ExportTable {
+                path: destination.path().into(),
+                browse: db::Browse {
+                    table: "t".into(),
+                    ..Default::default()
+                },
+                format: db::ExportFormat::Csv,
+            })
+            .unwrap();
+        let error = app
+            .worker
+            .rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .err()
+            .unwrap();
         assert!(error.contains("COMMIT or ROLLBACK"));
         assert_eq!(std::fs::read_to_string(destination.path()).unwrap(), "keep");
         let csv = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(csv.path(), "id\n9\n").unwrap();
-        let preview = db::csv_preview::load(csv.path(), Default::default(), None,
-            &std::sync::atomic::AtomicBool::new(false)).unwrap();
-        app.worker.send(Command::ImportCsv { request: db::csv_import::Request {
-            schema: None,
-            source: preview.source.unwrap(), options: preview.options, table: "t".into(),
-            columns: vec![], destinations: vec![], empty_as_null: false, postgres_inserts: false,
-        }, safe: false }).unwrap();
-        let error = app.worker.rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap().err().unwrap();
+        let preview = db::csv_preview::load(
+            csv.path(),
+            Default::default(),
+            None,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+        app.worker
+            .send(Command::ImportCsv {
+                request: db::csv_import::Request {
+                    schema: None,
+                    source: preview.source.unwrap(),
+                    options: preview.options,
+                    table: "t".into(),
+                    columns: vec![],
+                    destinations: vec![],
+                    empty_as_null: false,
+                    postgres_inserts: false,
+                },
+                safe: false,
+            })
+            .unwrap();
+        let error = app
+            .worker
+            .rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .err()
+            .unwrap();
         assert!(error.contains("COMMIT or ROLLBACK"));
         app.dispatch(Command::Open(None), Pending::Connect(None));
         assert!(app.pending.is_none());
@@ -14330,8 +17331,11 @@ mod transaction_window_tests {
         assert_eq!(count(), 1);
         run(&mut app, "BEGIN; INSERT INTO t VALUES(3)", false);
         run(&mut app, "INSERT OR ROLLBACK INTO t VALUES(2)", false);
-        assert_eq!(app.worker.transaction_state(), db::TransactionState::Idle,
-            "engine-driven rollback must be reflected accurately");
+        assert_eq!(
+            app.worker.transaction_state(),
+            db::TransactionState::Idle,
+            "engine-driven rollback must be reflected accurately"
+        );
         assert_eq!(count(), 1);
         run(&mut app, "SAVEPOINT edit_scope", false);
         run(&mut app, "INSERT INTO t VALUES(4)", false);
@@ -14348,11 +17352,19 @@ mod transaction_window_tests {
         assert_eq!(std::env::var("RUSTABLE_POSTGRES_QA").as_deref(), Ok("1"));
         let ctx = egui::Context::default();
         let config = crate::connection::PostgresConfig {
-            host: "127.0.0.1".into(), port: 54329, database: "rustable_qa".into(),
-            password: "rustable_qa_only".into(), tls: crate::connection::PostgresTlsMode::Disable, ..Default::default()
+            host: "127.0.0.1".into(),
+            port: 54329,
+            database: "rustable_qa".into(),
+            password: "rustable_qa_only".into(),
+            tls: crate::connection::PostgresTlsMode::Disable,
+            ..Default::default()
         };
-        let mut app = Rustable::with_initial_connection(&ctx, Preferences::default(),
-            Command::OpenPostgres(config), None);
+        let mut app = Rustable::with_initial_connection(
+            &ctx,
+            Preferences::default(),
+            Command::OpenPostgres(config),
+            None,
+        );
         fn settle(app: &mut Rustable) {
             let deadline = Instant::now() + std::time::Duration::from_secs(5);
             while app.pending.is_some() {
@@ -14368,7 +17380,13 @@ mod transaction_window_tests {
             ("BEGIN", db::TransactionState::Active),
             ("SELECT 1/0", db::TransactionState::Failed),
         ] {
-            app.dispatch(Command::Query { sql: sql.into(), safe: false }, Pending::Query(0));
+            app.dispatch(
+                Command::Query {
+                    sql: sql.into(),
+                    safe: false,
+                },
+                Pending::Query(0),
+            );
             settle(&mut app);
             assert_eq!(app.worker.transaction_state(), expected);
             assert!(app.close_blocked());
@@ -14378,17 +17396,37 @@ mod transaction_window_tests {
             assert!(app.error.as_deref().unwrap().contains("COMMIT or ROLLBACK"));
             // Enforce the same rule on the owner thread, even if a caller bypasses UI guards.
             app.worker.send(Command::Open(None)).unwrap();
-            let error = app.worker.rx.recv_timeout(std::time::Duration::from_secs(5))
-                .unwrap().err().expect("replacement rejected");
+            let error = app
+                .worker
+                .rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap()
+                .err()
+                .expect("replacement rejected");
             assert!(error.contains("COMMIT or ROLLBACK"));
             assert_eq!(app.worker.transaction_state(), expected);
         }
-        app.dispatch(Command::Query { sql: "ROLLBACK".into(), safe: true }, Pending::Query(0));
+        app.dispatch(
+            Command::Query {
+                sql: "ROLLBACK".into(),
+                safe: true,
+            },
+            Pending::Query(0),
+        );
         settle(&mut app);
         assert_eq!(app.worker.transaction_state(), db::TransactionState::Idle);
         assert!(!app.close_blocked());
-        for (sql, expected) in [("BEGIN", db::TransactionState::Active), ("COMMIT", db::TransactionState::Idle)] {
-            app.dispatch(Command::Query { sql: sql.into(), safe: sql == "COMMIT" }, Pending::Query(0));
+        for (sql, expected) in [
+            ("BEGIN", db::TransactionState::Active),
+            ("COMMIT", db::TransactionState::Idle),
+        ] {
+            app.dispatch(
+                Command::Query {
+                    sql: sql.into(),
+                    safe: sql == "COMMIT",
+                },
+                Pending::Query(0),
+            );
             settle(&mut app);
             assert_eq!(app.worker.transaction_state(), expected);
             assert_eq!(app.close_blocked(), expected != db::TransactionState::Idle);
@@ -14417,27 +17455,63 @@ mod mysql_editor_mode_tests {
         fn edit_label(app: &mut Rustable, text: &str) {
             let row = app.table.rows[0].clone();
             app.edit = Some(CellEdit {
-                bulk_rows: Vec::new(), bulk_changed: false, undo_initialized: false, insert_id: None, advance: 0,
-                table: app.browse.table.clone(), original_value: row[1].clone(), row,
-                column: "label".into(), text: text.into(), kind: 3, focus: false, inspector: false,
+                bulk_rows: Vec::new(),
+                bulk_changed: false,
+                undo_initialized: false,
+                insert_id: None,
+                advance: 0,
+                table: app.browse.table.clone(),
+                original_value: row[1].clone(),
+                row,
+                column: "label".into(),
+                text: text.into(),
+                kind: 3,
+                focus: false,
+                inspector: false,
             });
             assert!(app.finish_cell_edit());
         }
-        let port = std::env::var("RUSTABLE_MYSQL_TEST_PORT").unwrap().parse().unwrap();
+        let port = std::env::var("RUSTABLE_MYSQL_TEST_PORT")
+            .unwrap()
+            .parse()
+            .unwrap();
         assert!([43316, 43317].contains(&port));
         let config = crate::connection::MysqlConfig {
-            host: "127.0.0.1".into(), port, user: "rustable".into(),
-            password: "rustable-test-only".into(), database: "rustable_test".into(),
-            tls: false, ..Default::default()
+            host: "127.0.0.1".into(),
+            port,
+            user: "rustable".into(),
+            password: "rustable-test-only".into(),
+            database: "rustable_test".into(),
+            tls: false,
+            ..Default::default()
         };
-        let mut observer = ::mysql::Conn::new(::mysql::OptsBuilder::default()
-            .ip_or_hostname(Some("127.0.0.1")).tcp_port(port).user(Some("rustable"))
-            .pass(Some("rustable-test-only")).db_name(Some("rustable_test"))).unwrap();
-        observer.query_drop("DROP TABLE IF EXISTS ui_edit_probe").unwrap();
-        observer.query_drop("CREATE TABLE ui_edit_probe(id INT PRIMARY KEY, label VARCHAR(40)) ENGINE=InnoDB").unwrap();
-        observer.query_drop("INSERT INTO ui_edit_probe VALUES(1,'before')").unwrap();
+        let mut observer = ::mysql::Conn::new(
+            ::mysql::OptsBuilder::default()
+                .ip_or_hostname(Some("127.0.0.1"))
+                .tcp_port(port)
+                .user(Some("rustable"))
+                .pass(Some("rustable-test-only"))
+                .db_name(Some("rustable_test")),
+        )
+        .unwrap();
+        observer
+            .query_drop("DROP TABLE IF EXISTS ui_edit_probe")
+            .unwrap();
+        observer
+            .query_drop(
+                "CREATE TABLE ui_edit_probe(id INT PRIMARY KEY, label VARCHAR(40)) ENGINE=InnoDB",
+            )
+            .unwrap();
+        observer
+            .query_drop("INSERT INTO ui_edit_probe VALUES(1,'before')")
+            .unwrap();
         let ctx = egui::Context::default();
-        let mut app = Rustable::with_initial_connection(&ctx, Preferences::default(), Command::OpenMysql(config), None);
+        let mut app = Rustable::with_initial_connection(
+            &ctx,
+            Preferences::default(),
+            Command::OpenMysql(config),
+            None,
+        );
         settle(&mut app);
         app.safe = false;
         app.open_table("ui_edit_probe".into());
@@ -14449,7 +17523,13 @@ mod mysql_editor_mode_tests {
         settle(&mut app);
         assert!(app.protection.modal_open(), "{:?}", app.error);
         assert!(app.review_sql.join("\n").contains("日本 🦀"));
-        assert_eq!(observer.query_first::<String,_>("SELECT label FROM ui_edit_probe").unwrap().as_deref(), Some("before"));
+        assert_eq!(
+            observer
+                .query_first::<String, _>("SELECT label FROM ui_edit_probe")
+                .unwrap()
+                .as_deref(),
+            Some("before")
+        );
         app.confirm_changes_for_test();
         settle(&mut app);
         assert!(app.error.is_none(), "{:?}", app.error);
@@ -14460,13 +17540,21 @@ mod mysql_editor_mode_tests {
         app.preview_changes();
         settle(&mut app);
         assert!(app.protection.modal_open());
-        observer.query_drop("UPDATE ui_edit_probe SET label='external edit'").unwrap();
+        observer
+            .query_drop("UPDATE ui_edit_probe SET label='external edit'")
+            .unwrap();
         app.confirm_changes_for_test();
         settle(&mut app);
         assert!(app.error.is_some());
         assert!(!app.protection.modal_open());
         assert_eq!(app.changes.len(), 1);
-        assert_eq!(observer.query_first::<String,_>("SELECT label FROM ui_edit_probe").unwrap().as_deref(), Some("external edit"));
+        assert_eq!(
+            observer
+                .query_first::<String, _>("SELECT label FROM ui_edit_probe")
+                .unwrap()
+                .as_deref(),
+            Some("external edit")
+        );
         assert_eq!(app.worker.transaction_state(), db::TransactionState::Idle);
         observer.query_drop("DROP TABLE ui_edit_probe").unwrap();
     }
@@ -14501,37 +17589,74 @@ mod mysql_editor_mode_tests {
         let (sender, receiver) = std::sync::mpsc::channel();
         app.worker.rx = receiver;
         app.run_query(false);
-        assert!(app.tabs[0].error_highlight.is_none(), "typing never marks errors");
+        assert!(
+            app.tabs[0].error_highlight.is_none(),
+            "typing never marks errors"
+        );
         app.pending = Some(Pending::Query(0)); // Pair the injected reply with its editor tab.
-        sender.send(Ok(Payload::Query {
-            dialect: crate::sql::Dialect::Sqlite,
-            report: db::ScriptResult { error: Some("syntax error".into()), error_offset: Some(9), ..Default::default() },
-            objects: None, schemas: Default::default(),
-        })).unwrap();
+        sender
+            .send(Ok(Payload::Query {
+                dialect: crate::sql::Dialect::Sqlite,
+                report: db::ScriptResult {
+                    error: Some("syntax error".into()),
+                    error_offset: Some(9),
+                    ..Default::default()
+                },
+                objects: None,
+                schemas: Default::default(),
+            }))
+            .unwrap();
         app.poll();
-        let range = app.tabs[0].error_highlight.clone().expect("failed run highlights reported token");
-        assert_eq!(source.chars().skip(range.start).take(range.len()).collect::<String>(), "FRM");
+        let range = app.tabs[0]
+            .error_highlight
+            .clone()
+            .expect("failed run highlights reported token");
+        assert_eq!(
+            source
+                .chars()
+                .skip(range.start)
+                .take(range.len())
+                .collect::<String>(),
+            "FRM"
+        );
         app.tabs[0].sql.push(' ');
         app.tabs[0].refresh_dirty();
         assert!(app.tabs[0].error_highlight.is_none());
-        assert!(app.tabs[0].result_error.is_some(), "execution message remains available");
+        assert!(
+            app.tabs[0].result_error.is_some(),
+            "execution message remains available"
+        );
         app.run_query(true);
         app.tabs[0].sql.push(' ');
         app.tabs[0].refresh_dirty();
         app.pending = Some(Pending::Query(0)); // Pair the injected reply with its editor tab.
-        sender.send(Ok(Payload::Query {
-            dialect: crate::sql::Dialect::Sqlite,
-            report: db::ScriptResult { error: Some("late error".into()), error_offset: Some(0), ..Default::default() },
-            objects: None, schemas: Default::default(),
-        })).unwrap();
+        sender
+            .send(Ok(Payload::Query {
+                dialect: crate::sql::Dialect::Sqlite,
+                report: db::ScriptResult {
+                    error: Some("late error".into()),
+                    error_offset: Some(0),
+                    ..Default::default()
+                },
+                objects: None,
+                schemas: Default::default(),
+            }))
+            .unwrap();
         app.poll();
-        assert!(app.tabs[0].error_highlight.is_none(), "late errors must not highlight edited SQL");
+        assert!(
+            app.tabs[0].error_highlight.is_none(),
+            "late errors must not highlight edited SQL"
+        );
         app.run_query(true);
         app.pending = Some(Pending::Query(0)); // Pair the injected reply with its editor tab.
-        sender.send(Ok(Payload::Query {
-            dialect: crate::sql::Dialect::Sqlite, report: Default::default(),
-            objects: None, schemas: Default::default(),
-        })).unwrap();
+        sender
+            .send(Ok(Payload::Query {
+                dialect: crate::sql::Dialect::Sqlite,
+                report: Default::default(),
+                objects: None,
+                schemas: Default::default(),
+            }))
+            .unwrap();
         app.poll();
         assert!(app.tabs[0].error_highlight.is_none());
         assert!(app.tabs[0].result_error.is_none());
@@ -14542,21 +17667,33 @@ mod mysql_editor_mode_tests {
         let ctx = egui::Context::default();
         let mut app = Rustable::with_optional_connection(&ctx, Preferences::default(), None, None);
         app.engine = "MySQL".into();
+        app.capabilities = db::ConnectorCapabilities::MYSQL;
         app.connections = false;
         app.show_query();
         let (sender, receiver) = std::sync::mpsc::channel();
         app.worker.rx = receiver;
         let dialect = crate::sql::Dialect::Mysql(crate::sql::mysql::Mode {
-            no_backslash_escapes: true, ansi_quotes: true,
+            no_backslash_escapes: true,
+            ansi_quotes: true,
         });
-        sender.send(Ok(Payload::Query { dialect, report: Default::default(), objects: None, schemas: Default::default() })).unwrap();
+        sender
+            .send(Ok(Payload::Query {
+                dialect,
+                report: Default::default(),
+                objects: None,
+                schemas: Default::default(),
+            }))
+            .unwrap();
         app.poll();
         assert_eq!(app.session_dialect, Some(dialect));
         app.tabs[0].sql = "SELECT 'a\\'; SELECT 2;".into();
         let caret = app.tabs[0].sql.chars().count();
         app.tabs[0].cursor = caret..caret;
         app.run_query(false);
-        assert_eq!(app.prefs.history.first().map(String::as_str), Some("SELECT 2;"));
+        assert_eq!(
+            app.prefs.history.first().map(String::as_str),
+            Some("SELECT 2;")
+        );
     }
 }
 
@@ -14584,36 +17721,68 @@ mod double_click_target_tests {
             let ctx = egui::Context::default();
             ctx.options_mut(|o| o.input_options.max_double_click_delay = 0.5);
             let mut activations = 0;
-            let _ = ctx.run(egui::RawInput {
-                time: Some(0.0),
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0,100.0))),
-                ..Default::default()
-            }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    for index in 0..2 {
-                        let rect = egui::Rect::from_min_size(egui::pos2(index as f32*100.0, 0.0), egui::vec2(100.0,50.0));
-                        ui.interact(rect, egui::Id::new(index), egui::Sense::click());
-                    }
-                });
-            });
+            let _ = ctx.run(
+                egui::RawInput {
+                    time: Some(0.0),
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(300.0, 100.0),
+                    )),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        for index in 0..2 {
+                            let rect = egui::Rect::from_min_size(
+                                egui::pos2(index as f32 * 100.0, 0.0),
+                                egui::vec2(100.0, 50.0),
+                            );
+                            ui.interact(rect, egui::Id::new(index), egui::Sense::click());
+                        }
+                    });
+                },
+            );
             for (click, target) in targets.into_iter().enumerate() {
                 for pressed in [true, false] {
                     let pos = egui::pos2(25.0 + target as f32 * 100.0, 25.0);
-                    let _ = ctx.run(egui::RawInput {
-                        time: Some(1.0 + click as f64 * gap + if pressed { 0.0 } else { 0.02 }),
-                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0,100.0))),
-                        events: vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton {
-                            pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default(),
-                        }], ..Default::default()
-                    }, |ctx| {
-                        egui::CentralPanel::default().show(ctx, |ui| {
-                            for index in 0..2 {
-                                let rect = egui::Rect::from_min_size(egui::pos2(index as f32*100.0, 0.0), egui::vec2(100.0,50.0));
-                                let response = ui.interact(rect, egui::Id::new(index), egui::Sense::click());
-                                activations += usize::from(same_target_double_click(&response, egui::Id::new(("cell",index))));
-                            }
-                        });
-                    });
+                    let _ = ctx.run(
+                        egui::RawInput {
+                            time: Some(1.0 + click as f64 * gap + if pressed { 0.0 } else { 0.02 }),
+                            screen_rect: Some(egui::Rect::from_min_size(
+                                egui::Pos2::ZERO,
+                                egui::vec2(300.0, 100.0),
+                            )),
+                            events: vec![
+                                egui::Event::PointerMoved(pos),
+                                egui::Event::PointerButton {
+                                    pos,
+                                    button: egui::PointerButton::Primary,
+                                    pressed,
+                                    modifiers: Default::default(),
+                                },
+                            ],
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            egui::CentralPanel::default().show(ctx, |ui| {
+                                for index in 0..2 {
+                                    let rect = egui::Rect::from_min_size(
+                                        egui::pos2(index as f32 * 100.0, 0.0),
+                                        egui::vec2(100.0, 50.0),
+                                    );
+                                    let response = ui.interact(
+                                        rect,
+                                        egui::Id::new(index),
+                                        egui::Sense::click(),
+                                    );
+                                    activations += usize::from(same_target_double_click(
+                                        &response,
+                                        egui::Id::new(("cell", index)),
+                                    ));
+                                }
+                            });
+                        },
+                    );
                 }
             }
             assert_eq!(activations, expected);
@@ -14624,23 +17793,56 @@ mod double_click_target_tests {
         let mut confirmed = false;
         let mut pointer_double = false;
         let mut frame = |time: f64, x: f32, pressed: bool| {
-            let pos = egui::pos2(x,20.0);
-            let _ = ctx.run(egui::RawInput { time:Some(time), screen_rect:Some(egui::Rect::from_min_size(egui::Pos2::ZERO,egui::vec2(300.0,100.0))), events:vec![egui::Event::PointerMoved(pos),egui::Event::PointerButton { pos,button:egui::PointerButton::Primary,pressed,modifiers:Default::default() }],..Default::default() }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    for index in 0..2 {
-                        let rect = egui::Rect::from_min_max(egui::pos2(index as f32*100.0,0.0),egui::pos2((index+1) as f32*100.0,50.0));
-                        let response = ui.interact(rect,egui::Id::new(index),egui::Sense::click());
-                        pointer_double |= response.double_clicked();
-                        confirmed |= same_target_double_click(&response,egui::Id::new(("cell",index)));
-                    }
-                });
-            });
+            let pos = egui::pos2(x, 20.0);
+            let _ = ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(300.0, 100.0),
+                    )),
+                    events: vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: Default::default(),
+                        },
+                    ],
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        for index in 0..2 {
+                            let rect = egui::Rect::from_min_max(
+                                egui::pos2(index as f32 * 100.0, 0.0),
+                                egui::pos2((index + 1) as f32 * 100.0, 50.0),
+                            );
+                            let response =
+                                ui.interact(rect, egui::Id::new(index), egui::Sense::click());
+                            pointer_double |= response.double_clicked();
+                            confirmed |=
+                                same_target_double_click(&response, egui::Id::new(("cell", index)));
+                        }
+                    });
+                },
+            );
         };
-        frame(0.0,99.0,false); frame(0.1,99.0,true); frame(0.12,99.0,false);
-        frame(0.2,second_x,true); frame(0.22,second_x,false);
+        frame(0.0, 99.0, false);
+        frame(0.1, 99.0, true);
+        frame(0.12, 99.0, false);
+        frame(0.2, second_x, true);
+        frame(0.22, second_x, false);
         drop(frame);
-        assert_eq!(pointer_double, expected, "shared classification must reject adjacent targets");
-        assert_eq!(confirmed, expected, "only two clicks on the same cell count as a double-click");
+        assert_eq!(
+            pointer_double, expected,
+            "shared classification must reject adjacent targets"
+        );
+        assert_eq!(
+            confirmed, expected,
+            "only two clicks on the same cell count as a double-click"
+        );
     }
 }
 
@@ -14663,17 +17865,30 @@ mod query_result_editing_tests {
         app.tabs[app.tab].cursor = 0..0;
         app.run_query(true);
         settle(app);
-        assert!(app.tabs[app.tab].result_error.is_none(), "{:?}", app.tabs[app.tab].result_error);
+        assert!(
+            app.tabs[app.tab].result_error.is_none(),
+            "{:?}",
+            app.tabs[app.tab].result_error
+        );
     }
 
     fn edit(app: &Rustable, row: usize, column: &str, text: &str) -> CellEdit {
         let grid = app.grid();
         let index = grid.columns.iter().position(|c| c == column).unwrap();
         CellEdit {
-            bulk_rows: Vec::new(), bulk_changed: false, undo_initialized: false, insert_id: None, advance: 0,
-            table: app.edit_table().to_owned(), row: grid.rows[row].clone(),
-            original_value: grid.rows[row][index].clone(), column: column.into(),
-            text: text.into(), kind: 3, focus: false, inspector: false,
+            bulk_rows: Vec::new(),
+            bulk_changed: false,
+            undo_initialized: false,
+            insert_id: None,
+            advance: 0,
+            table: app.edit_table().to_owned(),
+            row: grid.rows[row].clone(),
+            original_value: grid.rows[row][index].clone(),
+            column: column.into(),
+            text: text.into(),
+            kind: 3,
+            focus: false,
+            inspector: false,
         }
     }
 
@@ -14683,10 +17898,18 @@ mod query_result_editing_tests {
         let conn = rusqlite::Connection::open(file.path()).unwrap();
         conn.execute_batch("CREATE TABLE customers(tenant INT, id INT, name TEXT, hidden TEXT DEFAULT 'keep', revision INT DEFAULT 0, PRIMARY KEY(tenant,id)); INSERT INTO customers(tenant,id,name) VALUES(1,2,'Ada'); CREATE TRIGGER bump AFTER UPDATE OF name ON customers BEGIN UPDATE customers SET revision=revision+1 WHERE tenant=NEW.tenant AND id=NEW.id; END;").unwrap();
         let ctx = egui::Context::default();
-        let mut app = Rustable::with_initial_connection(&ctx, Preferences::default(), Command::Open(Some(file.path().into())), None);
+        let mut app = Rustable::with_initial_connection(
+            &ctx,
+            Preferences::default(),
+            Command::Open(Some(file.path().into())),
+            None,
+        );
         settle(&mut app);
         app.safe = false;
-        for sql in ["SELECT name FROM customers", "SELECT id,name FROM customers"] {
+        for sql in [
+            "SELECT name FROM customers",
+            "SELECT id,name FROM customers",
+        ] {
             run(&mut app, sql);
             assert!(!app.can_edit_rows());
             assert!(app.query_edit_target().unwrap().missing_key);
@@ -14731,19 +17954,37 @@ mod query_result_editing_tests {
         assert!(app.pending.is_none());
         app.edit = Some(edit(&app, 0, "name", "Grace"));
         assert!(app.finish_cell_edit());
-        app.preview_changes(); settle(&mut app);
+        app.preview_changes();
+        settle(&mut app);
         assert!(app.error.is_none(), "{:?}", app.error);
         assert_eq!(app.protected_plan_for_test().readbacks.len(), 1);
-        app.confirm_changes_for_test(); settle(&mut app);
+        app.confirm_changes_for_test();
+        settle(&mut app);
         assert!(app.error.is_none(), "{:?}", app.error);
-        assert_eq!(app.tabs[0].grid.rows[0], vec![Value::Text("Grace".into()), Value::Integer(2), Value::Integer(1), Value::Integer(1)]);
-        assert_eq!(conn.query_row("SELECT hidden FROM customers", [], |r| r.get::<_,String>(0)).unwrap(), "keep");
+        assert_eq!(
+            app.tabs[0].grid.rows[0],
+            vec![
+                Value::Text("Grace".into()),
+                Value::Integer(2),
+                Value::Integer(1),
+                Value::Integer(1)
+            ]
+        );
+        assert_eq!(
+            conn.query_row("SELECT hidden FROM customers", [], |r| r
+                .get::<_, String>(0))
+                .unwrap(),
+            "keep"
+        );
         // A concurrent change to a selected value must still reject the save.
         app.edit = Some(edit(&app, 0, "name", "Stale"));
         assert!(app.finish_cell_edit());
-        conn.execute("UPDATE customers SET name='Other'", []).unwrap();
-        app.preview_changes(); settle(&mut app);
-        app.confirm_changes_for_test(); settle(&mut app);
+        conn.execute("UPDATE customers SET name='Other'", [])
+            .unwrap();
+        app.preview_changes();
+        settle(&mut app);
+        app.confirm_changes_for_test();
+        settle(&mut app);
         assert!(app.error.is_some());
         assert!(!app.changes.is_empty());
     }
@@ -14755,26 +17996,52 @@ mod query_result_editing_tests {
             let conn = rusqlite::Connection::open(file.path()).unwrap();
             conn.execute_batch("CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO customers VALUES(1, 'Ada');").unwrap();
             let ctx = egui::Context::default();
-            let mut app = Rustable::with_initial_connection(&ctx, Preferences::default(), Command::Open(Some(file.path().into())), None);
+            let mut app = Rustable::with_initial_connection(
+                &ctx,
+                Preferences::default(),
+                Command::Open(Some(file.path().into())),
+                None,
+            );
             settle(&mut app);
             app.connections = false;
             app.safe = false;
             run(&mut app, "SELECT * FROM customers");
             app.edit = Some(edit(&app, 0, "name", "Grace"));
-            if !active_cell { assert!(app.finish_cell_edit()); }
-            let _ = ctx.run(egui::RawInput {
-                events: vec![egui::Event::Key {
-                    key: if preview { egui::Key::P } else { egui::Key::S }, physical_key: None, pressed: true, repeat: false,
-                    modifiers: if preview { egui::Modifiers::COMMAND | egui::Modifiers::SHIFT } else { egui::Modifiers::COMMAND },
-                }], ..Default::default()
-            }, |ctx| app.workspace_shortcuts(ctx));
+            if !active_cell {
+                assert!(app.finish_cell_edit());
+            }
+            let _ = ctx.run(
+                egui::RawInput {
+                    events: vec![egui::Event::Key {
+                        key: if preview { egui::Key::P } else { egui::Key::S },
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: if preview {
+                            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT
+                        } else {
+                            egui::Modifiers::COMMAND
+                        },
+                    }],
+                    ..Default::default()
+                },
+                |ctx| app.workspace_shortcuts(ctx),
+            );
             assert!(matches!(app.pending, Some(Pending::Plan(save)) if save != preview));
             settle(&mut app);
             assert_eq!(app.protection.modal_open(), preview);
-            assert!(!app.navigator.open, "preview shortcut must not open the command palette");
+            assert!(
+                !app.navigator.open,
+                "preview shortcut must not open the command palette"
+            );
             assert_eq!(app.changes.len(), usize::from(preview));
             assert!(app.edit.is_none());
-            assert_eq!(conn.query_row("SELECT name FROM customers", [], |row| row.get::<_, String>(0)).unwrap(), if preview { "Ada" } else { "Grace" });
+            assert_eq!(
+                conn.query_row("SELECT name FROM customers", [], |row| row
+                    .get::<_, String>(0))
+                    .unwrap(),
+                if preview { "Ada" } else { "Grace" }
+            );
         }
     }
 
@@ -14784,7 +18051,12 @@ mod query_result_editing_tests {
         let conn = rusqlite::Connection::open(file.path()).unwrap();
         conn.execute_batch("CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO customers VALUES(1, 'Ada'),(2, 'Grace');").unwrap();
         let ctx = egui::Context::default();
-        let mut app = Rustable::with_initial_connection(&ctx, Preferences::default(), Command::Open(Some(file.path().into())), None);
+        let mut app = Rustable::with_initial_connection(
+            &ctx,
+            Preferences::default(),
+            Command::Open(Some(file.path().into())),
+            None,
+        );
         settle(&mut app);
         run(&mut app, "SELECT * FROM customers WHERE id=1");
         app.edit = Some(edit(&app, 0, "name", "Pending"));
@@ -14794,7 +18066,11 @@ mod query_result_editing_tests {
         run(&mut app, "SELECT * FROM customers WHERE id=2");
         assert_eq!(app.changes.len(), 1);
         run(&mut app, "SELECT * FROM customers WHERE id=2");
-        assert_eq!(app.changes.len(), 1, "refreshing tab 2 must not discard tab 1's edit");
+        assert_eq!(
+            app.changes.len(),
+            1,
+            "refreshing tab 2 must not discard tab 1's edit"
+        );
     }
 
     #[test]
@@ -14803,17 +18079,30 @@ mod query_result_editing_tests {
         let conn = rusqlite::Connection::open(file.path()).unwrap();
         conn.execute_batch("CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT, revision INTEGER); INSERT INTO customers VALUES(1, 'Ada', 0); CREATE TRIGGER bump AFTER UPDATE OF name ON customers BEGIN UPDATE customers SET revision=revision+1 WHERE id=new.id; END;").unwrap();
         let ctx = egui::Context::default();
-        let mut app = Rustable::with_initial_connection(&ctx, Preferences::default(), Command::Open(Some(file.path().into())), None);
+        let mut app = Rustable::with_initial_connection(
+            &ctx,
+            Preferences::default(),
+            Command::Open(Some(file.path().into())),
+            None,
+        );
         settle(&mut app);
         run(&mut app, "SELECT * FROM customers");
         app.edit = Some(edit(&app, 0, "name", "Updated"));
         assert!(app.finish_cell_edit());
-        app.confirm_changes_for_test(); settle(&mut app);
-        app.confirm_changes_for_test(); settle(&mut app);
+        app.confirm_changes_for_test();
+        settle(&mut app);
+        app.confirm_changes_for_test();
+        settle(&mut app);
         assert!(app.changes.is_empty(), "{:?}", app.error);
-        let revision: i64 = conn.query_row("SELECT revision FROM customers", [], |r| r.get(0)).unwrap();
+        let revision: i64 = conn
+            .query_row("SELECT revision FROM customers", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(revision, 1);
-        assert_eq!(app.grid().rows[0][2], Value::Integer(revision), "result must show the actual saved row");
+        assert_eq!(
+            app.grid().rows[0][2],
+            Value::Integer(revision),
+            "result must show the actual saved row"
+        );
     }
 
     #[test]
@@ -14822,21 +18111,41 @@ mod query_result_editing_tests {
         let conn = rusqlite::Connection::open(file.path()).unwrap();
         conn.execute_batch("CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT, revision INTEGER); INSERT INTO t VALUES(1,'before',0); CREATE TRIGGER moved AFTER UPDATE OF name ON t BEGIN UPDATE t SET id=id+100, revision=revision+1 WHERE id=new.id; END;").unwrap();
         let ctx = egui::Context::default();
-        let mut app = Rustable::with_initial_connection(&ctx, Preferences::default(), Command::Open(Some(file.path().into())), None);
+        let mut app = Rustable::with_initial_connection(
+            &ctx,
+            Preferences::default(),
+            Command::Open(Some(file.path().into())),
+            None,
+        );
         settle(&mut app);
         run(&mut app, "SELECT * FROM t");
         app.edit = Some(edit(&app, 0, "name", "after"));
         assert!(app.finish_cell_edit());
-        app.confirm_changes_for_test(); settle(&mut app);
-        app.confirm_changes_for_test(); settle(&mut app);
+        app.confirm_changes_for_test();
+        settle(&mut app);
+        app.confirm_changes_for_test();
+        settle(&mut app);
         assert!(app.changes.is_empty());
         assert!(app.review.is_none());
         assert!(app.grid().rows.is_empty());
         assert!(!app.can_edit_rows());
-        assert!(app.tabs[0].result_error.as_deref().unwrap().starts_with("Changes saved, but results could not be refreshed"));
+        assert!(
+            app.tabs[0]
+                .result_error
+                .as_deref()
+                .unwrap()
+                .starts_with("Changes saved, but results could not be refreshed")
+        );
         app.confirm_changes_for_test();
         assert!(app.pending.is_none());
-        assert_eq!(conn.query_row("SELECT id,revision FROM t", [], |row| Ok((row.get::<_,i64>(0)?,row.get::<_,i64>(1)?))).unwrap(), (101,1));
+        assert_eq!(
+            conn.query_row("SELECT id,revision FROM t", [], |row| Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?
+            )))
+            .unwrap(),
+            (101, 1)
+        );
     }
 
     #[test]
@@ -14845,37 +18154,66 @@ mod query_result_editing_tests {
         let observer = rusqlite::Connection::open(file.path()).unwrap();
         observer.execute_batch("CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO customers VALUES(1, 'Ada');").unwrap();
         let ctx = egui::Context::default();
-        let mut app = Rustable::with_initial_connection(&ctx, Preferences::default(),
-            Command::Open(Some(file.path().into())), None);
+        let mut app = Rustable::with_initial_connection(
+            &ctx,
+            Preferences::default(),
+            Command::Open(Some(file.path().into())),
+            None,
+        );
         settle(&mut app);
-        run(&mut app, "CREATE TEMP TABLE customers(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO temp.customers VALUES(1, 'Ada');");
+        run(
+            &mut app,
+            "CREATE TEMP TABLE customers(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO temp.customers VALUES(1, 'Ada');",
+        );
         run(&mut app, "SELECT * FROM customers");
-        assert!(!app.can_edit_rows(), "temp-table results must not inherit main-table editing metadata");
+        assert!(
+            !app.can_edit_rows(),
+            "temp-table results must not inherit main-table editing metadata"
+        );
         run(&mut app, "SELECT * FROM main.customers");
         assert!(app.can_edit_rows());
         app.edit = Some(edit(&app, 0, "name", "Updated"));
         assert!(app.finish_cell_edit());
-        app.confirm_changes_for_test(); settle(&mut app);
-        app.confirm_changes_for_test(); settle(&mut app);
+        app.confirm_changes_for_test();
+        settle(&mut app);
+        app.confirm_changes_for_test();
+        settle(&mut app);
         assert!(app.changes.is_empty(), "{:?}", app.error);
-        let actual: String = observer.query_row("SELECT name FROM customers WHERE id=1", [], |r| r.get(0)).unwrap();
-        assert_eq!(actual, "Updated", "saving main.customers must update main, not a shadowing temp table");
+        let actual: String = observer
+            .query_row("SELECT name FROM customers WHERE id=1", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            actual, "Updated",
+            "saving main.customers must update main, not a shadowing temp table"
+        );
     }
 
     #[test]
     fn select_star_result_edits_are_reviewed_saved_and_reflected_in_place() {
         let file = tempfile::NamedTempFile::new().unwrap();
         let observer = rusqlite::Connection::open(file.path()).unwrap();
-        observer.execute_batch("CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT);
+        observer
+            .execute_batch(
+                "CREATE TABLE customers(id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT);
             INSERT INTO customers VALUES (123, 'Ada', 'ada@example.com'), (124, 'Grace', NULL);
-            CREATE VIEW customer_names AS SELECT id, name FROM customers;").unwrap();
+            CREATE VIEW customer_names AS SELECT id, name FROM customers;",
+            )
+            .unwrap();
         let ctx = egui::Context::default();
-        let mut app = Rustable::with_initial_connection(&ctx, Preferences::default(),
-            Command::Open(Some(file.path().into())), None);
+        let mut app = Rustable::with_initial_connection(
+            &ctx,
+            Preferences::default(),
+            Command::Open(Some(file.path().into())),
+            None,
+        );
         settle(&mut app);
 
-        for read_only in ["SELECT id + 1, name FROM customers", "SELECT * FROM customer_names",
-            "SELECT * FROM customers c JOIN customers d ON c.id = d.id", "SELECT 1; SELECT * FROM customers"] {
+        for read_only in [
+            "SELECT id + 1, name FROM customers",
+            "SELECT * FROM customer_names",
+            "SELECT * FROM customers c JOIN customers d ON c.id = d.id",
+            "SELECT 1; SELECT * FROM customers",
+        ] {
             run(&mut app, read_only);
             assert!(!app.can_edit_rows(), "{read_only} must stay read-only");
             assert_eq!(app.staged_table(), None);
@@ -14894,10 +18232,15 @@ mod query_result_editing_tests {
                     app.data_grid(ui);
                 });
             });
-            output.shapes.iter().filter_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
-                _ => None,
-            }).collect::<Vec<_>>().join("|")
+            output
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("|")
         };
         assert!(render(&mut app).contains("1 row · editable"));
 
@@ -14905,8 +18248,14 @@ mod query_result_editing_tests {
         assert!(app.finish_cell_edit());
         assert_eq!(app.changes.len(), 1);
         let painted = render(&mut app);
-        assert!(!painted.contains("Pending (1)"), "pending actions belong in the toolbar: {painted}");
-        assert!(painted.contains("Ada Lovelace"), "staged value is shown over the result: {painted}");
+        assert!(
+            !painted.contains("Pending (1)"),
+            "pending actions belong in the toolbar: {painted}"
+        );
+        assert!(
+            painted.contains("Ada Lovelace"),
+            "staged value is shown over the result: {painted}"
+        );
         // Safe mode still blocks editing query results.
         app.safe = true;
         assert!(!app.can_edit_rows());
@@ -14915,7 +18264,10 @@ mod query_result_editing_tests {
         app.preview_changes();
         settle(&mut app);
         let review = app.review_sql.join("\n");
-        assert!(review.contains("UPDATE main.\"customers\" SET \"name\" = 'Ada Lovelace'"), "{review}");
+        assert!(
+            review.contains("UPDATE main.\"customers\" SET \"name\" = 'Ada Lovelace'"),
+            "{review}"
+        );
         app.confirm_changes_for_test();
         settle(&mut app);
         assert!(app.changes.is_empty(), "{:?}", app.error);
@@ -14944,7 +18296,12 @@ mod query_result_editing_tests {
         assert_eq!(email, "ada@lovelace.dev");
 
         // Concurrent changes are still caught by the full-row precondition.
-        observer.execute("UPDATE customers SET email = 'changed@elsewhere' WHERE id = 123", []).unwrap();
+        observer
+            .execute(
+                "UPDATE customers SET email = 'changed@elsewhere' WHERE id = 123",
+                [],
+            )
+            .unwrap();
         app.edit = Some(edit(&app, 0, "name", "Stale"));
         assert!(app.finish_cell_edit());
         app.confirm_changes_for_test();
@@ -14965,7 +18322,13 @@ mod query_result_editing_tests {
         app.edit = Some(edit(&app, 0, "name", "Discard me"));
         assert!(app.finish_cell_edit());
         app.edit = Some(edit(&app, 0, "email", "draft"));
-        app.changes.push(Change::Cell { original_columns: None, table: "other".into(), column: "x".into(), original: vec![Value::Integer(1)], value: Value::Integer(2) });
+        app.changes.push(Change::Cell {
+            original_columns: None,
+            table: "other".into(),
+            column: "x".into(),
+            original: vec![Value::Integer(1)],
+            value: Value::Integer(2),
+        });
         run(&mut app, "SELECT * FROM customers WHERE id = 123");
         assert!(app.edit.is_none());
         assert_eq!(app.changes.len(), 3);
@@ -14985,7 +18348,9 @@ mod query_result_editing_tests {
         settle(&mut app);
         assert!(app.changes.is_empty(), "{:?}", app.error);
         assert_eq!(app.grid().rows.len(), 1);
-        let remaining: i64 = observer.query_row("SELECT count(*) FROM customers", [], |r| r.get(0)).unwrap();
+        let remaining: i64 = observer
+            .query_row("SELECT count(*) FROM customers", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(remaining, 1);
     }
 }
@@ -15000,17 +18365,28 @@ mod postgres_query_result_editing_tests {
         assert_eq!(std::env::var("RUSTABLE_POSTGRES_QA").as_deref(), Ok("1"));
         let mut observer = ::postgres::Client::connect(
             "host=127.0.0.1 port=54329 dbname=rustable_qa user=postgres password=rustable_qa_only",
-            ::postgres::NoTls).unwrap();
+            ::postgres::NoTls,
+        )
+        .unwrap();
         observer.batch_execute("CREATE EXTENSION IF NOT EXISTS citext; DROP TABLE IF EXISTS public.rustable_result_edit;
             CREATE TABLE public.rustable_result_edit(id integer PRIMARY KEY, name citext NOT NULL, amount numeric(12,2), seen timestamptz, created integer GENERATED ALWAYS AS IDENTITY, doc jsonb);
             INSERT INTO public.rustable_result_edit(id, name, amount, seen) VALUES (123, 'before', 12.50, '2024-02-29 12:00:00+00');
             UPDATE public.rustable_result_edit SET doc = '{\"b\": [1, 2], \"a\": 12345678901234567890.5}';").unwrap();
         let ctx = egui::Context::default();
         let config = crate::connection::PostgresConfig {
-            host: "127.0.0.1".into(), port: 54329, database: "rustable_qa".into(),
-            password: "rustable_qa_only".into(), tls: crate::connection::PostgresTlsMode::Disable, ..Default::default()
+            host: "127.0.0.1".into(),
+            port: 54329,
+            database: "rustable_qa".into(),
+            password: "rustable_qa_only".into(),
+            tls: crate::connection::PostgresTlsMode::Disable,
+            ..Default::default()
         };
-        let mut app = Rustable::with_initial_connection(&ctx, Preferences::default(), Command::OpenPostgres(config), None);
+        let mut app = Rustable::with_initial_connection(
+            &ctx,
+            Preferences::default(),
+            Command::OpenPostgres(config),
+            None,
+        );
         let settle = |app: &mut Rustable| {
             let deadline = Instant::now() + std::time::Duration::from_secs(10);
             while app.pending.is_some() {
@@ -15024,26 +18400,52 @@ mod postgres_query_result_editing_tests {
         app.tabs[0].sql = "SELECT * FROM rustable_result_edit WHERE id = 123".into();
         app.run_query(true);
         settle(&mut app);
-        assert!(app.tabs[0].result_error.is_none(), "{:?}", app.tabs[0].result_error);
+        assert!(
+            app.tabs[0].result_error.is_none(),
+            "{:?}",
+            app.tabs[0].result_error
+        );
         assert!(app.can_edit_rows(), "{:?}", app.tabs[0].edit_target);
         assert_eq!(app.edit_table(), "\"public\".\"rustable_result_edit\"");
-        assert!(app.edit_columns().iter().any(|c| c.name == "created" && c.generated));
+        assert!(
+            app.edit_columns()
+                .iter()
+                .any(|c| c.name == "created" && c.generated)
+        );
         let grid = app.grid();
         let name = grid.columns.iter().position(|c| c == "name").unwrap();
         assert_eq!(grid.rows[0][name], Value::Text("before".into()));
         app.connections = false;
         app.selected = app.row_selection.click(0, false, false, None);
         app.row_selection.cell_column = name;
-        let input = |events| egui::RawInput { events,
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
-            ..Default::default() };
-        let _ = ctx.run(input(vec![]), |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui)); });
-        ctx.memory_mut(|m| m.request_focus(app.tabs[0].result_grid_focus.unwrap()));
-        let _ = ctx.run(input(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None,
-            pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }]), |ctx| {
+        let input = |events| egui::RawInput {
+            events,
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 700.0),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input(vec![]), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui));
         });
-        let edit = app.edit.as_mut().expect("citext query result must open the cell editor");
+        ctx.memory_mut(|m| m.request_focus(app.tabs[0].result_grid_focus.unwrap()));
+        let _ = ctx.run(
+            input(vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]),
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui));
+            },
+        );
+        let edit = app
+            .edit
+            .as_mut()
+            .expect("citext query result must open the cell editor");
         assert_eq!(edit.column, "name");
         assert_eq!(edit.text, "before");
         edit.text = "after".into();
@@ -15051,15 +18453,30 @@ mod postgres_query_result_editing_tests {
         {
             let (column, text) = ("amount", "99.95");
             let index = grid.columns.iter().position(|c| c == column).unwrap();
-            app.edit = Some(CellEdit { bulk_rows: Vec::new(), bulk_changed: false, undo_initialized: false, insert_id: None, advance: 0,
-                table: app.edit_table().to_owned(), row: grid.rows[0].clone(), original_value: grid.rows[0][index].clone(),
-                column: column.into(), text: text.into(), kind: 3, focus: false, inspector: false });
+            app.edit = Some(CellEdit {
+                bulk_rows: Vec::new(),
+                bulk_changed: false,
+                undo_initialized: false,
+                insert_id: None,
+                advance: 0,
+                table: app.edit_table().to_owned(),
+                row: grid.rows[0].clone(),
+                original_value: grid.rows[0][index].clone(),
+                column: column.into(),
+                text: text.into(),
+                kind: 3,
+                focus: false,
+                inspector: false,
+            });
             assert!(app.finish_cell_edit());
         }
         let doc = grid.columns.iter().position(|c| c == "doc").unwrap();
         app.open_json_editor(0, doc);
         let editor = app.json_editor.as_mut().unwrap();
-        assert!(editor.writable && editor.strict, "jsonb is recognized from the catalog type");
+        assert!(
+            editor.writable && editor.strict,
+            "jsonb is recognized from the catalog type"
+        );
         editor.text = editor.text.replace("2\n", "3\n");
         let value = editor.staged_value().unwrap();
         app.stage_json(value);
@@ -15077,19 +18494,38 @@ mod postgres_query_result_editing_tests {
         app.preview_changes();
         settle(&mut app);
         let review = app.review_sql.join("\n");
-        assert!(review.contains("UPDATE \"public\".\"rustable_result_edit\" SET"), "{review}");
+        assert!(
+            review.contains("UPDATE \"public\".\"rustable_result_edit\" SET"),
+            "{review}"
+        );
         app.confirm_changes_for_test();
         settle(&mut app);
         assert!(app.changes.is_empty(), "{:?}", app.error);
-        let row = observer.query_one("SELECT name, amount::text FROM public.rustable_result_edit WHERE id = 123", &[]).unwrap();
-        assert_eq!((row.get::<_, String>(0), row.get::<_, String>(1)), ("after".into(), "99.95".into()));
-        let doc: String = observer.query_one("SELECT doc::text FROM public.rustable_result_edit WHERE id = 123", &[]).unwrap().get(0);
+        let row = observer
+            .query_one(
+                "SELECT name, amount::text FROM public.rustable_result_edit WHERE id = 123",
+                &[],
+            )
+            .unwrap();
+        assert_eq!(
+            (row.get::<_, String>(0), row.get::<_, String>(1)),
+            ("after".into(), "99.95".into())
+        );
+        let doc: String = observer
+            .query_one(
+                "SELECT doc::text FROM public.rustable_result_edit WHERE id = 123",
+                &[],
+            )
+            .unwrap()
+            .get(0);
         assert_eq!(doc, r#"{"a": 12345678901234567890.5, "b": [1, 3]}"#);
         let seen: String = observer.query_one("SELECT to_char(seen AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') FROM public.rustable_result_edit WHERE id = 123", &[]).unwrap().get(0);
         assert_eq!(seen, "2024-03-01 04:00:00");
         let name = app.grid().columns.iter().position(|c| c == "name").unwrap();
         assert_eq!(app.grid().rows[0][name], Value::Text("after".into()));
-        observer.batch_execute("DROP TABLE public.rustable_result_edit").unwrap();
+        observer
+            .batch_execute("DROP TABLE public.rustable_result_edit")
+            .unwrap();
     }
 }
 
@@ -15113,8 +18549,12 @@ mod json_editor_tests {
         observer.execute_batch(r#"CREATE TABLE docs(id INTEGER PRIMARY KEY, doc JSON NOT NULL, note TEXT);
             INSERT INTO docs VALUES (1, '{"name":"Ada","tags":["math"],"n":12345678901234567890.5}', '[1,2]');"#).unwrap();
         let ctx = egui::Context::default();
-        let mut app = Rustable::with_initial_connection(&ctx, Preferences::default(),
-            Command::Open(Some(file.path().into())), None);
+        let mut app = Rustable::with_initial_connection(
+            &ctx,
+            Preferences::default(),
+            Command::Open(Some(file.path().into())),
+            None,
+        );
         settle(&mut app);
         app.view = View::Query;
         app.tabs[0].sql = "SELECT * FROM docs".into();
@@ -15125,19 +18565,38 @@ mod json_editor_tests {
         app.open_json_editor(0, 1);
         let editor = app.json_editor.as_mut().unwrap();
         assert!(editor.writable && editor.strict && !editor.nullable);
-        assert!(editor.text.starts_with("{\n  \"name\": \"Ada\""), "{}", editor.text);
+        assert!(
+            editor.text.starts_with("{\n  \"name\": \"Ada\""),
+            "{}",
+            editor.text
+        );
         // Modals size themselves invisibly on their first frame.
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.json_window(ctx));
-        let painted = ctx.run(egui::RawInput::default(), |ctx| app.json_window(ctx)).shapes.iter()
-            .filter_map(|shape| match &shape.shape { egui::Shape::Text(text) => Some(text.galley.text().to_owned()), _ => None })
-            .collect::<Vec<_>>().join("|");
-        assert!(painted.contains("Edit JSON") && painted.contains("Valid JSON"), "{painted}");
+        let painted = ctx
+            .run(egui::RawInput::default(), |ctx| app.json_window(ctx))
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("|");
+        assert!(
+            painted.contains("Edit JSON") && painted.contains("Valid JSON"),
+            "{painted}"
+        );
         assert!(app.dialog_owns_workspace_shortcuts());
 
         let editor = app.json_editor.as_mut().unwrap();
         editor.text = editor.text.replace("\"math\"", "\"math\", \"computing\"");
         let value = editor.staged_value().unwrap();
-        assert_eq!(value, Value::Text(r#"{"name":"Ada","tags":["math","computing"],"n":12345678901234567890.5}"#.into()));
+        assert_eq!(
+            value,
+            Value::Text(
+                r#"{"name":"Ada","tags":["math","computing"],"n":12345678901234567890.5}"#.into()
+            )
+        );
         app.stage_json(value);
         assert!(app.json_editor.is_none());
         assert_eq!(app.changes.len(), 1);
@@ -15190,10 +18649,15 @@ mod date_picker_tests {
     }
 
     fn painted(output: egui::FullOutput) -> String {
-        output.shapes.iter().filter_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
-            _ => None,
-        }).collect::<Vec<_>>().join("|")
+        output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("|")
     }
 
     #[test]
@@ -15203,8 +18667,12 @@ mod date_picker_tests {
         observer.execute_batch("CREATE TABLE events(id INTEGER PRIMARY KEY, day DATE NOT NULL, at DATETIME, label TEXT);
             INSERT INTO events VALUES (1, '2024-02-29', '2024-02-29 12:34:56', 'x');").unwrap();
         let ctx = egui::Context::default();
-        let mut app = Rustable::with_initial_connection(&ctx, Preferences::default(),
-            Command::Open(Some(file.path().into())), None);
+        let mut app = Rustable::with_initial_connection(
+            &ctx,
+            Preferences::default(),
+            Command::Open(Some(file.path().into())),
+            None,
+        );
         settle(&mut app);
         app.view = View::Query;
         app.tabs[0].sql = "SELECT * FROM events".into();
@@ -15216,11 +18684,25 @@ mod date_picker_tests {
         assert!(app.date_picker.is_none());
 
         // The inline editor for a date column shows the calendar button.
-        app.edit = Some(CellEdit { bulk_rows: Vec::new(), bulk_changed: false, undo_initialized: false, insert_id: None, advance: 0,
-            table: app.edit_table().to_owned(), row: app.grid().rows[0].clone(), original_value: app.grid().rows[0][1].clone(),
-            column: "day".into(), text: "2024-02-29".into(), kind: 3, focus: false, inspector: false });
+        app.edit = Some(CellEdit {
+            bulk_rows: Vec::new(),
+            bulk_changed: false,
+            undo_initialized: false,
+            insert_id: None,
+            advance: 0,
+            table: app.edit_table().to_owned(),
+            row: app.grid().rows[0].clone(),
+            original_value: app.grid().rows[0][1].clone(),
+            column: "day".into(),
+            text: "2024-02-29".into(),
+            kind: 3,
+            focus: false,
+            inspector: false,
+        });
         for _ in 0..2 {
-            let _ = ctx.run(egui::RawInput::default(), |ctx| { egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui)); });
+            let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui));
+            });
         }
         app.edit = None;
 
@@ -15230,7 +18712,12 @@ mod date_picker_tests {
         assert!(!picker.nullable);
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.date_window(ctx));
         let text = painted(ctx.run(egui::RawInput::default(), |ctx| app.date_window(ctx)));
-        assert!(text.contains("Choose date") && text.contains("February 2024") && text.contains("Today"), "{text}");
+        assert!(
+            text.contains("Choose date")
+                && text.contains("February 2024")
+                && text.contains("Today"),
+            "{text}"
+        );
         assert!(app.dialog_owns_workspace_shortcuts());
         let picker = app.date_picker.as_mut().unwrap();
         picker.text = "2024-03-01".into();
@@ -15242,8 +18729,14 @@ mod date_picker_tests {
         let picker = app.date_picker.as_mut().unwrap();
         assert_eq!(picker.kind, crate::date_picker::Kind::DateTime);
         assert!(picker.nullable);
-        let text = { let _ = ctx.run(egui::RawInput::default(), |ctx| app.date_window(ctx)); painted(ctx.run(egui::RawInput::default(), |ctx| app.date_window(ctx))) };
-        assert!(text.contains("Choose date and time") && text.contains("Time") && text.contains("Now"), "{text}");
+        let text = {
+            let _ = ctx.run(egui::RawInput::default(), |ctx| app.date_window(ctx));
+            painted(ctx.run(egui::RawInput::default(), |ctx| app.date_window(ctx)))
+        };
+        assert!(
+            text.contains("Choose date and time") && text.contains("Time") && text.contains("Now"),
+            "{text}"
+        );
         let picker = app.date_picker.as_mut().unwrap();
         picker.text = "2024-03-01T08:15".into();
         let value = picker.staged_value().unwrap();
@@ -15268,7 +18761,9 @@ mod date_picker_tests {
 
         // "Set now" on several selected query-result rows uses the result's
         // column metadata (not the Data view's) and stages one value per row.
-        observer.execute("INSERT INTO events VALUES (2, '2024-01-01', NULL, 'y')", []).unwrap();
+        observer
+            .execute("INSERT INTO events VALUES (2, '2024-01-01', NULL, 'y')", [])
+            .unwrap();
         app.run_query(true);
         settle(&mut app);
         app.row_selection.click(0, false, false, None);
@@ -15279,10 +18774,101 @@ mod date_picker_tests {
         assert_eq!(app.changes.len(), 2, "{:?}", app.error);
         assert!(app.changes.iter().all(|c| matches!(c, Change::Cell { column, value: Value::Text(v), .. } if column == "at" && *v == now)));
         app.set_bulk_constant(1, None);
-        assert_eq!(app.changes.len(), 2, "NOT NULL columns refuse a NULL constant");
+        assert_eq!(
+            app.changes.len(),
+            2,
+            "NOT NULL columns refuse a NULL constant"
+        );
     }
 }
 
 #[cfg(all(feature = "qa", not(target_arch = "wasm32")))]
 #[path = "native_performance_fixture.rs"]
 mod native_performance_fixture;
+
+#[cfg(test)]
+mod connector_capability_tests {
+    use super::*;
+    #[test]
+    fn unsupported_connector_stays_read_only_even_with_primary_key_and_safe_off() {
+        let ctx = egui::Context::default();
+        let mut app = Rustable::with_launcher_preferences(&ctx, Preferences::default());
+        app.engine = "SQL Server".into();
+        app.safe = false;
+        app.pending = None;
+        app.view = View::Data;
+        app.browse.table = "dbo.items".into();
+        app.columns = vec![Column {
+            name: "id".into(),
+            data_type: "INT".into(),
+            pk: true,
+            not_null: true,
+            default: String::new(),
+            generated: false,
+        }];
+        assert!(!app.can_edit_rows());
+        assert!(!app.can_insert());
+        assert!(!app.supports_csv_import());
+        assert!(!app.supports_table_export());
+        assert!(!app.capabilities.table_details);
+        assert!(
+            app.capabilities
+                .read_only_reason()
+                .unwrap()
+                .contains("not reviewed grid edits")
+        );
+        assert!(
+            !app.capabilities
+                .read_only_reason()
+                .unwrap()
+                .contains("primary key")
+        );
+        assert!(app.capabilities.export_reason().contains("loaded rows"));
+        // Engine labels cannot authorize operations; only the connection snapshot can.
+        app.engine = "SQLite".into();
+        assert!(!app.supports_csv_import());
+        app.capabilities = db::ConnectorCapabilities::SQLITE;
+        assert!(app.supports_csv_import());
+        assert!(app.supports_table_export());
+        assert!(app.capabilities.read_only_reason().is_none());
+    }
+}
+
+#[cfg(test)]
+mod result_completeness_tests {
+    use super::*;
+    #[test]
+    fn partial_result_scope_survives_read_only_explanation() {
+        for reason in [
+            None,
+            db::ConnectorCapabilities::default().read_only_reason(),
+        ] {
+            let hint = result_scope_hint(true, reason);
+            assert!(hint.contains("Partial result"));
+            assert!(hint.contains("only loaded rows"));
+            assert!(hint.contains("do not fetch"));
+            assert!(!hint.contains("desktop app"));
+            if reason.is_some() {
+                assert!(hint.contains("not reviewed grid edits"));
+            }
+        }
+        assert!(!result_scope_hint(false, None).contains("Partial"));
+    }
+}
+
+#[cfg(test)]
+#[path = "csv_preview_ui_tests.rs"]
+mod csv_preview_ui_tests;
+
+#[path = "sql_inline_column.rs"]
+mod sql_inline_column;
+#[cfg(test)]
+#[path = "sql_metadata_geometry_tests.rs"]
+mod sql_metadata_geometry_tests;
+#[path = "sql_metadata_views.rs"]
+mod sql_metadata_views;
+#[cfg(test)]
+#[path = "structure_ui_tests.rs"]
+mod structure_ui_tests;
+#[path = "structure_widths.rs"]
+mod structure_widths;

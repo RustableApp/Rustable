@@ -13,9 +13,37 @@ pub enum WindowConnection {
     #[cfg(any(feature = "qa", test))]
     Demo,
     Sqlite(PathBuf),
+    Service(Box<crate::service_connection::Config>),
+    Warehouse(Box<crate::cloud_warehouse_connection::Config>),
+    PgCompatible(Box<crate::pg_compatible::Config>),
+    DuckDb(crate::duckdb_connection::Settings),
+    SqlServer(Box<crate::sqlserver_connection::Config>),
+    Jdbc(Box<crate::jdbc_connection::Config>),
+    Athena(Box<crate::aws_connection::AthenaConfig>),
+    DynamoDb {
+        settings: crate::aws_connection::Settings,
+        credentials: crate::aws_connection::Credentials,
+    },
+    Cassandra {
+        settings: crate::cassandra_connection::Settings,
+        credentials: crate::cassandra_connection::Credentials,
+    },
+    InfluxDb {
+        settings: crate::influx_connection::Settings,
+        credentials: crate::influx_connection::Credentials,
+    },
+    Document {
+        settings: crate::document_connection::Settings,
+        credentials: crate::document_connection::Credentials,
+    },
     Postgres(Box<PostgresConfig>),
     Mysql(Box<crate::connection::MysqlConfig>),
-    Redis { settings: Box<crate::redis_settings::Settings>, password: String, sentinel_password: String },
+    SingleStore(Box<crate::connection::MysqlConfig>),
+    Redis {
+        settings: Box<crate::redis_settings::Settings>,
+        password: String,
+        sentinel_password: String,
+    },
 }
 pub struct WindowRequest {
     pub recover_sql: bool,
@@ -27,8 +55,21 @@ impl WindowRequest {
     pub(crate) fn draft_scope(&self) -> Option<String> {
         let id = self.identity.as_ref()?.id.0;
         let database = match &self.connection {
+            WindowConnection::Service(config) => config.settings.database.clone(),
+            WindowConnection::Warehouse(config) => config.settings.database.clone(),
+            WindowConnection::PgCompatible(config) => config.connection.database.clone(),
+            WindowConnection::DuckDb(config) => config.path.to_string_lossy().into_owned(),
+            WindowConnection::Jdbc(config) => config.settings.database.clone(),
+            WindowConnection::SqlServer(config) => config.settings.database.clone(),
+            WindowConnection::Athena(config) => config.settings.database.clone(),
+            WindowConnection::Document { settings, .. } => settings.database.clone(),
+            WindowConnection::Cassandra { settings, .. } => settings.keyspace.clone(),
+            WindowConnection::InfluxDb { settings, .. } => settings.database.clone(),
+            WindowConnection::DynamoDb { settings, .. } => settings.region.clone(),
             WindowConnection::Postgres(config) => config.database.clone(),
-            WindowConnection::Mysql(config) => config.database.clone(),
+            WindowConnection::Mysql(config) | WindowConnection::SingleStore(config) => {
+                config.database.clone()
+            }
             WindowConnection::Sqlite(path) => path.to_string_lossy().into_owned(),
             _ => String::new(),
         };
@@ -51,7 +92,10 @@ struct CloseConfirmation {
 pub(crate) fn close_confirmation_open(ctx: &egui::Context) -> bool {
     let key = egui::Id::new((ctx.viewport_id(), "close-confirmation-open"));
     let table_key = egui::Id::new((ctx.viewport_id(), "table-close-confirmation-open"));
-    ctx.data(|data| data.get_temp::<bool>(key).unwrap_or(false) || data.get_temp::<bool>(table_key).unwrap_or(false))
+    ctx.data(|data| {
+        data.get_temp::<bool>(key).unwrap_or(false)
+            || data.get_temp::<bool>(table_key).unwrap_or(false)
+    })
 }
 
 fn set_close_confirmation_open(ctx: &egui::Context, open: bool) {
@@ -59,36 +103,79 @@ fn set_close_confirmation_open(ctx: &egui::Context, open: bool) {
     ctx.data_mut(|data| data.insert_temp(key, open));
 }
 
-fn close_confirmation(ctx: &egui::Context, action: CloseAction, work_blocked: bool) -> Option<bool> {
-    discard_confirmation(ctx, match action {
-        CloseAction::Quit => "Discard changes in all windows and quit?",
-        CloseAction::Window(_) => "Discard changes and close this window?",
-        CloseAction::Database(_, _) => "Discard changes and close this database?",
-    }, work_blocked)
+fn close_confirmation(
+    ctx: &egui::Context,
+    action: CloseAction,
+    work_blocked: bool,
+) -> Option<bool> {
+    discard_confirmation(
+        ctx,
+        match action {
+            CloseAction::Quit => "Discard changes in all windows and quit?",
+            CloseAction::Window(_) => "Discard changes and close this window?",
+            CloseAction::Database(_, _) => "Discard changes and close this database?",
+        },
+        work_blocked,
+    )
 }
 
-pub(crate) fn discard_confirmation(ctx: &egui::Context, message: &str, work_blocked: bool) -> Option<bool> {
+pub(crate) fn discard_confirmation(
+    ctx: &egui::Context,
+    message: &str,
+    work_blocked: bool,
+) -> Option<bool> {
     let mut answer = None;
-    let frame = egui::Frame::popup(&ctx.style()).inner_margin(16).corner_radius(16);
-    let modal = egui::Modal::new(egui::Id::new("discard-before-close")).frame(frame).show(ctx, |ui| {
-        ui.set_width(244.0);
-        ui.label(egui::RichText::new(if work_blocked { "Work in progress" } else { "Warning" }).strong());
-        ui.add_space(8.0);
-        if work_blocked {
-            ui.label("Wait for running work and finish open transactions before continuing.");
-        } else {
-            ui.label(message);
-            ui.label(format!("Save changes with {}.", crate::icons::shortcut(ctx, false, "S")));
-        }
-        ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let size = egui::vec2(118.0, crate::controls::BUTTON_HEIGHT);
-            if ui.add_sized(size, egui::Button::new("Cancel").corner_radius(14)).clicked() { answer = Some(false); }
-            if ui.add_enabled(!work_blocked, egui::Button::new("Discard").min_size(size).corner_radius(14)).clicked() { answer = Some(true); }
+    let frame = egui::Frame::popup(&ctx.style())
+        .inner_margin(16)
+        .corner_radius(16);
+    let modal = egui::Modal::new(egui::Id::new("discard-before-close"))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_width(244.0);
+            ui.label(
+                egui::RichText::new(if work_blocked {
+                    "Work in progress"
+                } else {
+                    "Warning"
+                })
+                .strong(),
+            );
+            ui.add_space(8.0);
+            if work_blocked {
+                ui.label("Wait for running work and finish open transactions before continuing.");
+            } else {
+                ui.label(message);
+                ui.label(format!(
+                    "Save changes with {}.",
+                    crate::icons::shortcut(ctx, false, "S")
+                ));
+            }
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let size = egui::vec2(118.0, crate::controls::BUTTON_HEIGHT);
+                if ui
+                    .add_sized(size, egui::Button::new("Cancel").corner_radius(14))
+                    .clicked()
+                {
+                    answer = Some(false);
+                }
+                if ui
+                    .add_enabled(
+                        !work_blocked,
+                        egui::Button::new("Discard")
+                            .min_size(size)
+                            .corner_radius(14),
+                    )
+                    .clicked()
+                {
+                    answer = Some(true);
+                }
+            });
         });
-    });
-    if modal.should_close() { answer = Some(false); }
+    if modal.should_close() {
+        answer = Some(false);
+    }
     answer
 }
 
@@ -109,13 +196,22 @@ impl SessionWindow {
     fn viewport_builder(&self) -> egui::ViewportBuilder {
         // Keep the creation size stable. Feeding observed sizes back into this
         // builder emits InnerSize commands and can fight native resize/DPI events.
-        egui::ViewportBuilder::default().with_title("Rustable")
-            .with_inner_size(self.initial_size).with_min_inner_size([960.0, 640.0])
+        egui::ViewportBuilder::default()
+            .with_title("Rustable")
+            .with_inner_size(self.initial_size)
+            .with_min_inner_size([960.0, 640.0])
     }
 
-    fn remember_size(&self, size: egui::Vec2, saved: &mut std::collections::HashMap<String, [f32; 2]>) {
-        if size.is_finite() && size.x >= 960.0 && size.y >= 640.0
-            && let Some(key) = &self.size_key {
+    fn remember_size(
+        &self,
+        size: egui::Vec2,
+        saved: &mut std::collections::HashMap<String, [f32; 2]>,
+    ) {
+        if size.is_finite()
+            && size.x >= 960.0
+            && size.y >= 640.0
+            && let Some(key) = &self.size_key
+        {
             saved.insert(key.clone(), [size.x, size.y]);
         }
     }
@@ -136,11 +232,19 @@ impl SessionWindow {
     fn close_workspace(&mut self, slot: usize) -> Result<Box<Rustable>, &'static str> {
         let active = slot == self.active_slot;
         let index = slot.saturating_sub(usize::from(slot > self.active_slot));
-        let target = if active { self.app.as_deref() } else { self.parked.get(index).map(Box::as_ref) }
-            .ok_or("Database workspace is no longer open.")?;
+        let target = if active {
+            self.app.as_deref()
+        } else {
+            self.parked.get(index).map(Box::as_ref)
+        }
+        .ok_or("Database workspace is no longer open.")?;
         if target.close_blocked() {
-            if !active { self.switch_workspace(index); }
-            return Err("Finish the transaction, save or discard pending edits, and wait for running work before closing this database. SQL drafts are retained.");
+            if !active {
+                self.switch_workspace(index);
+            }
+            return Err(
+                "Finish the transaction, save or discard pending edits, and wait for running work before closing this database. SQL drafts are retained.",
+            );
         }
         if active {
             let closed = self.app.take().unwrap();
@@ -153,7 +257,9 @@ impl SessionWindow {
             Ok(closed)
         } else {
             let closed = self.parked.remove(index);
-            if slot < self.active_slot { self.active_slot -= 1; }
+            if slot < self.active_slot {
+                self.active_slot -= 1;
+            }
             Ok(closed)
         }
     }
@@ -190,7 +296,10 @@ impl SessionWindows {
             matrix: None,
             #[cfg(not(target_arch = "wasm32"))]
             crash_prompt: crate::crash_log::CrashPrompt::load(),
-            window_sizes: cc.storage.and_then(|storage| eframe::get_value(storage, "connection-window-sizes")).unwrap_or_default(),
+            window_sizes: cc
+                .storage
+                .and_then(|storage| eframe::get_value(storage, "connection-window-sizes"))
+                .unwrap_or_default(),
             root: Rustable::new(cc),
             windows: Vec::new(),
             next_id: 1,
@@ -213,7 +322,10 @@ impl SessionWindows {
             opened = Some(id);
             self.windows.push(SessionWindow {
                 id,
-                initial_size: request.draft_scope().and_then(|key| self.window_sizes.get(&key).copied()).unwrap_or([1280.0, 820.0]),
+                initial_size: request
+                    .draft_scope()
+                    .and_then(|key| self.window_sizes.get(&key).copied())
+                    .unwrap_or([1280.0, 820.0]),
                 size_key: request.draft_scope(),
                 title: request.title.clone(),
                 request: Some(request),
@@ -240,41 +352,72 @@ impl SessionWindows {
     }
 
     fn close_work_blocked(&self, action: CloseAction) -> bool {
-        if action == CloseAction::Quit && self.root.close_work_blocked() { return true; }
-        self.windows.iter().filter(|window| match action {
-            CloseAction::Quit => true,
-            CloseAction::Window(id) | CloseAction::Database(id, _) => window.id == id,
-        }).any(|window| {
-            if window.request.is_some() { return true; }
-            match action {
-                CloseAction::Database(_, slot) => {
-                    let index = slot.saturating_sub(usize::from(slot > window.active_slot));
-                    let app = if slot == window.active_slot { window.app.as_deref() } else { window.parked.get(index).map(Box::as_ref) };
-                    app.is_none_or(Rustable::close_work_blocked)
+        if action == CloseAction::Quit && self.root.close_work_blocked() {
+            return true;
+        }
+        self.windows
+            .iter()
+            .filter(|window| match action {
+                CloseAction::Quit => true,
+                CloseAction::Window(id) | CloseAction::Database(id, _) => window.id == id,
+            })
+            .any(|window| {
+                if window.request.is_some() {
+                    return true;
                 }
-                _ => window.app.iter().chain(window.parked.iter()).any(|app| app.close_work_blocked()),
-            }
-        })
+                match action {
+                    CloseAction::Database(_, slot) => {
+                        let index = slot.saturating_sub(usize::from(slot > window.active_slot));
+                        let app = if slot == window.active_slot {
+                            window.app.as_deref()
+                        } else {
+                            window.parked.get(index).map(Box::as_ref)
+                        };
+                        app.is_none_or(Rustable::close_work_blocked)
+                    }
+                    _ => window
+                        .app
+                        .iter()
+                        .chain(window.parked.iter())
+                        .any(|app| app.close_work_blocked()),
+                }
+            })
     }
 
     fn confirm_close(&mut self, action: CloseAction, ctx: &egui::Context) {
         // Recheck every affected workspace before discarding anything.
-        if self.close_work_blocked(action) { return; }
-        if action == CloseAction::Quit { self.root.discard_for_close(); }
+        if self.close_work_blocked(action) {
+            return;
+        }
+        if action == CloseAction::Quit {
+            self.root.discard_for_close();
+        }
         for window in &mut self.windows {
             match action {
                 CloseAction::Quit => {
-                    for app in window.app.iter_mut().chain(window.parked.iter_mut()) { app.discard_for_close(); }
+                    for app in window.app.iter_mut().chain(window.parked.iter_mut()) {
+                        app.discard_for_close();
+                    }
                 }
                 CloseAction::Window(id) if id == window.id => {
-                    for app in window.app.iter_mut().chain(window.parked.iter_mut()) { app.discard_for_close(); }
+                    for app in window.app.iter_mut().chain(window.parked.iter_mut()) {
+                        app.discard_for_close();
+                    }
                     window.closed = true;
                 }
                 CloseAction::Database(id, slot) if id == window.id => {
                     let index = slot.saturating_sub(usize::from(slot > window.active_slot));
-                    let app = if slot == window.active_slot { window.app.as_deref_mut() } else { window.parked.get_mut(index).map(Box::as_mut) };
-                    if let Some(app) = app { app.discard_for_close(); }
-                    if let Ok(app) = window.close_workspace(slot) { self.root.archive_window(*app); }
+                    let app = if slot == window.active_slot {
+                        window.app.as_deref_mut()
+                    } else {
+                        window.parked.get_mut(index).map(Box::as_mut)
+                    };
+                    if let Some(app) = app {
+                        app.discard_for_close();
+                    }
+                    if let Ok(app) = window.close_workspace(slot) {
+                        self.root.archive_window(*app);
+                    }
                 }
                 _ => {}
             }
@@ -312,7 +455,11 @@ impl eframe::App for SessionWindows {
         }
         crate::updates::poll();
         let mut quit_requested = consume_quit(ctx) || crate::native_menu::take_requested();
-        set_close_confirmation_open(ctx, self.close_confirmation.is_some_and(|prompt| prompt.host == egui::ViewportId::ROOT));
+        set_close_confirmation_open(
+            ctx,
+            self.close_confirmation
+                .is_some_and(|prompt| prompt.host == egui::ViewportId::ROOT),
+        );
         #[cfg(all(unix, feature = "qa"))]
         if std::env::var_os("RUSTABLE_MATRIX_CONNECTOR_QA").is_some() {
             self.root.open_matrix_connector();
@@ -320,10 +467,18 @@ impl eframe::App for SessionWindows {
         }
         quit_requested |= self.root.render_launcher(ctx);
         #[cfg(all(unix, feature = "qa"))]
-        if self.matrix.is_some() { crate::matrix::capture_launcher(ctx); }
-        if !self.launcher_hidden { crate::ssh_prompt::show(ctx); }
+        if self.matrix.is_some() {
+            crate::matrix::capture_launcher(ctx);
+        }
+        if !self.launcher_hidden {
+            crate::ssh_prompt::show(ctx);
+        }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.crash_prompt.as_mut().is_some_and(|prompt| prompt.show(ctx)) {
+        if self
+            .crash_prompt
+            .as_mut()
+            .is_some_and(|prompt| prompt.show(ctx))
+        {
             self.crash_prompt = None;
         }
         let mut shared_changed = self.root.publish_shared_preferences();
@@ -335,147 +490,267 @@ impl eframe::App for SessionWindows {
         let root_close_requested = ctx.input(|input| input.viewport().close_requested());
         let mut manager_requested = false;
         let mut close_answer = None;
-        let confirmation_work_blocked = self.close_confirmation.is_some_and(|prompt| self.close_work_blocked(prompt.action));
+        let confirmation_work_blocked = self
+            .close_confirmation
+            .is_some_and(|prompt| self.close_work_blocked(prompt.action));
         for window in &mut self.windows {
-            ctx.show_viewport_immediate(window.id, window.viewport_builder(), |child_ctx, class| {
-                if class == egui::ViewportClass::Embedded {
-                    // Native desktop backends support immediate viewports. Never draw
-                    // a second full workspace over the root on an unsupported backend.
-                    self.root.window_error("This renderer does not support native session windows.");
-                    window.closed = true;
-                    return;
-                }
-                set_close_confirmation_open(child_ctx, self.close_confirmation.is_some_and(|prompt| prompt.host == window.id));
-                if let Some(rect) = child_ctx.input(|input| input.viewport().inner_rect) {
-                    window.remember_size(rect.size(), &mut self.window_sizes);
-                }
-                for app in &mut window.parked {
-                    app.poll_with_notifications(child_ctx);
-                    self.root.sync_window_preferences(app);
-                    self.root.sync_window_profile(app);
-                    shared_changed |= self.root.merge_window_preferences(app);
-                }
-                let requests = window.app.as_mut().map(|app| app.take_window_requests()).unwrap_or_default();
-                for request in requests {
-                    let database = match &request.connection {
-                        WindowConnection::Mysql(config) => Some(config.database.as_str()),
-                        WindowConnection::Postgres(config) => Some(config.database.as_str()),
-                        _ => None,
-                    };
-                    if let Some(index) = window.parked.iter().position(|app| app.workspace_database() == database) {
-                        window.switch_workspace(index);
-                    } else {
-                        let target = Box::new(self.root.new_window(child_ctx, request));
-                        #[allow(unused_mut)]
-                        if let Some(mut previous) = window.app.replace(target) {
-                            #[cfg(unix)]
-                            previous.pause_matrix(false);
-                            window.parked.insert(window.active_slot, previous);
-                        }
-                        window.active_slot = window.parked.len();
+            ctx.show_viewport_immediate(
+                window.id,
+                window.viewport_builder(),
+                |child_ctx, class| {
+                    if class == egui::ViewportClass::Embedded {
+                        // Native desktop backends support immediate viewports. Never draw
+                        // a second full workspace over the root on an unsupported backend.
+                        self.root
+                            .window_error("This renderer does not support native session windows.");
+                        window.closed = true;
+                        return;
                     }
-                }
-                {
-                    let app = window.app.get_or_insert_with(|| Box::new(self.root.new_window(child_ctx, window.request.take().expect("new session request"))));
-                    app.manager_shortcut(child_ctx);
-                    self.root.sync_window_preferences(app);
-                    self.root.sync_window_profile(app);
-                    #[cfg(unix)]
-                    if let Some(bridge) = &self.matrix { app.offer_matrix_connection(bridge.connector.as_ref()); }
-                    app.begin_workspace_frame(child_ctx);
-                }
-                let mut switch = None;
-                let mut close_database = None;
-                if !window.parked.is_empty() {
-                    egui::SidePanel::left("database-workspaces").exact_width(92.0).resizable(false)
-                        .frame(egui::Frame::new().fill(child_ctx.style().visuals.extreme_bg_color))
-                        .show(child_ctx, |ui| {
-                        #[cfg(unix)]
-                        if window.app.as_ref().is_some_and(|app|app.matrix_interaction_locked()) {
-                            ui.visuals_mut().disabled_alpha=0.82;
-                            ui.disable();
+                    set_close_confirmation_open(
+                        child_ctx,
+                        self.close_confirmation
+                            .is_some_and(|prompt| prompt.host == window.id),
+                    );
+                    if let Some(rect) = child_ctx.input(|input| input.viewport().inner_rect) {
+                        window.remember_size(rect.size(), &mut self.window_sizes);
+                    }
+                    for app in &mut window.parked {
+                        app.poll_with_notifications(child_ctx);
+                        self.root.sync_window_preferences(app);
+                        self.root.sync_window_profile(app);
+                        shared_changed |= self.root.merge_window_preferences(app);
+                    }
+                    let requests = window
+                        .app
+                        .as_mut()
+                        .map(|app| app.take_window_requests())
+                        .unwrap_or_default();
+                    for request in requests {
+                        let database = match &request.connection {
+                            WindowConnection::Mysql(config)
+                            | WindowConnection::SingleStore(config) => {
+                                Some(config.database.as_str())
+                            }
+                            WindowConnection::Postgres(config) => Some(config.database.as_str()),
+                            _ => None,
+                        };
+                        if let Some(index) = window
+                            .parked
+                            .iter()
+                            .position(|app| app.workspace_database() == database)
+                        {
+                            window.switch_workspace(index);
+                        } else {
+                            let target = Box::new(self.root.new_window(child_ctx, request));
+                            #[allow(unused_mut)]
+                            if let Some(mut previous) = window.app.replace(target) {
+                                #[cfg(unix)]
+                                previous.pause_matrix(false);
+                                window.parked.insert(window.active_slot, previous);
+                            }
+                            window.active_slot = window.parked.len();
                         }
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        for slot in 0..=window.parked.len() {
-                            let active = slot == window.active_slot;
-                            let parked_index = slot.saturating_sub(usize::from(slot > window.active_slot));
-                            let app = if active { window.app.as_deref() } else { Some(window.parked[parked_index].as_ref()) };
-                            if let Some(app) = app {
-                                let name = app.workspace_database().unwrap_or("Connecting…");
-                                let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 90.0), egui::Sense::click());
-                                if active { ui.painter().rect_filled(rect, 0.0, ui.visuals().panel_fill); }
-                                else { ui.painter().line_segment([rect.right_top(), rect.right_bottom()], ui.visuals().widgets.noninteractive.bg_stroke); }
-                                crate::app::navigator::paint_database_icon(ui.painter(), rect.center_top() + egui::vec2(0.0, 31.0), app.workspace_color(), 24.0);
-                                let mut job = egui::text::LayoutJob::simple_singleline(name.into(), egui::FontId::proportional(12.0), ui.visuals().text_color());
-                                job.wrap.max_width = rect.width() - 12.0; job.wrap.max_rows = 1;
-                                let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
-                                ui.painter().galley(egui::pos2(rect.center().x - galley.size().x * 0.5, rect.top() + 57.0), galley, ui.visuals().text_color());
-                                response.context_menu(|ui| {
-                                    if ui.button("Close database").clicked() {
-                                        close_database = Some(slot);
-                                        ui.close();
+                    }
+                    {
+                        let app = window.app.get_or_insert_with(|| {
+                            Box::new(self.root.new_window(
+                                child_ctx,
+                                window.request.take().expect("new session request"),
+                            ))
+                        });
+                        app.manager_shortcut(child_ctx);
+                        self.root.sync_window_preferences(app);
+                        self.root.sync_window_profile(app);
+                        #[cfg(unix)]
+                        if let Some(bridge) = &self.matrix {
+                            app.offer_matrix_connection(bridge.connector.as_ref());
+                        }
+                        app.begin_workspace_frame(child_ctx);
+                    }
+                    let mut switch = None;
+                    let mut close_database = None;
+                    if !window.parked.is_empty() {
+                        egui::SidePanel::left("database-workspaces")
+                            .exact_width(92.0)
+                            .resizable(false)
+                            .frame(
+                                egui::Frame::new().fill(child_ctx.style().visuals.extreme_bg_color),
+                            )
+                            .show(child_ctx, |ui| {
+                                #[cfg(unix)]
+                                if window
+                                    .app
+                                    .as_ref()
+                                    .is_some_and(|app| app.matrix_interaction_locked())
+                                {
+                                    ui.visuals_mut().disabled_alpha = 0.82;
+                                    ui.disable();
+                                }
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                for slot in 0..=window.parked.len() {
+                                    let active = slot == window.active_slot;
+                                    let parked_index =
+                                        slot.saturating_sub(usize::from(slot > window.active_slot));
+                                    let app = if active {
+                                        window.app.as_deref()
+                                    } else {
+                                        Some(window.parked[parked_index].as_ref())
+                                    };
+                                    if let Some(app) = app {
+                                        let name =
+                                            app.workspace_database().unwrap_or("Connecting…");
+                                        let (rect, response) = ui.allocate_exact_size(
+                                            egui::vec2(ui.available_width(), 90.0),
+                                            egui::Sense::click(),
+                                        );
+                                        if active {
+                                            ui.painter().rect_filled(
+                                                rect,
+                                                0.0,
+                                                ui.visuals().panel_fill,
+                                            );
+                                        } else {
+                                            ui.painter().line_segment(
+                                                [rect.right_top(), rect.right_bottom()],
+                                                ui.visuals().widgets.noninteractive.bg_stroke,
+                                            );
+                                        }
+                                        crate::app::navigator::paint_database_icon(
+                                            ui.painter(),
+                                            rect.center_top() + egui::vec2(0.0, 31.0),
+                                            app.workspace_color(),
+                                            24.0,
+                                        );
+                                        let mut job = egui::text::LayoutJob::simple_singleline(
+                                            name.into(),
+                                            egui::FontId::proportional(12.0),
+                                            ui.visuals().text_color(),
+                                        );
+                                        job.wrap.max_width = rect.width() - 12.0;
+                                        job.wrap.max_rows = 1;
+                                        let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                                        ui.painter().galley(
+                                            egui::pos2(
+                                                rect.center().x - galley.size().x * 0.5,
+                                                rect.top() + 57.0,
+                                            ),
+                                            galley,
+                                            ui.visuals().text_color(),
+                                        );
+                                        response.context_menu(|ui| {
+                                            if ui.button("Close database").clicked() {
+                                                close_database = Some(slot);
+                                                ui.close();
+                                            }
+                                        });
+                                        if response.on_hover_text(name).clicked() && !active {
+                                            switch = Some(parked_index);
+                                        }
+                                    }
+                                }
+                            });
+                    }
+                    if let Some(index) = switch {
+                        window.switch_workspace(index);
+                        child_ctx.memory_mut(|memory| {
+                            if let Some(id) = memory.focused() {
+                                memory.surrender_focus(id);
+                            }
+                        });
+                    }
+                    if let Some(slot) = close_database {
+                        match window.close_workspace(slot) {
+                            Ok(app) => {
+                                self.root.archive_window(*app);
+                                closed_database = true;
+                                shared_changed = true;
+                                child_ctx.memory_mut(|memory| {
+                                    if let Some(id) = memory.focused() {
+                                        memory.surrender_focus(id);
                                     }
                                 });
-                                if response.on_hover_text(name).clicked() && !active { switch = Some(parked_index); }
+                            }
+                            Err(_) => {
+                                self.close_confirmation = Some(CloseConfirmation {
+                                    action: CloseAction::Database(window.id, slot),
+                                    host: window.id,
+                                });
                             }
                         }
-                    });
-                }
-                if let Some(index) = switch {
-                    window.switch_workspace(index);
-                    child_ctx.memory_mut(|memory| { if let Some(id) = memory.focused() { memory.surrender_focus(id); } });
-                }
-                if let Some(slot) = close_database {
-                    match window.close_workspace(slot) {
-                        Ok(app) => {
-                            self.root.archive_window(*app);
-                            closed_database = true;
-                            shared_changed = true;
-                            child_ctx.memory_mut(|memory| { if let Some(id) = memory.focused() { memory.surrender_focus(id); } });
-                        }
-                        Err(_) => {
-                            self.close_confirmation = Some(CloseConfirmation { action: CloseAction::Database(window.id, slot), host: window.id });
+                        if window.closed {
+                            return;
                         }
                     }
-                    if window.closed { return; }
-                }
-                let parked_blocked = window.parked.iter().any(|app| app.close_blocked());
-                let app = window.app.get_or_insert_with(|| Box::new(self.root.new_window(child_ctx, window.request.take().expect("new session request"))));
-                quit_requested |= consume_quit(child_ctx);
-                app.manager_shortcut(child_ctx);
-                self.root.sync_window_preferences(app);
-                if self.root.sync_window_profile(app) { child_ctx.request_repaint(); }
-                set_close_confirmation_open(child_ctx, self.close_confirmation.is_some_and(|prompt| prompt.host == window.id));
-                app.render_workspace_frame(child_ctx);
-                #[cfg(all(unix, feature = "qa"))]
-                if self.matrix.is_some() && window.id == egui::ViewportId::from_hash_of("matrix-fixture") {
-                    app.grant_matrix_fixture(child_ctx);
-                }
-                if self.launcher_hidden { crate::ssh_prompt::show(child_ctx); }
-                if app.has_connection() && window.title != app.active_connection_name() {
-                    window.title = app.active_connection_name().to_owned();
-                    child_ctx.request_repaint();
-                }
-                shared_changed |= self.root.merge_window_preferences(app);
-                if app.take_manager_request() {
-                    self.root.select_manager_profile(app.active_profile_id());
-                    manager_requested = true;
-                }
-                if child_ctx.input(|input| input.viewport().close_requested()) {
-                    if app.close_blocked() || parked_blocked {
-                        child_ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                        if self.close_confirmation.is_none() {
-                            self.close_confirmation = Some(CloseConfirmation { action: CloseAction::Window(window.id), host: window.id });
+                    let parked_blocked = window.parked.iter().any(|app| app.close_blocked());
+                    let app = window.app.get_or_insert_with(|| {
+                        Box::new(self.root.new_window(
+                            child_ctx,
+                            window.request.take().expect("new session request"),
+                        ))
+                    });
+                    quit_requested |= consume_quit(child_ctx);
+                    app.manager_shortcut(child_ctx);
+                    self.root.sync_window_preferences(app);
+                    if self.root.sync_window_profile(app) {
+                        child_ctx.request_repaint();
+                    }
+                    set_close_confirmation_open(
+                        child_ctx,
+                        self.close_confirmation
+                            .is_some_and(|prompt| prompt.host == window.id),
+                    );
+                    app.render_workspace_frame(child_ctx);
+                    #[cfg(all(unix, feature = "qa"))]
+                    if self.matrix.is_some()
+                        && window.id == egui::ViewportId::from_hash_of("matrix-fixture")
+                    {
+                        app.grant_matrix_fixture(child_ctx);
+                    }
+                    if self.launcher_hidden {
+                        crate::ssh_prompt::show(child_ctx);
+                    }
+                    if app.has_connection() && window.title != app.active_connection_name() {
+                        window.title = app.active_connection_name().to_owned();
+                        child_ctx.request_repaint();
+                    }
+                    shared_changed |= self.root.merge_window_preferences(app);
+                    if app.take_manager_request() {
+                        self.root.select_manager_profile(app.active_profile_id());
+                        manager_requested = true;
+                    }
+                    if child_ctx.input(|input| input.viewport().close_requested()) {
+                        if app.close_blocked() || parked_blocked {
+                            child_ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                            if self.close_confirmation.is_none() {
+                                self.close_confirmation = Some(CloseConfirmation {
+                                    action: CloseAction::Window(window.id),
+                                    host: window.id,
+                                });
+                            }
+                        } else {
+                            window.closed = true;
                         }
-                    } else { window.closed = true; }
-                }
-                let connected = app.has_connection();
-                window.connection_completed(connected);
-                if let Some(prompt) = self.close_confirmation.filter(|prompt| prompt.host == window.id) {
-                    let local_work_blocked = window.request.is_some() || window.app.iter().chain(window.parked.iter()).any(|app| app.close_work_blocked());
-                    close_answer = close_confirmation(child_ctx, prompt.action, confirmation_work_blocked || local_work_blocked);
-                }
-            });
+                    }
+                    let connected = app.has_connection();
+                    window.connection_completed(connected);
+                    if let Some(prompt) = self
+                        .close_confirmation
+                        .filter(|prompt| prompt.host == window.id)
+                    {
+                        let local_work_blocked = window.request.is_some()
+                            || window
+                                .app
+                                .iter()
+                                .chain(window.parked.iter())
+                                .any(|app| app.close_work_blocked());
+                        close_answer = close_confirmation(
+                            child_ctx,
+                            prompt.action,
+                            confirmation_work_blocked || local_work_blocked,
+                        );
+                    }
+                },
+            );
         }
         if shared_changed {
             ctx.request_repaint_of(egui::ViewportId::ROOT);
@@ -486,38 +761,59 @@ impl eframe::App for SessionWindows {
                 ctx.request_repaint_of(window.id);
             }
         }
-        if let Some(prompt) = self.close_confirmation.filter(|prompt| prompt.host == egui::ViewportId::ROOT) {
+        if let Some(prompt) = self
+            .close_confirmation
+            .filter(|prompt| prompt.host == egui::ViewportId::ROOT)
+        {
             close_answer = close_confirmation(ctx, prompt.action, confirmation_work_blocked);
         }
         if let Some(answer) = close_answer
             && let Some(prompt) = self.close_confirmation.take()
         {
             if answer {
-                if self.close_work_blocked(prompt.action) { self.close_confirmation = Some(prompt); }
-                else { self.confirm_close(prompt.action, ctx); }
+                if self.close_work_blocked(prompt.action) {
+                    self.close_confirmation = Some(prompt);
+                } else {
+                    self.confirm_close(prompt.action, ctx);
+                }
             }
             ctx.request_repaint_of(prompt.host);
         }
         for window in self.windows.iter_mut().filter(|window| window.closed) {
-            if let Some(app) = window.app.take() { self.root.archive_window(*app); }
-            for app in window.parked.drain(..) { self.root.archive_window(*app); }
+            if let Some(app) = window.app.take() {
+                self.root.archive_window(*app);
+            }
+            for app in window.parked.drain(..) {
+                self.root.archive_window(*app);
+            }
         }
         let closed_window = self.windows.iter().any(|window| window.closed);
         self.windows.retain(|window| !window.closed);
-        if (closed_window || closed_database) && let Some(storage) = frame.storage_mut() {
+        if (closed_window || closed_database)
+            && let Some(storage) = frame.storage_mut()
+        {
             self.save(storage);
             storage.flush();
         }
         let blocked_window = self.windows.iter().position(|window| {
-            window.request.is_some() || window.app.as_ref().is_some_and(|app| app.close_blocked()) || window.parked.iter().any(|app| app.close_blocked())
+            window.request.is_some()
+                || window.app.as_ref().is_some_and(|app| app.close_blocked())
+                || window.parked.iter().any(|app| app.close_blocked())
         });
         if quit_requested {
             if self.root.close_blocked() || blocked_window.is_some() {
                 self.quitting = false;
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                let host = blocked_window.map(|index| self.windows[index].id).unwrap_or(egui::ViewportId::ROOT);
-                self.close_confirmation = Some(CloseConfirmation { action: CloseAction::Quit, host });
-                if host == egui::ViewportId::ROOT { manager_requested = true; }
+                let host = blocked_window
+                    .map(|index| self.windows[index].id)
+                    .unwrap_or(egui::ViewportId::ROOT);
+                self.close_confirmation = Some(CloseConfirmation {
+                    action: CloseAction::Quit,
+                    host,
+                });
+                if host == egui::ViewportId::ROOT {
+                    manager_requested = true;
+                }
                 ctx.send_viewport_cmd_to(host, egui::ViewportCommand::Focus);
                 ctx.request_repaint_of(host);
             } else {
@@ -530,7 +826,9 @@ impl eframe::App for SessionWindows {
             // sessions or silently commit/discard their state.
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.hand_off_launcher(ctx);
-            if !self.launcher_hidden && let Some(window) = self.windows.first() {
+            if !self.launcher_hidden
+                && let Some(window) = self.windows.first()
+            {
                 ctx.send_viewport_cmd_to(window.id, egui::ViewportCommand::Focus);
             }
         }
@@ -553,11 +851,18 @@ impl eframe::App for SessionWindows {
             });
         }
         if let Some(error) = self.update_save_error.clone() {
-            egui::Window::new("Update restart postponed").collapsible(false).resizable(false).show(ctx, |ui| {
-                ui.label("Could not save your SQL drafts and settings. Rustable will stay open.");
-                ui.label(error);
-                if ui.button("Retry saving").clicked() { self.update_save_error = None; }
-            });
+            egui::Window::new("Update restart postponed")
+                .collapsible(false)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.label(
+                        "Could not save your SQL drafts and settings. Rustable will stay open.",
+                    );
+                    ui.label(error);
+                    if ui.button("Retry saving").clicked() {
+                        self.update_save_error = None;
+                    }
+                });
         }
         if crate::updates::restart_pending() && !blocked && self.update_save_error.is_none() {
             // Persist all windows' drafts/preferences before releasing Sparkle's restart.
@@ -572,7 +877,9 @@ impl eframe::App for SessionWindows {
             }
         }
     }
-    fn auto_save_interval(&self) -> std::time::Duration { std::time::Duration::from_secs(5) }
+    fn auto_save_interval(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(5)
+    }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, "connection-window-sizes", &self.window_sizes);
@@ -582,7 +889,9 @@ impl eframe::App for SessionWindows {
         // Child documents join the recovery pool, never overwrite root profiles or
         // execute automatically after restart. Password-bearing requests are excluded.
         for window in &mut self.windows {
-            for app in window.app.iter_mut().chain(window.parked.iter_mut()) { self.root.merge_window_preferences(app); }
+            for app in window.app.iter_mut().chain(window.parked.iter_mut()) {
+                self.root.merge_window_preferences(app);
+            }
         }
         let documents = self
             .windows
@@ -628,7 +937,7 @@ mod launcher_tests {
             request: None,
             app: None,
             parked: Vec::new(),
-                active_slot: 0,
+            active_slot: 0,
             closed: false,
             connected: false,
         }
@@ -641,10 +950,16 @@ mod launcher_tests {
             matrix: None,
             #[cfg(not(target_arch = "wasm32"))]
             crash_prompt: None,
-            root: Rustable::new(&cc), windows: vec![], next_id: 1,
-            launcher_hidden: false, quitting: false, close_confirmation: None,
-            native_menu_installed: false, migrate_launcher_size: false,
-            update_save_error: None, window_sizes: Default::default(),
+            root: Rustable::new(&cc),
+            windows: vec![],
+            next_id: 1,
+            launcher_hidden: false,
+            quitting: false,
+            close_confirmation: None,
+            native_menu_installed: false,
+            migrate_launcher_size: false,
+            update_save_error: None,
+            window_sizes: Default::default(),
         }
     }
 
@@ -656,13 +971,23 @@ mod launcher_tests {
             let mut samples = Vec::new();
             for frame in 0..180 {
                 let start = std::time::Instant::now();
-                let output = ctx.run(egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(760.0, 600.0))),
-                    time: Some(frame as f64 / 120.0 + if frame >= 100 { 30.0 } else { 0.0 }),
-                    ..Default::default()
-                }, |ctx| { close_confirmation(ctx, CloseAction::Quit, blocked); });
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(760.0, 600.0),
+                        )),
+                        time: Some(frame as f64 / 120.0 + if frame >= 100 { 30.0 } else { 0.0 }),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        close_confirmation(ctx, CloseAction::Quit, blocked);
+                    },
+                );
                 let _ = ctx.tessellate(output.shapes, output.pixels_per_point);
-                if frame >= 20 { samples.push(start.elapsed().as_secs_f64() * 1000.0); }
+                if frame >= 20 {
+                    samples.push(start.elapsed().as_secs_f64() * 1000.0);
+                }
             }
             samples.sort_by(f64::total_cmp);
             crate::ui_benchmark::report(&format!("close/confirmation/{blocked}"), &samples);
@@ -686,7 +1011,13 @@ mod launcher_tests {
         // Closing a clean database need not close or discard its busy neighbor.
         manager.confirm_close(CloseAction::Database(id, 0), &ctx);
         assert!(!manager.windows[0].closed);
-        assert!(manager.windows[0].app.as_ref().unwrap().close_work_blocked());
+        assert!(
+            manager.windows[0]
+                .app
+                .as_ref()
+                .unwrap()
+                .close_work_blocked()
+        );
         assert!(manager.windows[0].parked.is_empty());
         manager.windows[0].app = Some(Box::new(Rustable::new(&cc)));
         manager.confirm_close(CloseAction::Window(id), &ctx);
@@ -697,25 +1028,53 @@ mod launcher_tests {
     fn discard_confirmation_buttons_cancel_or_explicitly_discard() {
         fn center(shape: &egui::Shape, label: &str) -> Option<egui::Pos2> {
             match shape {
-                egui::Shape::Text(text) if text.galley.text() == label => Some(text.pos + text.galley.size() * 0.5),
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.pos + text.galley.size() * 0.5)
+                }
                 egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| center(shape, label)),
                 _ => None,
             }
         }
-        for (blocked, label, expected) in [(false, "Cancel", Some(false)), (false, "Discard", Some(true)), (true, "Cancel", Some(false)), (true, "Discard", None)] {
+        for (blocked, label, expected) in [
+            (false, "Cancel", Some(false)),
+            (false, "Discard", Some(true)),
+            (true, "Cancel", Some(false)),
+            (true, "Discard", None),
+        ] {
             let ctx = egui::Context::default();
             let mut answer = None;
-            let mut render = |events| ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(760.0, 600.0))),
-                events, ..Default::default()
-            }, |ctx| { answer = close_confirmation(ctx, CloseAction::Quit, blocked); });
+            let mut render = |events| {
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(760.0, 600.0),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        answer = close_confirmation(ctx, CloseAction::Quit, blocked);
+                    },
+                )
+            };
             render(vec![]);
             let output = render(vec![]);
-            let pos = output.shapes.iter().find_map(|shape| center(&shape.shape, label)).unwrap();
+            let pos = output
+                .shapes
+                .iter()
+                .find_map(|shape| center(&shape.shape, label))
+                .unwrap();
             for pressed in [true, false] {
-                render(vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton {
-                    pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
-                }]);
+                render(vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]);
             }
             assert_eq!(answer, expected);
         }
@@ -725,12 +1084,28 @@ mod launcher_tests {
     fn close_confirmation_escape_cancels_and_enter_does_not_discard() {
         for blocked in [false, true] {
             let ctx = egui::Context::default();
-            let _ = ctx.run(Default::default(), |ctx| { close_confirmation(ctx, CloseAction::Quit, blocked); });
+            let _ = ctx.run(Default::default(), |ctx| {
+                close_confirmation(ctx, CloseAction::Quit, blocked);
+            });
             for (key, expected) in [(egui::Key::Enter, None), (egui::Key::Escape, Some(false))] {
-                let _ = ctx.run(egui::RawInput {
-                    events: vec![egui::Event::Key { key, physical_key: None, pressed: true,
-                        repeat: false, modifiers: egui::Modifiers::NONE }], ..Default::default()
-                }, |ctx| assert_eq!(close_confirmation(ctx, CloseAction::Quit, blocked), expected));
+                let _ = ctx.run(
+                    egui::RawInput {
+                        events: vec![egui::Event::Key {
+                            key,
+                            physical_key: None,
+                            pressed: true,
+                            repeat: false,
+                            modifiers: egui::Modifiers::NONE,
+                        }],
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        assert_eq!(
+                            close_confirmation(ctx, CloseAction::Quit, blocked),
+                            expected
+                        )
+                    },
+                );
             }
         }
     }
@@ -749,12 +1124,26 @@ mod launcher_tests {
                 let closed = window.close_workspace(close_slot).ok().unwrap();
                 assert_eq!(&*closed as *const Rustable, identities[close_slot]);
                 assert!(!window.closed);
-                let mut remaining: Vec<_> = window.parked.iter().map(|app| &**app as *const Rustable).collect();
-                remaining.insert(window.active_slot, &**window.app.as_ref().unwrap() as *const Rustable);
-                let expected: Vec<_> = identities.iter().enumerate().filter_map(|(i, id)| (i != close_slot).then_some(*id)).collect();
+                let mut remaining: Vec<_> = window
+                    .parked
+                    .iter()
+                    .map(|app| &**app as *const Rustable)
+                    .collect();
+                remaining.insert(
+                    window.active_slot,
+                    &**window.app.as_ref().unwrap() as *const Rustable,
+                );
+                let expected: Vec<_> = identities
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, id)| (i != close_slot).then_some(*id))
+                    .collect();
                 assert_eq!(remaining, expected);
                 if close_slot != active_slot {
-                    assert_eq!(&**window.app.as_ref().unwrap() as *const Rustable, identities[active_slot]);
+                    assert_eq!(
+                        &**window.app.as_ref().unwrap() as *const Rustable,
+                        identities[active_slot]
+                    );
                 }
             }
         }
@@ -781,10 +1170,18 @@ mod launcher_tests {
         let mut applied = window.viewport_builder();
         // Includes fractional sizes, a Retina/non-Retina transition, and normal
         // user resizing. None should turn an observation into a resize request.
-        for size in [[1280.5, 820.5], [1920.0, 1080.0], [960.0, 640.0], [1440.0, 900.0]] {
+        for size in [
+            [1280.5, 820.5],
+            [1920.0, 1080.0],
+            [960.0, 640.0],
+            [1440.0, 900.0],
+        ] {
             window.remember_size(size.into(), &mut saved);
             let (commands, recreate) = applied.patch(window.viewport_builder());
-            assert!(commands.is_empty(), "unexpected resize feedback: {commands:?}");
+            assert!(
+                commands.is_empty(),
+                "unexpected resize feedback: {commands:?}"
+            );
             assert!(!recreate);
             assert_eq!(saved["connection:database"], size);
         }
@@ -795,7 +1192,10 @@ mod launcher_tests {
         assert_eq!(window.initial_size, [1280.0, 820.0]);
         let mut reopened = test_window();
         reopened.initial_size = saved["connection:database"];
-        assert_eq!(reopened.viewport_builder().inner_size, Some(egui::vec2(1440.0, 900.0)));
+        assert_eq!(
+            reopened.viewport_builder().inner_size,
+            Some(egui::vec2(1440.0, 900.0))
+        );
     }
 
     #[test]

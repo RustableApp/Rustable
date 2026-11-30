@@ -75,7 +75,9 @@ pub fn paint_execution_target(
 
 /// Database offsets are UTF-8 bytes; the editor paints Unicode character ranges.
 pub fn error_token_range(sql: &str, offset: usize) -> Option<std::ops::Range<usize>> {
-    if offset > sql.len() || !sql.is_char_boundary(offset) || sql.is_empty() { return None; }
+    if offset > sql.len() || !sql.is_char_boundary(offset) || sql.is_empty() {
+        return None;
+    }
     let chars: Vec<char> = sql.chars().collect();
     let start = sql[..offset].chars().count().min(chars.len() - 1);
     let mut end = start + 1;
@@ -84,17 +86,32 @@ pub fn error_token_range(sql: &str, offset: usize) -> Option<std::ops::Range<usi
         while end < chars.len() {
             if chars[end] == first {
                 end += 1;
-                if chars.get(end) == Some(&first) { end += 1; } else { break; }
-            } else { end += 1; }
+                if chars.get(end) == Some(&first) {
+                    end += 1;
+                } else {
+                    break;
+                }
+            } else {
+                end += 1;
+            }
         }
     } else if first.is_alphanumeric() || first == '_' {
-        while end < chars.len() && (chars[end].is_alphanumeric() || matches!(chars[end], '_' | '$')) { end += 1; }
+        while end < chars.len() && (chars[end].is_alphanumeric() || matches!(chars[end], '_' | '$'))
+        {
+            end += 1;
+        }
     }
     Some(start..end)
 }
 
-pub fn paint_query_error(ui: &egui::Ui, output: &egui::text_edit::TextEditOutput, range: std::ops::Range<usize>) {
-    let painter = ui.painter().with_clip_rect(output.text_clip_rect.intersect(ui.clip_rect()));
+pub fn paint_query_error(
+    ui: &egui::Ui,
+    output: &egui::text_edit::TextEditOutput,
+    range: std::ops::Range<usize>,
+) {
+    let painter = ui
+        .painter()
+        .with_clip_rect(output.text_clip_rect.intersect(ui.clip_rect()));
     let color = Color32::from_rgba_unmultiplied(220, 50, 65, 100);
     let mut row_start = 0;
     for row in &output.galley.rows {
@@ -105,7 +122,14 @@ pub fn paint_query_error(ui: &egui::Ui, output: &egui::text_edit::TextEditOutput
             let left = output.galley_pos.x + row.pos.x + row.x_offset(start - row_start);
             let right = output.galley_pos.x + row.pos.x + row.x_offset(end - row_start);
             let top = output.galley_pos.y + row.pos.y;
-            painter.rect_filled(egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right.max(left + 4.0), top + row.size.y)), 0.0, color);
+            painter.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(left, top),
+                    egui::pos2(right.max(left + 4.0), top + row.size.y),
+                ),
+                0.0,
+                color,
+            );
         }
         row_start = row_end + usize::from(row.ends_with_newline);
     }
@@ -178,15 +202,25 @@ pub fn paint_line_numbers(
                 ui.visuals().weak_text_color()
             };
             let mut job = egui::text::LayoutJob::simple(
-                line.to_string(), FontId::monospace(sql_highlight::EDITOR_FONT_SIZE), color, f32::INFINITY);
+                line.to_string(),
+                FontId::monospace(sql_highlight::EDITOR_FONT_SIZE),
+                color,
+                f32::INFINITY,
+            );
             job.sections[0].format.line_height = Some(sql_highlight::EDITOR_LINE_HEIGHT);
             let number = ui.fonts_mut(|fonts| fonts.layout_job(job));
             // Centering an independently laid-out label rounds differently from
             // the editor's explicit line height. Match its glyph baseline instead.
-            let baseline_offset = row.glyphs.first().zip(number.rows[0].glyphs.first())
+            let baseline_offset = row
+                .glyphs
+                .first()
+                .zip(number.rows[0].glyphs.first())
                 .map_or(0.0, |(text, number)| text.pos.y - number.pos.y);
             painter.galley(
-                egui::pos2(gutter.right() - 8.0 - number.size().x, top + baseline_offset),
+                egui::pos2(
+                    gutter.right() - 8.0 - number.size().x,
+                    top + baseline_offset,
+                ),
                 number,
                 color,
             );
@@ -206,7 +240,13 @@ mod line_tests {
         let sql = "SELECT '😀'; SELECT * \"public\".block";
         let start = sql.find('"').unwrap();
         let range = error_token_range(sql, start).unwrap();
-        assert_eq!(sql.chars().skip(range.start).take(range.len()).collect::<String>(), "\"public\"");
+        assert_eq!(
+            sql.chars()
+                .skip(range.start)
+                .take(range.len())
+                .collect::<String>(),
+            "\"public\""
+        );
         assert!(error_token_range(sql, sql.find('😀').unwrap() + 1).is_none());
         assert!(error_token_range(sql, sql.len() + 1).is_none());
         assert!(error_token_range("", 0).is_none());
@@ -245,8 +285,11 @@ mod line_tests {
             let mut baselines = Vec::new();
             let output = ctx.run(Default::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
-                    let gutter = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(40.0, 300.0));
-                    let editor = egui::TextEdit::multiline(&mut sql).layouter(&mut editor_layout).show(ui);
+                    let gutter =
+                        egui::Rect::from_min_size(ui.cursor().min, egui::vec2(40.0, 300.0));
+                    let editor = egui::TextEdit::multiline(&mut sql)
+                        .layouter(&mut editor_layout)
+                        .show(ui);
                     for row in &editor.galley.rows {
                         baselines.push(row.glyphs.first().map(|glyph| {
                             (
@@ -262,10 +305,14 @@ mod line_tests {
             for shape in output.shapes {
                 if let egui::Shape::Text(text) = shape.shape
                     && let Ok(line) = text.galley.text().parse::<usize>()
-                    && let Some((baseline, font_height, line_height)) = baselines[line - 1] {
+                    && let Some((baseline, font_height, line_height)) = baselines[line - 1]
+                {
                     let row = &text.galley.rows[0];
                     let glyph = &row.glyphs[0];
-                    assert!((text.pos.y + row.pos.y + glyph.pos.y - baseline).abs() < 0.01, "scale {scale}, line {line}");
+                    assert!(
+                        (text.pos.y + row.pos.y + glyph.pos.y - baseline).abs() < 0.01,
+                        "scale {scale}, line {line}"
+                    );
                     assert_eq!(glyph.font_height, font_height);
                     assert_eq!(glyph.line_height, line_height);
                 }
@@ -722,6 +769,15 @@ mod indentation_tests {
 /// Only invoked for a delimiter edit, never on idle layout or ordinary typing.
 pub fn parentheses_allowed(sql: &str, dialect: crate::sql::Dialect) -> bool {
     use crate::sql::Dialect;
+    if dialect == Dialect::ClickHouse {
+        return crate::sql::clickhouse::parentheses_allowed(sql);
+    }
+    match dialect {
+        Dialect::Oracle => return crate::sql::oracle::parentheses_allowed(sql),
+        Dialect::BigQuery => return crate::sql::bigquery::parentheses_allowed(sql),
+        Dialect::Snowflake => return crate::sql::snowflake::parentheses_allowed(sql),
+        _ => {}
+    }
     let b = sql.as_bytes();
     let mut i = 0;
     while i < b.len() {
@@ -758,7 +814,7 @@ pub fn parentheses_allowed(sql: &str, dialect: crate::sql::Dialect) -> bool {
                 return false;
             }
         } else if matches!(b[i], b'\'' | b'"' | b'`')
-            || b[i] == b'[' && matches!(dialect, Dialect::Sqlite)
+            || b[i] == b'[' && matches!(dialect, Dialect::Sqlite | Dialect::SqlServer)
         {
             let quote = b[i];
             let end = if quote == b'[' { b']' } else { quote };
@@ -768,6 +824,8 @@ pub fn parentheses_allowed(sql: &str, dialect: crate::sql::Dialect) -> bool {
                         && quote != b'`'
                         && !(quote == b'"' && mode.ansi_quotes)
                 }
+                Dialect::Redshift | Dialect::Snowflake => quote == b'\'',
+                Dialect::BigQuery => true,
                 Dialect::Postgres => {
                     quote == b'\''
                         && i > 0
@@ -834,3 +892,6 @@ pub fn parentheses_allowed(sql: &str, dialect: crate::sql::Dialect) -> bool {
 #[cfg(test)]
 #[path = "editor_assist_tests.rs"]
 mod assist_tests;
+
+#[cfg(test)]
+mod pairing_benchmark;

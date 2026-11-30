@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: App source ref (blank uses this workflow ref)
+        description: Source ref for app and packaging tooling (blank uses this workflow ref)
         type: string
       platform:
         description: Platform to package
@@ -25,17 +25,7 @@ jobs:
         with:
           ref: ${{ inputs.source_ref || github.ref }}
           persist-credentials: false
-      - name: Check out packaging tooling from workflow revision
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: ${{ github.sha }}
-          path: packaging-tooling
-          sparse-checkout: scripts/package-release.py
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-      - name: Use current packaging tooling
-        shell: bash
-        run: cp packaging-tooling/scripts/package-release.py scripts/package-release.py
+      # App, packaging scripts and tool pins all come from the selected source ref.
       - uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
@@ -50,7 +40,7 @@ jobs:
         id: lsp-toolchain
         shell: bash
         run: echo "version=$(mise exec -- rustc --version | tr ' ' '-')" >> "$GITHUB_OUTPUT"
-      # Exact matches only: the packaging helper reuses existing server binaries.
+      # Exact cache matches; the helper also validates its build fingerprint.
       # Registry sources are needed to generate the bundled license notices.
       - name: Cache pinned language servers and license sources
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
@@ -60,6 +50,7 @@ jobs:
             target/lsp-tools/bin
             target/pg-language-server/release/rustable-postgres-language-server
             target/pg-language-server/release/rustable-postgres-language-server.exe
+            target/pg-language-server/build-fingerprint.txt
             ~/.cargo/registry/src
       - name: Linux development libraries
         if: runner.os == 'Linux'

@@ -2654,3 +2654,85 @@ passed, all through mise. The performance runner's eight Python tests passed.
 The QA-feature build and wasm library check also completed; wasm emitted existing
 platform-unused warnings. Windows validation was a winit library cross-check for
 `aarch64-pc-windows-msvc`, not a full Windows app build/runtime test.
+
+## Connector design release checkpoint (2026-11-29)
+
+Compared the complete candidate against `8aa131a7e7de2702ad48641bf4189a536cb726df` on Apple M4 Max, macOS 27.2.1 arm64, mise-selected Rust 1.99.1, release profile. Five alternating base/candidate runs passed all **28 shared metrics**, including SQL editor and Redis. The largest median per-run p95 increase was **7.3%**, below the unchanged 10% investigation threshold. Raw results and environment are retained in `target/connection-expansion-design-ui-performance/`.
+
+Nine additional candidate-only workload functions ran five times serially, producing 22 cases. These cover document selection, compact tree scrolling, tree folding, Dynamo key builder/advanced modes, Influx Table/Chart/Both, Cassandra and the connector picker. The tree workload includes fold-cache updates within the measured interval. No baseline equivalence is claimed for these new interactions. Representative median per-run CPU measurements (milliseconds):
+
+| Scenario | p50 | p95 | p99 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| documents/tree-fold/600x560 | 0.0411 | 0.0587 | 0.0613 | 0.0620 |
+| documents/compact-tree-scroll/760x640 | 0.0755 | 0.0812 | 0.0882 | 0.1434 |
+| dynamodb/query-builder/1280 | 0.0710 | 0.0819 | 0.0975 | 0.1348 |
+| influx/result-modes/1280 | 0.0963 | 0.1358 | 0.1541 | 0.1550 |
+| cassandra/workspace/1280 | 0.0730 | 0.0789 | 0.0825 | 0.0844 |
+| connectors/picker/760 | 0.0138 | 0.0483 | 0.0643 | 0.0762 |
+
+Maximum above is the median of per-run maxima, not a pooled worst stall. Raw sorted samples, first-use/after-idle logs, binary SHA-256 and inherited machine/toolchain metadata live in `specialized/` beneath that report directory. Fixtures use headless egui default scale (1×); sizes, warmups and sample counts are preserved in the workload sources and logs. Native screenshots use the real app at 2× scale and are separate visual evidence. These CPU checks do not measure GPU presentation, input-to-display latency, display refresh rate, mixed-DPI behavior or monitor reconnection.
+
+The baseline fixture adapter removes only explicit SQLite/PostgreSQL capability assignments from old code that inferred identical capabilities from the engine. Engine, data, action and viewport fixtures are unchanged. `design-source-manifest.json` records the measured design sources and the pre-candidate-build copy/test instrumentation adjustments.
+
+### Connection artwork follow-up (in progress)
+
+The first isolated, five-pair release comparison against the retained pre-artwork
+candidate measured +11.19% p95 for the 500px picker (0.05250 → 0.05838 ms), +8.74%
+for the 760px picker, and +10.49% for saved-connection clicks (0.07546 → 0.08338 ms).
+The editor control was unchanged; the two PostgreSQL form cases were +7.87% and
++0.23%. These measurements are **not a pass** under the 10% investigation rule.
+Raw samples, p50/p95/p99/max and binary hashes remain in
+`target/connection-logo-review/performance-initial/`.
+
+Review found that the shared logo painter decoded/looked up textures even when
+the containing connection tile was clipped. It now returns before image-loader
+and texture work for invisible bounds. This retains the requested actual logos
+and the existing shared cache while deferring work to visible items. The corrected
+release executable is rebuilding for the same serial comparison. No threshold or
+fixture was changed; no repeat results are claimed yet. As before, these are CPU
+layout/tessellation measurements, not native input-to-display latency.
+
+The clipping experiment improved saved-connection p95 to +4.20%, but worsened
+picker p95 to +76.55% (500px) and +28.52% (760px), with maxima below 0.3 ms.
+Those results are retained in `performance-clipped/` and are not accepted. The
+vendor SVG cache evicts unused sizes when an asset has multiple rendered sizes;
+skipping cache access can therefore cause later navigation to decode again.
+The clipping shortcut was removed. Loader installation now occurs once per
+containing connection view/picker/contact sheet, instead of once per logo, while
+normal texture access keeps sizes available for scrolling. This is rebuilding
+for the unchanged workload; it is not yet a performance pass.
+
+Final logo-specific comparison (five alternating release pairs): the 500px picker
+p95 is 0.04525 → 0.04900 ms (+8.29%); the 760px picker is 0.047125 → 0.052375 ms
+(+11.14%, +0.00525 ms). Saved-connection clicks are +9.87%; PostgreSQL form cases
+are +3.11% and −0.69%. The 760px picker is an **explicitly accepted regression**,
+not a threshold pass: the user requires recognizable images for all 24 products
+instead of 19 letter placeholders. Those additional cached textured images have
+real CPU cost. We removed per-logo loader installation; clipping was measured and
+rejected because cache eviction worsened navigation. Removing requested logos or
+retaining every SVG size indefinitely would trade away the requested usability or
+bounded cache behavior. Thresholds and fixtures remain unchanged.
+
+For the accepted 760px case, median per-run p99 is 0.061958 → 0.068167 ms and median
+maximum is 0.077875 → 0.081542 ms. The worst measured candidate maximum across all
+five runs is 0.083375 ms. First-use/after-idle samples are retained separately and
+are not covered by these steady-state percentile claims. No GPU, native display,
+mixed-DPI or input-to-present timing claim follows from these CPU measurements.
+
+The original PR-base comparison reuses identical click/form fixture sources and
+retained release executables. Its first run set showed +13.77% on the editor
+control, but this did not repeat (+8.47% on the second five-pair set); p50/p99 did
+not show a corresponding increase. Connection clicks/form cases remain below 10%
+in both sets. Both sets are retained as `performance-pr-base-initial/` and
+`performance-pr-base/`; the control's variability is not hidden. The full shared
+28-case comparison is also rerunning because enabling PNG decoding adds a loader
+to shared image initialization. This uses already-built binaries, without another
+build or changes to the fixtures.
+
+The final shared comparison completed: **all 28 cases passed** the unchanged 10%
+threshold, largest median p95 increase 6.46% (`sidebar/200`). Raw five alternating
+pairs and binary hashes are retained in `performance-shared/` beneath
+`target/connection-logo-review/`. This confirms the PNG loader feature did not
+introduce an above-threshold regression in the measured shared grid, sidebar,
+query editor or Redis paths. It does not erase the explicitly accepted wider
+picker cost or the separately recorded native-display limitations.

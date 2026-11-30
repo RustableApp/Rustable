@@ -57,13 +57,21 @@ SELECT
 FROM pg_catalog.pg_class r WHERE r.oid=pg_catalog.to_regclass($1)
 "#;
 
-pub(super) fn details(driver: &mut PostgresDriver, table: &str) -> Result<(Vec<Index>, Vec<Object>), String> {
+pub(super) fn details(
+    driver: &mut PostgresDriver,
+    table: &str,
+) -> Result<(Vec<Index>, Vec<Object>), String> {
     driver.check_tunnel()?;
     let _watch = driver.watch();
-    let row = driver.client.query_typed_raw_bounded_with_prefix(
-        DETAILS, [(table, Type::TEXT)], &[], 1, BYTE_LIMIT,
-    ).map_err(error)?.collect::<Vec<_>>().map_err(error)?
-        .into_iter().next().ok_or("Table no longer exists")?;
+    let row = driver
+        .client
+        .query_typed_raw_bounded_with_prefix(DETAILS, [(table, Type::TEXT)], &[], 1, BYTE_LIMIT)
+        .map_err(error)?
+        .collect::<Vec<_>>()
+        .map_err(error)?
+        .into_iter()
+        .next()
+        .ok_or("Table no longer exists")?;
     parse_details(row.get(0), row.get(1))
 }
 
@@ -75,7 +83,11 @@ pub(super) fn browse(driver: &mut PostgresDriver, request: &Browse) -> Result<Ta
     let _watch = driver.watch();
     let started = Instant::now();
     if driver.client.transaction_status() == Some(b'I')
-        && let Some(hint) = driver.browse_hints.iter().find(|o| o.name == request.table).cloned()
+        && let Some(hint) = driver
+            .browse_hints
+            .iter()
+            .find(|o| o.name == request.table)
+            .cloned()
     {
         return text::browse(driver, request, hint, started);
     }
@@ -94,12 +106,18 @@ pub(super) fn browse(driver: &mut PostgresDriver, request: &Browse) -> Result<Ta
         None => driver
             .client
             .query_typed_raw_bounded_with_prefix(
-                CATALOG, [(&request.table, Type::TEXT)], &[], 1, BYTE_LIMIT,
+                CATALOG,
+                [(&request.table, Type::TEXT)],
+                &[],
+                1,
+                BYTE_LIMIT,
             )
             .map_err(error)?
             .collect::<Vec<_>>()
             .map_err(error)?
-            .into_iter().next().ok_or("Table no longer exists")?,
+            .into_iter()
+            .next()
+            .ok_or("Table no longer exists")?,
     };
     if driver.cancel.load(Ordering::Relaxed) {
         return Err("Cancelled".into());
@@ -147,7 +165,9 @@ pub(super) fn browse(driver: &mut PostgresDriver, request: &Browse) -> Result<Ta
     let (sql, parameters) = match query(request, &columns, &table, &projection) {
         Ok(query) => query,
         Err(_) if pipelined => {
-            driver.browse_catalog.retain(|(name,_)| name != &request.table);
+            driver
+                .browse_catalog
+                .retain(|(name, _)| name != &request.table);
             return browse(driver, request);
         }
         Err(error) => return Err(error),
@@ -157,8 +177,12 @@ pub(super) fn browse(driver: &mut PostgresDriver, request: &Browse) -> Result<Ta
         let (fresh, rows) = driver
             .client
             .query_typed_raw_with_metadata(
-                CATALOG, &[(&request.table, Type::TEXT)], &sql, values,
-                request.page_size() + 1, BYTE_LIMIT,
+                CATALOG,
+                &[(&request.table, Type::TEXT)],
+                &sql,
+                values,
+                request.page_size() + 1,
+                BYTE_LIMIT,
             )
             .map_err(error)?;
         let fresh = fresh.into_iter().next().ok_or("Table no longer exists")?;
@@ -184,24 +208,41 @@ pub(super) fn browse(driver: &mut PostgresDriver, request: &Browse) -> Result<Ta
         row = fresh;
         rows.map_err(error)?
     } else {
-        driver.client.query_typed_raw_bounded_with_prefix(
-            &sql, values, &[], request.page_size() + 1, BYTE_LIMIT,
-        ).map_err(error)?
+        driver
+            .client
+            .query_typed_raw_bounded_with_prefix(
+                &sql,
+                values,
+                &[],
+                request.page_size() + 1,
+                BYTE_LIMIT,
+            )
+            .map_err(error)?
     };
     let names = rows.columns().iter().map(|c| c.name().to_owned()).collect();
     let grid = collect(rows, names, request.page_size(), BYTE_LIMIT, &driver.cancel)?;
-    finish(driver, request, row, grid, columns, sql, parameters, started)
+    finish(
+        driver, request, row, grid, columns, sql, parameters, started,
+    )
 }
 
 fn bind_values(parameters: &[Value]) -> Vec<(&(dyn ToSql + Sync), Type)> {
-    parameters.iter().map(|v| match v {
-        Value::Text(v) => (v as &(dyn ToSql + Sync), Type::TEXT),
-        Value::Integer(v) => (v as &(dyn ToSql + Sync), Type::INT8),
-        _ => unreachable!("browse parameters are text, limit and offset"),
-    }).collect()
+    parameters
+        .iter()
+        .map(|v| match v {
+            Value::Text(v) => (v as &(dyn ToSql + Sync), Type::TEXT),
+            Value::Integer(v) => (v as &(dyn ToSql + Sync), Type::INT8),
+            _ => unreachable!("browse parameters are text, limit and offset"),
+        })
+        .collect()
 }
 
-fn query(request: &Browse, columns: &[Column], table: &str, projection: &str) -> Result<(String, Vec<Value>), String> {
+fn query(
+    request: &Browse,
+    columns: &[Column],
+    table: &str,
+    projection: &str,
+) -> Result<(String, Vec<Value>), String> {
     let mut sql = format!("SELECT {projection} FROM {table}");
     let mut parameters = Vec::new();
 
@@ -214,7 +255,6 @@ fn query(request: &Browse, columns: &[Column], table: &str, projection: &str) ->
             quote(column)
         ));
         parameters.push(Value::Text(request.filter.clone()));
-
     }
     let predicate = crate::db::filters::predicate(
         &request.filters,
@@ -257,8 +297,16 @@ fn query(request: &Browse, columns: &[Column], table: &str, projection: &str) ->
 }
 
 #[allow(clippy::too_many_arguments)]
-fn finish(driver: &mut PostgresDriver, request: &Browse, row: Row, mut grid: Grid,
-    columns: Vec<Column>, sql: String, parameters: Vec<Value>, started: Instant) -> Result<TableData, String> {
+fn finish(
+    driver: &mut PostgresDriver,
+    request: &Browse,
+    row: Row,
+    mut grid: Grid,
+    columns: Vec<Column>,
+    sql: String,
+    parameters: Vec<Value>,
+    started: Instant,
+) -> Result<TableData, String> {
     let estimate = row
         .get::<_, Option<f64>>(2)
         .filter(|value| value.is_finite() && *value >= 0.0)
@@ -275,8 +323,13 @@ fn finish(driver: &mut PostgresDriver, request: &Browse, row: Row, mut grid: Gri
         .map_err(|e| format!("Invalid foreign key metadata: {e}"))?;
     driver.browse_hints.retain(|o| o.name != request.table);
     driver.browse_hints.push(Object {
-        name: request.table.clone(), schema: Some(row.get(0)), display_name: Some(row.get(1)),
-        kind: "table".into(), columns: columns.clone(), metadata_error: None, ddl: String::new(),
+        name: request.table.clone(),
+        schema: Some(row.get(0)),
+        display_name: Some(row.get(1)),
+        kind: "table".into(),
+        columns: columns.clone(),
+        metadata_error: None,
+        ddl: String::new(),
     });
     driver.browse_catalog.push((request.table.clone(), row));
     if driver.browse_catalog.len() > 16 {
@@ -295,7 +348,10 @@ fn finish(driver: &mut PostgresDriver, request: &Browse, row: Row, mut grid: Gri
     })
 }
 
-fn parse_details(index_json: &str, trigger_json: &str) -> Result<(Vec<Index>, Vec<Object>), String> {
+fn parse_details(
+    index_json: &str,
+    trigger_json: &str,
+) -> Result<(Vec<Index>, Vec<Object>), String> {
     let raw_indexes: Vec<CatalogIndex> =
         serde_json::from_str(index_json).map_err(|e| format!("Invalid index metadata: {e}"))?;
     let raw_triggers: Vec<(String, String)> =
@@ -347,12 +403,25 @@ mod tests {
         let (send, receive) = std::sync::mpsc::channel();
         let worker = std::thread::spawn(move || {
             let cancel = Arc::new(AtomicBool::new(false));
-            let mut driver = PostgresDriver::open(&crate::connection::PostgresConfig {
-                host: "127.0.0.1".into(), port: 54329, database: "rustable_qa".into(),
-                user: "postgres".into(), password: "rustable_qa_only".into(), tls: crate::connection::PostgresTlsMode::Disable, ssh: None,
-            }, cancel).unwrap();
+            let mut driver = PostgresDriver::open(
+                &crate::connection::PostgresConfig {
+                    host: "127.0.0.1".into(),
+                    port: 54329,
+                    database: "rustable_qa".into(),
+                    user: "postgres".into(),
+                    password: "rustable_qa_only".into(),
+                    tls: crate::connection::PostgresTlsMode::Disable,
+                    ssh: None,
+                },
+                cancel,
+            )
+            .unwrap();
             driver.client.batch_execute("CREATE TEMP TABLE wildcard_refresh(id integer PRIMARY KEY); INSERT INTO wildcard_refresh SELECT generate_series(1,40)").unwrap();
-            let mut request = Browse { table: "wildcard_refresh".into(), limit: 20, ..Default::default() };
+            let mut request = Browse {
+                table: "wildcard_refresh".into(),
+                limit: 20,
+                ..Default::default()
+            };
             let first = driver.browse(&request).unwrap();
             assert!(first.sql.starts_with("SELECT *"));
             assert_eq!(first.grid.rows.len(), 20);
@@ -375,7 +444,9 @@ mod tests {
             assert_eq!(second.grid.rows[0][0], Value::Integer(21));
             send.send(()).unwrap();
         });
-        receive.recv_timeout(Duration::from_secs(10)).expect("stale wildcard refresh stalled or failed");
+        receive
+            .recv_timeout(Duration::from_secs(10))
+            .expect("stale wildcard refresh stalled or failed");
         worker.join().unwrap();
     }
 
@@ -447,15 +518,38 @@ mod tests {
         let plain = driver.browse(&other).unwrap();
         assert!(plain.sql.starts_with("SELECT * FROM "), "{}", plain.sql);
         assert_eq!(plain.grid.rows, [vec![Value::Integer(42)]]);
-        assert!(driver.browse(&other).unwrap().sql.starts_with("SELECT * FROM "));
+        assert!(
+            driver
+                .browse(&other)
+                .unwrap()
+                .sql
+                .starts_with("SELECT * FROM ")
+        );
         // A newly added domain invalidates the cached wildcard shape and uses
         // the conversion projection, retaining its typed value.
-        driver.client.batch_execute("ALTER TABLE browse_other ADD COLUMN score pg_temp.browse_domain DEFAULT 5").unwrap();
+        driver
+            .client
+            .batch_execute(
+                "ALTER TABLE browse_other ADD COLUMN score pg_temp.browse_domain DEFAULT 5",
+            )
+            .unwrap();
         let converted = driver.browse(&other).unwrap();
         assert!(converted.sql.contains("CAST("), "{}", converted.sql);
-        assert_eq!(converted.grid.rows, [vec![Value::Integer(42), Value::Integer(5)]]);
-        driver.client.batch_execute("ALTER TABLE browse_other DROP COLUMN score").unwrap();
-        assert!(driver.browse(&other).unwrap().sql.starts_with("SELECT * FROM "));
+        assert_eq!(
+            converted.grid.rows,
+            [vec![Value::Integer(42), Value::Integer(5)]]
+        );
+        driver
+            .client
+            .batch_execute("ALTER TABLE browse_other DROP COLUMN score")
+            .unwrap();
+        assert!(
+            driver
+                .browse(&other)
+                .unwrap()
+                .sql
+                .starts_with("SELECT * FROM ")
+        );
         assert_eq!(driver.browse_catalog.len(), 2);
         assert_eq!(
             driver.browse(&request).unwrap().grid.rows,

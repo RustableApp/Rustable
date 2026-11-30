@@ -41,10 +41,44 @@ impl Request {
     /// Generated review SQL; execution remains parameterized by the driver.
     pub fn mysql_sql(&self) -> Result<String, String> {
         self.sql()?; // Same mapping rules for all engines.
-        let schema = self.schema.as_deref().filter(|name| !name.is_empty())
+        let schema = self
+            .schema
+            .as_deref()
+            .filter(|name| !name.is_empty())
             .ok_or("Select the destination database again before importing")?;
-        Ok(mysql_insert(schema, &self.table, self.destinations.iter().flatten()
-            .map(|index| self.columns[*index].name.as_str())))
+        Ok(mysql_insert(
+            schema,
+            &self.table,
+            self.destinations
+                .iter()
+                .flatten()
+                .map(|index| self.columns[*index].name.as_str()),
+        ))
+    }
+
+    /// T-SQL review uses qualified catalog identifiers, never a raw SQL fragment.
+    pub fn sqlserver_sql(&self) -> Result<String, String> {
+        self.sql()?;
+        use sqlparser::{dialect::MsSqlDialect, parser::Parser, tokenizer::Token};
+        let mut parser = Parser::new(&MsSqlDialect {})
+            .try_with_sql(&self.table)
+            .map_err(|e| e.to_string())?;
+        let table = parser.parse_object_name(false).map_err(|e| e.to_string())?;
+        if parser.peek_token().token != Token::EOF || table.0.len() != 2 {
+            return Err("Choose a schema-qualified SQL Server import table.".into());
+        }
+        let quote = |name: &str| format!("[{}]", name.replace(']', "]]"));
+        let columns = self
+            .destinations
+            .iter()
+            .flatten()
+            .map(|index| quote(&self.columns[*index].name))
+            .collect::<Vec<_>>();
+        Ok(format!(
+            "INSERT INTO {table} ({}) VALUES ({});",
+            columns.join(", "),
+            vec!["?"; columns.len()].join(", ")
+        ))
     }
 
     fn postgres_target(&self) -> Result<(String, String), String> {
@@ -65,6 +99,27 @@ impl Request {
             .collect::<Vec<_>>()
             .join(", ");
         Ok((table.to_string(), columns))
+    }
+
+    /// DuckDB executes bound text, with explicit hexadecimal decoding for BLOB CSV fields.
+    pub fn duckdb_sql(&self) -> Result<String, String> {
+        let (table, columns) = self.postgres_target()?;
+        let values = self
+            .destinations
+            .iter()
+            .flatten()
+            .map(|index| {
+                if self.columns[*index].data_type.eq_ignore_ascii_case("BLOB") {
+                    "from_hex(?)"
+                } else {
+                    "?"
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        Ok(format!(
+            "INSERT INTO {table} ({columns}) VALUES ({values});"
+        ))
     }
 
     pub fn postgres_copy_sql(&self) -> Result<String, String> {
@@ -93,7 +148,11 @@ impl Request {
 
     /// Display mapped source text without implying database type conversion.
     pub fn source_sample(&self, row: &[String]) -> String {
-        let names = self.destinations.iter().flatten().map(|index| self.columns[*index].name.as_str());
+        let names = self
+            .destinations
+            .iter()
+            .flatten()
+            .map(|index| self.columns[*index].name.as_str());
         named_source_sample(names.zip(self.values(row)))
     }
 
@@ -117,20 +176,27 @@ impl Request {
 fn mysql_insert<'a>(schema: &str, table: &str, columns: impl Iterator<Item = &'a str>) -> String {
     let quote = |name: &str| format!("`{}`", name.replace('`', "``"));
     let columns: Vec<_> = columns.map(quote).collect();
-    format!("INSERT INTO {}.{} ({}) VALUES ({});", quote(schema), quote(table),
-        columns.join(", "), vec!["?"; columns.len()].join(", "))
+    format!(
+        "INSERT INTO {}.{} ({}) VALUES ({});",
+        quote(schema),
+        quote(table),
+        columns.join(", "),
+        vec!["?"; columns.len()].join(", ")
+    )
 }
 
 fn named_source_sample<'a>(fields: impl Iterator<Item = (&'a str, Value)>) -> String {
-    let fields = fields.map(|(name, value)| {
-        let name = serde_json::to_string(name).expect("string serialization");
-        let value = match value {
-            Value::Null => "null".into(),
-            Value::Text(text) => serde_json::to_string(&text).expect("string serialization"),
-            _ => unreachable!("CSV source values are text or null"),
-        };
-        format!("{name}: {value}")
-    }).collect::<Vec<_>>();
+    let fields = fields
+        .map(|(name, value)| {
+            let name = serde_json::to_string(name).expect("string serialization");
+            let value = match value {
+                Value::Null => "null".into(),
+                Value::Text(text) => serde_json::to_string(&text).expect("string serialization"),
+                _ => unreachable!("CSV source values are text or null"),
+            };
+            format!("{name}: {value}")
+        })
+        .collect::<Vec<_>>();
     format!("{{{}}}", fields.join(", "))
 }
 
@@ -140,11 +206,20 @@ mod tests {
 
     #[test]
     fn mysql_import_preview_quotes_database_table_and_columns() {
-        let sql = mysql_insert("store`data", "order?details", ["key`name", "note?"].into_iter());
-        assert_eq!(sql, "INSERT INTO `store``data`.`order?details` (`key``name`, `note?`) VALUES (?, ?);");
-        let preview = crate::review_sql::readable_dialect(&sql,
+        let sql = mysql_insert(
+            "store`data",
+            "order?details",
+            ["key`name", "note?"].into_iter(),
+        );
+        assert_eq!(
+            sql,
+            "INSERT INTO `store``data`.`order?details` (`key``name`, `note?`) VALUES (?, ?);"
+        );
+        let preview = crate::review_sql::readable_dialect(
+            &sql,
             &[Value::Text("O'Reilly".into()), Value::Text("a\\b".into())],
-            crate::sql::Dialect::Mysql(Default::default()));
+            crate::sql::Dialect::Mysql(Default::default()),
+        );
         assert!(preview.contains("'O''Reilly'"));
         assert!(preview.contains("CONVERT(X'615C62' USING utf8mb4)"));
         assert!(preview.contains("`order?details`"));
@@ -153,12 +228,15 @@ mod tests {
 
     #[test]
     fn source_sample_preserves_names_text_null_and_escaping() {
-        let sample = named_source_sample([
-            ("label\"", Value::Text("α\n\"quoted\"\\N".into())),
-            ("id", Value::Text("9007199254740993".into())),
-            ("empty", Value::Text(String::new())),
-            ("missing", Value::Null),
-        ].into_iter());
+        let sample = named_source_sample(
+            [
+                ("label\"", Value::Text("α\n\"quoted\"\\N".into())),
+                ("id", Value::Text("9007199254740993".into())),
+                ("empty", Value::Text(String::new())),
+                ("missing", Value::Null),
+            ]
+            .into_iter(),
+        );
         let decoded: serde_json::Value = serde_json::from_str(&sample).unwrap();
         assert_eq!(decoded["label\""], "α\n\"quoted\"\\N");
         assert_eq!(decoded["id"], "9007199254740993");

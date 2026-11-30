@@ -615,6 +615,26 @@ impl Client {
         simple_query::query_text(&self.inner, query, params).await
     }
 
+    /// Executes setup and a text-result query in one failure-gated Sync group.
+    /// Prefix statements must not produce result rows. No result-type lookups.
+    pub async fn query_text_raw_with_prefix<P,I>(&self, query:&str, params:I, prefix:&[&str])->Result<SimpleQueryStream,Error>
+    where P:BorrowToSql,I:IntoIterator<Item=(P,Type)>,
+    {
+        simple_query::query_text_with_prefix(&self.inner,query,params,prefix).await
+    }
+
+    /// Runs a single read query in an owned read-only transaction and rolls it
+    /// back in one Sync group. Caller must ensure idle state and recover errors.
+    pub async fn query_text_raw_read_only<P,I>(&self,query:&str,params:I)->Result<SimpleQueryStream,Error>
+    where P:BorrowToSql,I:IntoIterator<Item=(P,Type)>,
+    { simple_query::query_text_read_only(&self.inner,query,params).await }
+
+    /// Same owned read-only transaction without PostgreSQL string-mode setup.
+    /// Caller must ensure idle state and use the product's actual SQL lexer.
+    pub async fn query_text_raw_read_only_without_string_setup<P,I>(&self,query:&str,params:I)->Result<SimpleQueryStream,Error>
+    where P:BorrowToSql,I:IntoIterator<Item=(P,Type)>,
+    { simple_query::query_text_read_only_without_string_setup(&self.inner,query,params).await }
+
     /// Executes a statement, returning the number of rows modified.
     ///
     /// A statement may contain parameters, specified by `$n`, where `n` is the index of the parameter of the list

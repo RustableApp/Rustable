@@ -10,6 +10,7 @@ fn connection_activity_frame_benchmark() {
                 let mut app = Rustable::with_optional_connection(&ctx, Preferences::default(), None, None);
                 app.connections = false;
                 app.engine = "PostgreSQL".into();
+        app.capabilities = crate::db::ConnectorCapabilities::POSTGRES;
                 app.label = "Production analytics".into();
                 app.view = View::Query;
                 #[cfg(unix)]
@@ -53,6 +54,7 @@ fn transaction_toolbar_frame_benchmark() {
                 assert_eq!(app.worker.transaction_state(), db::TransactionState::Active);
                 app.connections = false;
                 app.engine = "SQLite".into();
+        app.capabilities = crate::db::ConnectorCapabilities::SQLITE;
                 app.label = "Transaction fixture".into();
                 app.view = View::Query;
                 #[cfg(unix)]

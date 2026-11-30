@@ -92,15 +92,25 @@ pub(crate) fn report_table(
 
 /// Equal-height dashboard panels, with row-aligned scrolling inside each panel.
 pub(crate) fn report_table_fixed(
-    ui: &mut egui::Ui, id: &str, title: &str, headers: [&str; 3],
-    rows: &[[String; 3]], numeric: [bool; 3], height: f32,
+    ui: &mut egui::Ui,
+    id: &str,
+    title: &str,
+    headers: [&str; 3],
+    rows: &[[String; 3]],
+    numeric: [bool; 3],
+    height: f32,
 ) {
     report_table_inner(ui, id, title, headers, rows, numeric, (height, height));
 }
 
 fn report_table_inner(
-    ui: &mut egui::Ui, id: &str, title: &str, headers: [&str; 3],
-    rows: &[[String; 3]], numeric: [bool; 3], height: (f32, f32),
+    ui: &mut egui::Ui,
+    id: &str,
+    title: &str,
+    headers: [&str; 3],
+    rows: &[[String; 3]],
+    numeric: [bool; 3],
+    height: (f32, f32),
 ) {
     use egui_extras::{Column, TableBuilder};
     egui::Frame::new()
@@ -119,7 +129,7 @@ fn report_table_inner(
             ui.add_space(6.0);
             ui.scope(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(20.0, 0.0);
-            ui.visuals_mut().clip_rect_margin = 0.0;
+                ui.visuals_mut().clip_rect_margin = 0.0;
                 ui.visuals_mut().faint_bg_color = ui
                     .visuals()
                     .widgets
@@ -216,11 +226,18 @@ fn report_table_inner(
                                                 value.clone()
                                             };
                                             ui.add(
-                                                egui::Label::new(if numeric[i] || matches!(headers[i], "Type" | "Remaining TTL") {
-                                                    egui::RichText::new(value_text)
-                                                } else {
-                                                    egui::RichText::new(value_text).monospace()
-                                                })
+                                                egui::Label::new(
+                                                    if numeric[i]
+                                                        || matches!(
+                                                            headers[i],
+                                                            "Type" | "Remaining TTL"
+                                                        )
+                                                    {
+                                                        egui::RichText::new(value_text)
+                                                    } else {
+                                                        egui::RichText::new(value_text).monospace()
+                                                    },
+                                                )
                                                 .truncate(),
                                             )
                                             .on_hover_text(value);
@@ -253,10 +270,17 @@ fn human_bytes(value: &str) -> String {
 
 /// Paint once before TableBuilder: a continuous header across column gutters.
 pub(crate) fn table_header_background(ui: &egui::Ui, height: f32) {
-    let rect = egui::Rect::from_min_size(ui.next_widget_position(), egui::vec2(ui.available_width(), height))
-        .expand2(egui::vec2(ui.spacing().item_spacing.x * 0.5, 0.0));
-    ui.painter().rect_filled(rect, 3.0, ui.visuals().widgets.inactive.weak_bg_fill);
-    ui.painter().line_segment([rect.left_bottom(), rect.right_bottom()], ui.visuals().widgets.noninteractive.bg_stroke);
+    let rect = egui::Rect::from_min_size(
+        ui.next_widget_position(),
+        egui::vec2(ui.available_width(), height),
+    )
+    .expand2(egui::vec2(ui.spacing().item_spacing.x * 0.5, 0.0));
+    ui.painter()
+        .rect_filled(rect, 3.0, ui.visuals().widgets.inactive.weak_bg_fill);
+    ui.painter().line_segment(
+        [rect.left_bottom(), rect.right_bottom()],
+        ui.visuals().widgets.noninteractive.bg_stroke,
+    );
 }
 
 pub(crate) fn table_header(ui: &mut egui::Ui, label: &str) {
@@ -282,11 +306,15 @@ pub(crate) fn table_surface<R>(
             ui.set_min_width(ui.available_width());
             ui.spacing_mut().item_spacing = egui::vec2(20.0, 0.0);
             ui.visuals_mut().clip_rect_margin = 0.0;
-            ui.visuals_mut().faint_bg_color = ui.visuals().widgets.inactive.weak_bg_fill.gamma_multiply(0.25);
+            ui.visuals_mut().faint_bg_color = ui
+                .visuals()
+                .widgets
+                .inactive
+                .weak_bg_fill
+                .gamma_multiply(0.25);
             content(ui)
         })
 }
-
 
 #[cfg(test)]
 mod table_hover_tests {
@@ -297,33 +325,76 @@ mod table_hover_tests {
         ctx.set_visuals(egui::Visuals::light());
         let header_fill = ctx.style().visuals.widgets.inactive.weak_bg_fill;
         let stripe_fill = header_fill.gamma_multiply(0.25);
-        let output = ctx.run(egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0))),
-            ..Default::default()
-        }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| {
-            report_table_fixed(ui, "padding-regression", "Top namespaces", ["Namespace", "Keys", "Memory"],
-                &[["cache".into(), "600".into(), "31949".into()]], [false, true, true], 64.0);
-        }); });
+        let output = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(600.0, 400.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    report_table_fixed(
+                        ui,
+                        "padding-regression",
+                        "Top namespaces",
+                        ["Namespace", "Keys", "Memory"],
+                        &[["cache".into(), "600".into(), "31949".into()]],
+                        [false, true, true],
+                        64.0,
+                    );
+                });
+            },
+        );
         let mut header = egui::Rect::NOTHING;
         let mut stripes = egui::Rect::NOTHING;
         let mut labels = Vec::new();
-        fn inspect(shape: &egui::Shape, header_fill: egui::Color32, stripe_fill: egui::Color32,
-            header: &mut egui::Rect, stripes: &mut egui::Rect, labels: &mut Vec<(String, egui::Rect)>) {
+        fn inspect(
+            shape: &egui::Shape,
+            header_fill: egui::Color32,
+            stripe_fill: egui::Color32,
+            header: &mut egui::Rect,
+            stripes: &mut egui::Rect,
+            labels: &mut Vec<(String, egui::Rect)>,
+        ) {
             match shape {
                 egui::Shape::Rect(r) if r.fill == header_fill => *header = header.union(r.rect),
                 egui::Shape::Rect(r) if r.fill == stripe_fill => *stripes = stripes.union(r.rect),
-                egui::Shape::Text(t) => labels.push((t.galley.text().into(), t.galley.rect.translate(t.pos.to_vec2()))),
-                egui::Shape::Vec(shapes) => for s in shapes { inspect(s, header_fill, stripe_fill, header, stripes, labels); },
+                egui::Shape::Text(t) => labels.push((
+                    t.galley.text().into(),
+                    t.galley.rect.translate(t.pos.to_vec2()),
+                )),
+                egui::Shape::Vec(shapes) => {
+                    for s in shapes {
+                        inspect(s, header_fill, stripe_fill, header, stripes, labels);
+                    }
+                }
                 _ => {}
             }
         }
-        for shape in output.shapes { inspect(&shape.shape, header_fill, stripe_fill, &mut header, &mut stripes, &mut labels); }
+        for shape in output.shapes {
+            inspect(
+                &shape.shape,
+                header_fill,
+                stripe_fill,
+                &mut header,
+                &mut stripes,
+                &mut labels,
+            );
+        }
         assert!(header.is_positive() && stripes.is_positive());
         assert!((header.left() - stripes.left()).abs() <= 1.0);
         assert!((header.right() - stripes.right()).abs() <= 1.0);
         for name in ["Namespace", "Memory", "cache", "31.2 KiB"] {
-            let (_, rect) = labels.iter().find(|(text, _)| text == name).expect("table label rendered");
-            assert!(rect.left() >= header.left() + 9.0 && rect.right() <= header.right() - 9.0, "{name}: {rect:?} in {header:?}");
+            let (_, rect) = labels
+                .iter()
+                .find(|(text, _)| text == name)
+                .expect("table label rendered");
+            assert!(
+                rect.left() >= header.left() + 9.0 && rect.right() <= header.right() - 9.0,
+                "{name}: {rect:?} in {header:?}"
+            );
         }
     }
 
@@ -332,19 +403,38 @@ mod table_hover_tests {
         let ctx = egui::Context::default();
         let mut target = egui::Pos2::new(20.0, 20.0);
         for frame in 0..4 {
-            let _ = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 200.0))),
-                events: vec![egui::Event::PointerMoved(target)], ..Default::default()
-            }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| {
-                    let state_id = ui.id().with(egui::Id::new("hover-regression")).with("__table_hovered_row");
-                    egui_extras::TableBuilder::new(ui).id_salt("hover-regression").sense(egui::Sense::click())
-                        .column(egui_extras::Column::remainder()).body(|body| body.rows(32.0, 1, |mut row| {
-                            row.col(|ui| { target = ui.label("Text inside the row").rect.center(); });
-                        }));
-                    if frame >= 2 { assert_eq!(ctx.data(|data| data.get_temp::<usize>(state_id)), Some(0)); }
-                });
-            });
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(400.0, 200.0),
+                    )),
+                    events: vec![egui::Event::PointerMoved(target)],
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let state_id = ui
+                            .id()
+                            .with(egui::Id::new("hover-regression"))
+                            .with("__table_hovered_row");
+                        egui_extras::TableBuilder::new(ui)
+                            .id_salt("hover-regression")
+                            .sense(egui::Sense::click())
+                            .column(egui_extras::Column::remainder())
+                            .body(|body| {
+                                body.rows(32.0, 1, |mut row| {
+                                    row.col(|ui| {
+                                        target = ui.label("Text inside the row").rect.center();
+                                    });
+                                })
+                            });
+                        if frame >= 2 {
+                            assert_eq!(ctx.data(|data| data.get_temp::<usize>(state_id)), Some(0));
+                        }
+                    });
+                },
+            );
         }
     }
 }

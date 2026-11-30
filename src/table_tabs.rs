@@ -26,10 +26,19 @@ struct TableSnapshot {
     foreign_keys: Vec<db::foreign_keys::ForeignKey>,
 }
 impl Rustable {
-    pub(super) fn invalidate_schema_snapshots(&mut self, removed: &std::collections::HashSet<String>) {
-        self.table_tabs.retain(|tab| !removed.contains(&tab.browse.table));
-        for tab in &mut self.table_tabs { tab.snapshot = None; }
-        if self.active_table_tab.is_some_and(|id| !self.table_tabs.iter().any(|tab| tab.id == id)) {
+    pub(super) fn invalidate_schema_snapshots(
+        &mut self,
+        removed: &std::collections::HashSet<String>,
+    ) {
+        self.table_tabs
+            .retain(|tab| !removed.contains(&tab.browse.table));
+        for tab in &mut self.table_tabs {
+            tab.snapshot = None;
+        }
+        if self
+            .active_table_tab
+            .is_some_and(|id| !self.table_tabs.iter().any(|tab| tab.id == id))
+        {
             self.active_table_tab = None;
         }
         self.table_loaded = false;
@@ -40,11 +49,17 @@ impl Rustable {
     /// Context DDL can invalidate cached data even when a later statement fails.
     /// Mark only affected snapshots stale; reload on revisit, never during review.
     pub(super) fn invalidate_context_table_snapshots(&mut self, names: &[String]) {
-        if names.is_empty() { return; }
-        for tab in &mut self.table_tabs {
-            if names.contains(&tab.browse.table) { tab.snapshot = None; }
+        if names.is_empty() {
+            return;
         }
-        if names.contains(&self.browse.table) { self.table_loaded = false; }
+        for tab in &mut self.table_tabs {
+            if names.contains(&tab.browse.table) {
+                tab.snapshot = None;
+            }
+        }
+        if names.contains(&self.browse.table) {
+            self.table_loaded = false;
+        }
     }
 
     pub(super) fn remember_table_tab(&mut self) {
@@ -69,14 +84,23 @@ impl Rustable {
         // Grid storage is shared, not copied on every frame. Metadata is only
         // snapshotted when a database reply replaces the current grid.
         let snapshot = if self.table_loaded {
-            existing.and_then(|i| self.table_tabs[i].snapshot.as_ref())
-                .filter(|snapshot| Arc::ptr_eq(&snapshot.grid, &self.table)).cloned()
-                .or_else(|| Some(Arc::new(TableSnapshot {
-                    details_loaded: self.details_loaded, grid: self.table.clone(), columns: self.columns.clone(),
-                    indexes: self.indexes.clone(), triggers: self.triggers.clone(),
-                    foreign_keys: self.foreign_keys.clone(),
-                })))
-        } else { None };
+            existing
+                .and_then(|i| self.table_tabs[i].snapshot.as_ref())
+                .filter(|snapshot| Arc::ptr_eq(&snapshot.grid, &self.table))
+                .cloned()
+                .or_else(|| {
+                    Some(Arc::new(TableSnapshot {
+                        details_loaded: self.details_loaded,
+                        grid: self.table.clone(),
+                        columns: self.columns.clone(),
+                        indexes: self.indexes.clone(),
+                        triggers: self.triggers.clone(),
+                        foreign_keys: self.foreign_keys.clone(),
+                    }))
+                })
+        } else {
+            None
+        };
         let tab = TableTab {
             id,
             browse: self.browse.clone(),
@@ -108,10 +132,17 @@ impl Rustable {
         }
     }
     pub(super) fn cache_table_result(&mut self) {
-        if let Some(tab) = self.table_tabs.iter_mut().find(|tab| Some(tab.id) == self.active_table_tab) {
+        if let Some(tab) = self
+            .table_tabs
+            .iter_mut()
+            .find(|tab| Some(tab.id) == self.active_table_tab)
+        {
             tab.snapshot = Some(Arc::new(TableSnapshot {
-                details_loaded: self.details_loaded, grid: self.table.clone(), columns: self.columns.clone(),
-                indexes: self.indexes.clone(), triggers: self.triggers.clone(),
+                details_loaded: self.details_loaded,
+                grid: self.table.clone(),
+                columns: self.columns.clone(),
+                indexes: self.indexes.clone(),
+                triggers: self.triggers.clone(),
                 foreign_keys: self.foreign_keys.clone(),
             }));
             tab.selected = self.selected;
@@ -141,9 +172,14 @@ impl Rustable {
         self.restore_table_tab_id(id)
     }
     pub(super) fn activate_table_tab_id(&mut self, id: u64) {
-        if !self.table_tabs.iter().any(|tab| tab.id == id) { return; }
+        if !self.table_tabs.iter().any(|tab| tab.id == id) {
+            return;
+        }
         if (self.active_table_tab != Some(id) || self.view == View::Query)
-            && self.defer_navigation(NavigationAction::TableTab(id)) { return; }
+            && self.defer_navigation(NavigationAction::TableTab(id))
+        {
+            return;
+        }
         if self.pending.is_some() || !self.finish_cell_edit() {
             return;
         }
@@ -202,24 +238,47 @@ impl Rustable {
         }
     }
     pub(super) fn table_close_confirmation(&mut self, ctx: &egui::Context) {
-        let Some(id) = self.close_table_confirmation else { return; };
-        let Some(name) = self.table_tabs.iter().find(|tab| tab.id == id).map(|tab| tab.browse.table.clone()) else {
+        let Some(id) = self.close_table_confirmation else {
+            return;
+        };
+        let Some(name) = self
+            .table_tabs
+            .iter()
+            .find(|tab| tab.id == id)
+            .map(|tab| tab.browse.table.clone())
+        else {
             self.close_table_confirmation = None;
             return;
         };
-        if let Some(discard) = crate::session_windows::discard_confirmation(ctx,
-            &format!("Discard changes to {name} and close?"), self.pending.is_some())
-        {
+        if let Some(discard) = crate::session_windows::discard_confirmation(
+            ctx,
+            &format!("Discard changes to {name} and close?"),
+            self.pending.is_some(),
+        ) {
             self.resolve_table_close(id, discard);
         }
     }
 
     fn resolve_table_close(&mut self, id: u64, discard: bool) {
         self.close_table_confirmation = None;
-        if !discard || self.pending.is_some() { return; }
-        let Some(name) = self.table_tabs.iter().find(|tab| tab.id == id).map(|tab| tab.browse.table.clone()) else { return; };
-        if self.edit.as_ref().is_some_and(|edit| edit.table == name) { self.edit = None; }
-        if self.browse.table == name { self.rename = None; self.rename_inline = false; }
+        if !discard || self.pending.is_some() {
+            return;
+        }
+        let Some(name) = self
+            .table_tabs
+            .iter()
+            .find(|tab| tab.id == id)
+            .map(|tab| tab.browse.table.clone())
+        else {
+            return;
+        };
+        if self.edit.as_ref().is_some_and(|edit| edit.table == name) {
+            self.edit = None;
+        }
+        if self.browse.table == name {
+            self.rename = None;
+            self.rename_inline = false;
+        }
         self.changes.retain(|change| change.table() != name);
         self.record_changes();
         self.close_table_tab_id(id);
@@ -234,15 +293,20 @@ impl Rustable {
         else {
             return;
         };
-        if self.pending.is_some() { return; }
+        if self.pending.is_some() {
+            return;
+        }
         if self.changes.iter().any(|c| c.table() == name)
-            || (self.cell_draft_changed() && self.edit.as_ref().is_some_and(|edit| edit.table == name))
+            || (self.cell_draft_changed()
+                && self.edit.as_ref().is_some_and(|edit| edit.table == name))
             || (self.inline_rename_changed() && self.browse.table == name)
         {
             self.close_table_confirmation = Some(id);
             return;
         }
-        if !self.finish_cell_edit() { return; }
+        if !self.finish_cell_edit() {
+            return;
+        }
         self.table_tabs.retain(|tab| tab.id != id);
         if self.active_table_tab != Some(id) {
             return;
@@ -260,7 +324,9 @@ impl Rustable {
         self.row_selection.clear();
         if let Some(next) = self.table_tabs.last().map(|t| t.id) {
             self.restore_table_tab_id(next);
-            if !self.table_loaded { self.refresh(); }
+            if !self.table_loaded {
+                self.refresh();
+            }
             if query_active {
                 self.view = View::Query;
             }
@@ -291,14 +357,23 @@ mod tests {
     fn dirty_table_close_can_cancel_or_discard_only_that_table() {
         let mut app = app();
         app.engine = "SQLite".into();
+        app.capabilities = crate::db::ConnectorCapabilities::SQLITE;
         app.prepare_table("first".into());
         app.keep_table_tab("first");
         let first = app.active_table_tab.unwrap();
         app.prepare_table("second".into());
         app.pending = None;
         app.changes = vec![
-            Change::InsertRow { id: 100, table: "first".into(), fields: vec![] },
-            Change::InsertRow { id: 101, table: "second".into(), fields: vec![] },
+            Change::InsertRow {
+                id: 100,
+                table: "first".into(),
+                fields: vec![],
+            },
+            Change::InsertRow {
+                id: 101,
+                table: "second".into(),
+                fields: vec![],
+            },
         ];
         app.record_changes();
         app.close_table_tab_id(first);
@@ -319,7 +394,11 @@ mod tests {
     fn switching_loaded_tabs_restores_rows_selection_and_view_without_querying() {
         let mut app = app();
         app.prepare_table("first".into());
-        app.table = Arc::new(Grid { columns: vec!["id".into()], rows: vec![vec![Value::Integer(42)]], ..Default::default() });
+        app.table = Arc::new(Grid {
+            columns: vec!["id".into()],
+            rows: vec![vec![Value::Integer(42)]],
+            ..Default::default()
+        });
         app.table_loaded = true;
         app.selected = Some(0);
         app.row_selection.rows.insert(0);
@@ -331,7 +410,11 @@ mod tests {
         app.prepare_table("second".into());
         assert!(!app.table_loaded);
         assert!(app.table.rows.is_empty());
-        app.table = Arc::new(Grid { columns: vec!["id".into()], rows: vec![vec![Value::Integer(99)]], ..Default::default() });
+        app.table = Arc::new(Grid {
+            columns: vec!["id".into()],
+            rows: vec![vec![Value::Integer(99)]],
+            ..Default::default()
+        });
         app.table_loaded = true;
         app.keep_table_tab("second");
         let second = app.active_table_tab.unwrap();
@@ -405,7 +488,8 @@ mod tests {
     fn staged_edits_keep_a_preview_and_request_close_confirmation() {
         let mut app = app();
         app.prepare_table("first".into());
-        app.changes.push(Change::Cell { original_columns: None,
+        app.changes.push(Change::Cell {
+            original_columns: None,
             table: "first".into(),
             column: "name".into(),
             original: vec![Value::Integer(1)],
@@ -427,6 +511,7 @@ mod tests {
     fn relationships_always_append_independent_preview_tabs() {
         let mut app = app();
         app.engine = "SQLite".into();
+        app.capabilities = crate::db::ConnectorCapabilities::SQLITE;
         app.prepare_table("people".into());
         let source = app.active_table_tab.unwrap();
         let key = db::foreign_keys::ForeignKey {
@@ -462,6 +547,7 @@ mod tests {
     fn relation_prepares_filter_before_request_and_keeps_pinned_source() {
         let mut app = app();
         app.engine = "SQLite".into();
+        app.capabilities = crate::db::ConnectorCapabilities::SQLITE;
         app.prepare_table("child".into());
         app.keep_table_tab("child");
         let key = db::foreign_keys::ForeignKey {

@@ -1,5 +1,9 @@
 # Driver capability and transaction audit
 
+For the current connector rollout, verification status and limitations, see the
+[connection expansion ledger](CONNECTION-EXPANSION.md). The historical audit below
+retains its original scope.
+
 Initial SQLite/PostgreSQL audit: 2026-10-31. Subsequent driver work is recorded
 in the dated evidence ledger below. “Implemented” below means the
 operation exists in the adapter and has the stated restrictions; it does not

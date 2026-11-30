@@ -21,7 +21,10 @@ impl Cursor {
         } else if kind == "vectorset" {
             Self::Lex(None)
         } else if kind == "TSDB-TYPE" {
-            Self::Timestamp { start: 0, end: None }
+            Self::Timestamp {
+                start: 0,
+                end: None,
+            }
         } else if kind == "stream" {
             Self::Stream(b"-".to_vec())
         } else {
@@ -33,10 +36,27 @@ impl Cursor {
     }
 }
 pub(crate) fn timestamp_range(from: &str, to: &str) -> Result<Cursor, String> {
-    let parse = |value: &str| value.trim().parse::<u64>().ok().filter(|n| *n <= i64::MAX as u64).ok_or("Enter nonnegative Unix timestamps in milliseconds.");
-    let start = if from.trim().is_empty() { 0 } else { parse(from)? };
-    let end = if to.trim().is_empty() { None } else { Some(parse(to)?) };
-    if end.is_some_and(|end| end < start) { return Err("The end timestamp must be at or after the start.".into()); }
+    let parse = |value: &str| {
+        value
+            .trim()
+            .parse::<u64>()
+            .ok()
+            .filter(|n| *n <= i64::MAX as u64)
+            .ok_or("Enter nonnegative Unix timestamps in milliseconds.")
+    };
+    let start = if from.trim().is_empty() {
+        0
+    } else {
+        parse(from)?
+    };
+    let end = if to.trim().is_empty() {
+        None
+    } else {
+        Some(parse(to)?)
+    };
+    if end.is_some_and(|end| end < start) {
+        return Err("The end timestamp must be at or after the start.".into());
+    }
     Ok(Cursor::Timestamp { start, end })
 }
 
@@ -135,7 +155,7 @@ impl std::io::Write for JsonBuffer {
 }
 // Validate without converting JSON number tokens to f64, then only change
 // insignificant whitespace. Key order, number precision and escapes survive copy.
-fn pretty_json(bytes: &[u8]) -> Result<String, String> {
+pub(crate) fn pretty_json(bytes: &[u8]) -> Result<String, String> {
     use serde::Deserialize;
     use std::io::Write;
     let mut parser = serde_json::Deserializer::from_slice(bytes);
@@ -283,10 +303,15 @@ impl Display {
                 .map(|(i, v)| vec![(cursor.offset() + i as u64).to_string(), text(v)])
                 .collect(),
             "set" | "vectorset" => values.iter().map(|v| vec![text(v)]).collect(),
-            "TSDB-TYPE" => values.iter().filter_map(|value| {
-                let redis::Value::Array(pair) = value else { return None; };
-                (pair.len() == 2).then(|| vec![text(&pair[0]), text(&pair[1])])
-            }).collect(),
+            "TSDB-TYPE" => values
+                .iter()
+                .filter_map(|value| {
+                    let redis::Value::Array(pair) = value else {
+                        return None;
+                    };
+                    (pair.len() == 2).then(|| vec![text(&pair[0]), text(&pair[1])])
+                })
+                .collect(),
             "stream" => values
                 .iter()
                 .filter_map(|v| {
@@ -311,7 +336,9 @@ impl Display {
                 .collect(),
             _ => vec![],
         };
-        if snapshot.kind == "TSDB-TYPE" { display.timeseries_chart = crate::redis_timeseries_chart::Chart::new(&raw); }
+        if snapshot.kind == "TSDB-TYPE" {
+            display.timeseries_chart = crate::redis_timeseries_chart::Chart::new(&raw);
+        }
         display.rows = raw
             .into_iter()
             .map(|cells| {
@@ -356,10 +383,35 @@ mod tests {
     use super::*;
     #[test]
     fn timeseries_range_validates_inclusive_bounds_without_precision_loss() {
-        assert_eq!(timestamp_range("", "").unwrap(), Cursor::Timestamp { start: 0, end: None });
-        assert_eq!(timestamp_range(" 123 ", "123").unwrap(), Cursor::Timestamp { start: 123, end: Some(123) });
-        assert_eq!(timestamp_range("9007199254740993", "9223372036854775807").unwrap(), Cursor::Timestamp { start: 9007199254740993, end: Some(i64::MAX as u64) });
-        for (start, end) in [("-1", ""), ("1.5", ""), ("2", "1"), ("", "9223372036854775808")] { assert!(timestamp_range(start, end).is_err()); }
+        assert_eq!(
+            timestamp_range("", "").unwrap(),
+            Cursor::Timestamp {
+                start: 0,
+                end: None
+            }
+        );
+        assert_eq!(
+            timestamp_range(" 123 ", "123").unwrap(),
+            Cursor::Timestamp {
+                start: 123,
+                end: Some(123)
+            }
+        );
+        assert_eq!(
+            timestamp_range("9007199254740993", "9223372036854775807").unwrap(),
+            Cursor::Timestamp {
+                start: 9007199254740993,
+                end: Some(i64::MAX as u64)
+            }
+        );
+        for (start, end) in [
+            ("-1", ""),
+            ("1.5", ""),
+            ("2", "1"),
+            ("", "9223372036854775808"),
+        ] {
+            assert!(timestamp_range(start, end).is_err());
+        }
     }
     #[test]
     fn json_preserves_numbers_order_escapes_and_rejects_invalid_input() {

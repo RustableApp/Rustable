@@ -1,0 +1,18 @@
+# Opt-in only. No host mounts or persistent volumes; down discards all data.
+name: rustable-singlestore-qa
+services:
+  singlestore:
+    image: ghcr.io/singlestore-labs/singlestoredb-dev:0.2.62
+    platform: linux/amd64
+    cpus: 4
+    mem_limit: 6g
+    ports:
+      - "127.0.0.1:43321:3306"
+    environment:
+      ROOT_PASSWORD: rustable-singlestore-test-only
+    healthcheck:
+      test: ["CMD", "/scripts/healthcheck.sh"]
+      interval: 5s
+      timeout: 5s
+      start_period: 90s
+      retries: 30

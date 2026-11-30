@@ -1,0 +1,154 @@
+[
+  {
+    "file": "sqlserver.svg",
+    "repository": "devicons/devicon",
+    "revision": "32fe1d3b3f36ad11f90ab94f7db59738139c2bf6",
+    "path": "icons/microsoftsqlserver/microsoftsqlserver-original.svg",
+    "url": "https://raw.githubusercontent.com/devicons/devicon/32fe1d3b3f36ad11f90ab94f7db59738139c2bf6/icons/microsoftsqlserver/microsoftsqlserver-original.svg",
+    "modifications": "None."
+  },
+  {
+    "file": "cassandra.svg",
+    "repository": "devicons/devicon",
+    "revision": "32fe1d3b3f36ad11f90ab94f7db59738139c2bf6",
+    "path": "icons/cassandra/cassandra-original.svg",
+    "url": "https://raw.githubusercontent.com/devicons/devicon/32fe1d3b3f36ad11f90ab94f7db59738139c2bf6/icons/cassandra/cassandra-original.svg",
+    "modifications": "None."
+  },
+  {
+    "file": "clickhouse.svg",
+    "repository": "devicons/devicon",
+    "revision": "32fe1d3b3f36ad11f90ab94f7db59738139c2bf6",
+    "path": "icons/clickhouse/clickhouse-original.svg",
+    "url": "https://raw.githubusercontent.com/devicons/devicon/32fe1d3b3f36ad11f90ab94f7db59738139c2bf6/icons/clickhouse/clickhouse-original.svg",
+    "modifications": "None."
+  },
+  {
+    "file": "dynamodb.svg",
+    "repository": "devicons/devicon",
+    "revision": "32fe1d3b3f36ad11f90ab94f7db59738139c2bf6",
+    "path": "icons/dynamodb/dynamodb-original.svg",
+    "url": "https://raw.githubusercontent.com/devicons/devicon/32fe1d3b3f36ad11f90ab94f7db59738139c2bf6/icons/dynamodb/dynamodb-original.svg",
+    "modifications": "None."
+  },
+  {
+    "file": "influxdb.svg",
+    "repository": "devicons/devicon",
+    "revision": "32fe1d3b3f36ad11f90ab94f7db59738139c2bf6",
+    "path": "icons/influxdb/influxdb-original.svg",
+    "url": "https://raw.githubusercontent.com/devicons/devicon/32fe1d3b3f36ad11f90ab94f7db59738139c2bf6/icons/influxdb/influxdb-original.svg",
+    "modifications": "None."
+  },
+  {
+    "file": "elasticsearch.svg",
+    "repository": "devicons/devicon",
+    "revision": "32fe1d3b3f36ad11f90ab94f7db59738139c2bf6",
+    "path": "icons/elasticsearch/elasticsearch-original.svg",
+    "url": "https://raw.githubusercontent.com/devicons/devicon/32fe1d3b3f36ad11f90ab94f7db59738139c2bf6/icons/elasticsearch/elasticsearch-original.svg",
+    "modifications": "None."
+  },
+  {
+    "file": "mongodb.svg",
+    "repository": "devicons/devicon",
+    "revision": "32fe1d3b3f36ad11f90ab94f7db59738139c2bf6",
+    "path": "icons/mongodb/mongodb-original.svg",
+    "url": "https://raw.githubusercontent.com/devicons/devicon/32fe1d3b3f36ad11f90ab94f7db59738139c2bf6/icons/mongodb/mongodb-original.svg",
+    "modifications": "None."
+  },
+  {
+    "file": "duckdb.svg",
+    "repository": "devicons/devicon",
+    "revision": "32fe1d3b3f36ad11f90ab94f7db59738139c2bf6",
+    "path": "icons/duckdb/duckdb-original.svg",
+    "url": "https://raw.githubusercontent.com/devicons/devicon/32fe1d3b3f36ad11f90ab94f7db59738139c2bf6/icons/duckdb/duckdb-original.svg",
+    "modifications": "None."
+  },
+  {
+    "file": "oracle.svg",
+    "repository": "devicons/devicon",
+    "revision": "32fe1d3b3f36ad11f90ab94f7db59738139c2bf6",
+    "path": "icons/oracle/oracle-original.svg",
+    "url": "https://raw.githubusercontent.com/devicons/devicon/32fe1d3b3f36ad11f90ab94f7db59738139c2bf6/icons/oracle/oracle-original.svg",
+    "modifications": "None."
+  },
+  {
+    "file": "singlestore.svg",
+    "repository": "gilbarbara/logos",
+    "revision": "875d71c5a8e4aa90a33f8b3ea15b8945de9cc183",
+    "path": "logos/singlestore-icon.svg",
+    "url": "https://raw.githubusercontent.com/gilbarbara/logos/875d71c5a8e4aa90a33f8b3ea15b8945de9cc183/logos/singlestore-icon.svg",
+    "modifications": "None."
+  },
+  {
+    "file": "snowflake.svg",
+    "repository": "gilbarbara/logos",
+    "revision": "875d71c5a8e4aa90a33f8b3ea15b8945de9cc183",
+    "path": "logos/snowflake-icon.svg",
+    "url": "https://raw.githubusercontent.com/gilbarbara/logos/875d71c5a8e4aa90a33f8b3ea15b8945de9cc183/logos/snowflake-icon.svg",
+    "modifications": "None."
+  },
+  {
+    "file": "athena.svg",
+    "repository": "gilbarbara/logos",
+    "revision": "875d71c5a8e4aa90a33f8b3ea15b8945de9cc183",
+    "path": "logos/aws-athena.svg",
+    "url": "https://raw.githubusercontent.com/gilbarbara/logos/875d71c5a8e4aa90a33f8b3ea15b8945de9cc183/logos/aws-athena.svg",
+    "modifications": "None."
+  },
+  {
+    "file": "redshift.svg",
+    "repository": "gilbarbara/logos",
+    "revision": "875d71c5a8e4aa90a33f8b3ea15b8945de9cc183",
+    "path": "logos/aws-redshift.svg",
+    "url": "https://raw.githubusercontent.com/gilbarbara/logos/875d71c5a8e4aa90a33f8b3ea15b8945de9cc183/logos/aws-redshift.svg",
+    "modifications": "None."
+  },
+  {
+    "file": "bigquery.svg",
+    "repository": "simple-icons/simple-icons",
+    "revision": "2890d4bd37a8a7262442a0d558325cd040217522",
+    "path": "icons/googlebigquery.svg",
+    "url": "https://raw.githubusercontent.com/simple-icons/simple-icons/2890d4bd37a8a7262442a0d558325cd040217522/icons/googlebigquery.svg",
+    "modifications": "Explicit upstream brand fill #669DF6."
+  },
+  {
+    "file": "cockroachdb.svg",
+    "repository": "simple-icons/simple-icons",
+    "revision": "2890d4bd37a8a7262442a0d558325cd040217522",
+    "path": "icons/cockroachlabs.svg",
+    "url": "https://raw.githubusercontent.com/simple-icons/simple-icons/2890d4bd37a8a7262442a0d558325cd040217522/icons/cockroachlabs.svg",
+    "modifications": "Explicit upstream brand fill #6933FF."
+  },
+  {
+    "file": "libsql.svg",
+    "repository": "libsql/libsql.github.io",
+    "revision": "3e0af61e03085fb7159a8d1f0a449d0feecdeac9",
+    "path": "images/favicon/favicon.svg",
+    "url": "https://raw.githubusercontent.com/libsql/libsql.github.io/3e0af61e03085fb7159a8d1f0a449d0feecdeac9/images/favicon/favicon.svg",
+    "modifications": "None."
+  },
+  {
+    "file": "cloudflare-d1.svg",
+    "repository": "cloudflare/cloudflare-docs",
+    "revision": "5146ab6caff0aecda13e2f5922066e3cb9ad69bf",
+    "path": "src/icons/d1.svg",
+    "url": "https://raw.githubusercontent.com/cloudflare/cloudflare-docs/5146ab6caff0aecda13e2f5922066e3cb9ad69bf/src/icons/d1.svg",
+    "modifications": "Explicit Cloudflare orange fill #F48120."
+  },
+  {
+    "file": "greenplum.svg",
+    "repository": "greenplum-db/gpdb-archive",
+    "revision": "482967c1b49028cf072c15935462f75bc3e4b045",
+    "path": "logo-greenplum.svg",
+    "url": "https://raw.githubusercontent.com/greenplum-db/gpdb-archive/482967c1b49028cf072c15935462f75bc3e4b045/logo-greenplum.svg",
+    "modifications": "Retained original first two emblem paths; removed wordmark and CSS, explicit original green fill, square emblem viewBox."
+  },
+  {
+    "file": "vertica.png",
+    "repository": "vertica/vertica-kubernetes",
+    "revision": "91b2c258d44e4cfaecfd6ef6dca8cbce643e60be",
+    "path": "vertica-logo.png",
+    "url": "https://raw.githubusercontent.com/vertica/vertica-kubernetes/91b2c258d44e4cfaecfd6ef6dca8cbce643e60be/vertica-logo.png",
+    "modifications": "None. Official database operator repository logo; unmodified PNG, not the unrelated VerticaPy wordmark."
+  }
+]

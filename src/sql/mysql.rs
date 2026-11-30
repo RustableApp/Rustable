@@ -2,7 +2,9 @@
 //! never part of SQL sent to the server. The session must supply its SQL mode.
 use std::ops::Range;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct Mode {
     pub no_backslash_escapes: bool,
     pub ansi_quotes: bool,
@@ -13,7 +15,9 @@ pub fn ranges(sql: &str, mode: Mode, strict: bool) -> Result<Vec<Range<usize>>, 
 }
 
 pub fn editor_ranges(sql: &str, mode: Mode) -> Vec<Range<usize>> {
-    scan(sql, mode, false, true).map(|(ranges, _)| ranges).unwrap_or_default()
+    scan(sql, mode, false, true)
+        .map(|(ranges, _)| ranges)
+        .unwrap_or_default()
 }
 
 /// Preserve the client delimiter active at the beginning of an editor slice.
@@ -29,14 +33,28 @@ pub fn execution_text(sql: &str, range: Range<usize>, mode: Mode) -> Result<Stri
     }
 }
 
-fn scan(sql: &str, mode: Mode, strict: bool, include_delimiter: bool) -> Result<(Vec<Range<usize>>, &str), String> {
-    scan_from(sql, mode, strict, include_delimiter, ";", false).map(|(ranges, delimiter, _)| (ranges, delimiter)).map_err(|error| error.message)
+fn scan(
+    sql: &str,
+    mode: Mode,
+    strict: bool,
+    include_delimiter: bool,
+) -> Result<(Vec<Range<usize>>, &str), String> {
+    scan_from(sql, mode, strict, include_delimiter, ";", false)
+        .map(|(ranges, delimiter, _)| (ranges, delimiter))
+        .map_err(|error| error.message)
 }
 
 /// Scan only the next statement so a preceding SET can change lexical modes.
-pub fn next_statement(sql: &str, mode: Mode, delimiter: &str) -> Result<(Option<Range<usize>>, usize, String), String> {
+pub fn next_statement(
+    sql: &str,
+    mode: Mode,
+    delimiter: &str,
+) -> Result<(Option<Range<usize>>, usize, String), String> {
     scan_from(sql, mode, true, false, delimiter, true)
-        .map(|(ranges, delimiter, consumed)| (ranges.into_iter().next(), consumed, delimiter.to_owned())).map_err(|error| error.message)
+        .map(|(ranges, delimiter, consumed)| {
+            (ranges.into_iter().next(), consumed, delimiter.to_owned())
+        })
+        .map_err(|error| error.message)
 }
 
 #[derive(Debug)]
@@ -48,11 +66,20 @@ pub struct LexicalError {
 /// Bounded editor-only lexical check, using the same scanner as execution.
 /// Offsets are bytes. This deliberately does not claim full SQL validation.
 pub fn lexical_error(sql: &str, mode: Mode) -> Option<LexicalError> {
-    if sql.len() > 64 * 1024 { return None; }
+    if sql.len() > 64 * 1024 {
+        return None;
+    }
     scan_from(sql, mode, true, false, ";", false).err()
 }
 
-fn scan_from<'a>(sql: &'a str, mode: Mode, strict: bool, include_delimiter: bool, initial: &'a str, one: bool) -> Result<(Vec<Range<usize>>, &'a str, usize), LexicalError> {
+fn scan_from<'a>(
+    sql: &'a str,
+    mode: Mode,
+    strict: bool,
+    include_delimiter: bool,
+    initial: &'a str,
+    one: bool,
+) -> Result<(Vec<Range<usize>>, &'a str, usize), LexicalError> {
     let bytes = sql.as_bytes();
     let (mut i, mut start, mut code) = (0, 0, false);
     let mut delimiter = initial;
@@ -63,11 +90,18 @@ fn scan_from<'a>(sql: &'a str, mode: Mode, strict: bool, include_delimiter: bool
         if !code && (i == 0 || bytes[i - 1] == b'\n') {
             let line_end = sql[i..].find('\n').map_or(sql.len(), |n| i + n);
             let line = sql[i..line_end].trim();
-            if line.get(..9).is_some_and(|s| s.eq_ignore_ascii_case("delimiter"))
-                && line.as_bytes().get(9).is_none_or(u8::is_ascii_whitespace) {
+            if line
+                .get(..9)
+                .is_some_and(|s| s.eq_ignore_ascii_case("delimiter"))
+                && line.as_bytes().get(9).is_none_or(u8::is_ascii_whitespace)
+            {
                 let value = line[9..].trim();
                 if value.is_empty() || value.bytes().any(|b| b.is_ascii_whitespace() || b == 0) {
-                    return Err(LexicalError { range: i..line_end, message: "DELIMITER needs one nonempty delimiter without whitespace.".into() });
+                    return Err(LexicalError {
+                        range: i..line_end,
+                        message: "DELIMITER needs one nonempty delimiter without whitespace."
+                            .into(),
+                    });
                 }
                 delimiter = value;
                 i = (line_end + 1).min(bytes.len());
@@ -76,9 +110,19 @@ fn scan_from<'a>(sql: &'a str, mode: Mode, strict: bool, include_delimiter: bool
             }
         }
         if bytes[i..].starts_with(delimiter.as_bytes()) {
-            if code { result.push(start..i + if include_delimiter { delimiter.len() } else { 0 }); }
+            if code {
+                result.push(
+                    start..i + if include_delimiter {
+                        delimiter.len()
+                    } else {
+                        0
+                    },
+                );
+            }
             i += delimiter.len();
-            if one && code { return Ok((result, delimiter, i)); }
+            if one && code {
+                return Ok((result, delimiter, i));
+            }
             start = i;
             code = false;
             continue;
@@ -88,40 +132,73 @@ fn scan_from<'a>(sql: &'a str, mode: Mode, strict: bool, include_delimiter: bool
                 code = true;
                 let quote_start = i;
                 let quote = bytes[i];
-                let escapes = !mode.no_backslash_escapes && quote != b'`'
+                let escapes = !mode.no_backslash_escapes
+                    && quote != b'`'
                     && !(quote == b'"' && mode.ansi_quotes);
                 i += 1;
                 let mut closed = false;
                 while i < bytes.len() {
-                    if escapes && bytes[i] == b'\\' { i = (i + 2).min(bytes.len()); continue; }
+                    if escapes && bytes[i] == b'\\' {
+                        i = (i + 2).min(bytes.len());
+                        continue;
+                    }
                     if bytes[i] == quote {
                         i += 1;
-                        if bytes.get(i) == Some(&quote) { i += 1; continue; }
+                        if bytes.get(i) == Some(&quote) {
+                            i += 1;
+                            continue;
+                        }
                         closed = true;
                         break;
                     }
                     i += 1;
                 }
-                if !closed && strict { return Err(LexicalError { range: quote_start..sql.len(), message: "Unterminated MySQL quote".into() }); }
+                if !closed && strict {
+                    return Err(LexicalError {
+                        range: quote_start..sql.len(),
+                        message: "Unterminated MySQL quote".into(),
+                    });
+                }
             }
-            b'#' => { while i < bytes.len() && bytes[i] != b'\n' { i += 1; } }
+            b'#' => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+            }
             b'-' if bytes.get(i + 1) == Some(&b'-')
-                && bytes.get(i + 2).is_some_and(|b| b.is_ascii_whitespace() || b.is_ascii_control()) => {
-                while i < bytes.len() && bytes[i] != b'\n' { i += 1; }
+                && bytes
+                    .get(i + 2)
+                    .is_some_and(|b| b.is_ascii_whitespace() || b.is_ascii_control()) =>
+            {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
             }
             b'/' if bytes.get(i + 1) == Some(&b'*') => {
                 // Executable comments must survive even with no surrounding SQL.
                 // MariaDB also recognizes /*M! ... */.
                 code |= bytes.get(i + 2) == Some(&b'!') || bytes.get(i + 2..i + 4) == Some(b"M!");
-                if let Some(end) = sql[i + 2..].find("*/") { i += end + 4; }
-                else if strict { return Err(LexicalError { range: i..sql.len(), message: "Unterminated MySQL comment".into() }); }
-                else { i = bytes.len(); }
+                if let Some(end) = sql[i + 2..].find("*/") {
+                    i += end + 4;
+                } else if strict {
+                    return Err(LexicalError {
+                        range: i..sql.len(),
+                        message: "Unterminated MySQL comment".into(),
+                    });
+                } else {
+                    i = bytes.len();
+                }
             }
             b if b.is_ascii_whitespace() => i += 1,
-            _ => { code = true; i += 1; }
+            _ => {
+                code = true;
+                i += 1;
+            }
         }
     }
-    if code { result.push(start..sql.len()); }
+    if code {
+        result.push(start..sql.len());
+    }
     Ok((result, delimiter, sql.len()))
 }
 
@@ -129,13 +206,21 @@ fn scan_from<'a>(sql: &'a str, mode: Mode, strict: bool, include_delimiter: bool
 mod tests {
     use super::*;
     fn parts(sql: &str, mode: Mode) -> Vec<&str> {
-        ranges(sql, mode, true).unwrap().into_iter().map(|r| sql[r].trim()).collect()
+        ranges(sql, mode, true)
+            .unwrap()
+            .into_iter()
+            .map(|r| sql[r].trim())
+            .collect()
     }
     #[test]
     fn lexical_diagnostics_point_to_original_source_bytes() {
         let mode = Mode::default();
         for (sql, start, message) in [
-            ("SELECT '日本'; /* unfinished", "SELECT '日本'; ".len(), "comment"),
+            (
+                "SELECT '日本'; /* unfinished",
+                "SELECT '日本'; ".len(),
+                "comment",
+            ),
             ("SELECT `unfinished", 7, "quote"),
             ("  DELIMITER  ", 0, "DELIMITER"),
         ] {
@@ -146,7 +231,16 @@ mod tests {
         }
         assert!(lexical_error("SELECT 4--2; # comment\nSELECT 3", mode).is_none());
         assert!(lexical_error("/*M! SELECT 1 */", mode).is_none());
-        assert!(lexical_error("SELECT \"name\\\"", crate::sql::mysql::Mode { ansi_quotes: true, ..mode }).is_none());
+        assert!(
+            lexical_error(
+                "SELECT \"name\\\"",
+                crate::sql::mysql::Mode {
+                    ansi_quotes: true,
+                    ..mode
+                }
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -157,22 +251,51 @@ mod tests {
         assert!(actual[1].ends_with("SELECT 4--2"));
         assert!(actual[2].ends_with("SELECT '日本'"));
         assert!(parts("# nothing;\n-- comment;\n/* ordinary; */", Mode::default()).is_empty());
-        assert_eq!(parts("/*!80000 SET @x=1 */; /*M! SET @y=2 */;", Mode::default()).len(), 2);
+        assert_eq!(
+            parts("/*!80000 SET @x=1 */; /*M! SET @y=2 */;", Mode::default()).len(),
+            2
+        );
     }
     #[test]
     fn custom_delimiter_preserves_routine_body_and_omits_directives() {
         let sql = "  DELIMITER $$\nCREATE PROCEDURE p() BEGIN SELECT ';'; SELECT 2; END$$\nDELIMITER ;\nSELECT 3;";
-        assert_eq!(parts(sql, Mode::default()), vec!["CREATE PROCEDURE p() BEGIN SELECT ';'; SELECT 2; END", "SELECT 3"]);
+        assert_eq!(
+            parts(sql, Mode::default()),
+            vec![
+                "CREATE PROCEDURE p() BEGIN SELECT ';'; SELECT 2; END",
+                "SELECT 3"
+            ]
+        );
         assert!(ranges("DELIMITER\nSELECT 1;", Mode::default(), true).is_err());
     }
     #[test]
     fn session_sql_modes_change_quote_escaping() {
         let sql = "SELECT 'a\\'; SELECT 2;";
         assert!(ranges(sql, Mode::default(), true).is_err());
-        assert_eq!(parts(sql, Mode { no_backslash_escapes: true, ansi_quotes: false }).len(), 2);
+        assert_eq!(
+            parts(
+                sql,
+                Mode {
+                    no_backslash_escapes: true,
+                    ansi_quotes: false
+                }
+            )
+            .len(),
+            2
+        );
         let sql = "SELECT \"a\\\"; SELECT 2;";
         assert!(ranges(sql, Mode::default(), true).is_err());
-        assert_eq!(parts(sql, Mode { ansi_quotes: true, no_backslash_escapes: false }).len(), 2);
+        assert_eq!(
+            parts(
+                sql,
+                Mode {
+                    ansi_quotes: true,
+                    no_backslash_escapes: false
+                }
+            )
+            .len(),
+            2
+        );
     }
     #[test]
     fn editor_keeps_unfinished_tail_but_execution_rejects_it() {
@@ -194,7 +317,15 @@ mod selection_tests {
         assert_eq!(&sql[first.unwrap()], "SET sql_mode='NO_BACKSLASH_ESCAPES'");
         assert_eq!(delimiter, "$$");
         let tail = &sql[consumed..];
-        let (second, consumed, delimiter) = next_statement(tail, Mode { no_backslash_escapes: true, ansi_quotes: false }, &delimiter).unwrap();
+        let (second, consumed, delimiter) = next_statement(
+            tail,
+            Mode {
+                no_backslash_escapes: true,
+                ansi_quotes: false,
+            },
+            &delimiter,
+        )
+        .unwrap();
         assert_eq!(tail[second.unwrap()].trim(), "SELECT 'a\\'");
         let tail = &tail[consumed..];
         let (third, _, delimiter) = next_statement(tail, Mode::default(), &delimiter).unwrap();
@@ -209,9 +340,15 @@ mod selection_tests {
         let extracted = execution_text(sql, range, Mode::default()).unwrap();
         let parts = ranges(&extracted, Mode::default(), true).unwrap();
         assert_eq!(parts.len(), 1);
-        assert_eq!(&extracted[parts[0].clone()], "CREATE PROCEDURE p() BEGIN SELECT '日本'; SELECT 2; END");
+        assert_eq!(
+            &extracted[parts[0].clone()],
+            "CREATE PROCEDURE p() BEGIN SELECT '日本'; SELECT 2; END"
+        );
         let range = editor_ranges(sql, Mode::default()).remove(1);
-        assert_eq!(execution_text(sql, range, Mode::default()).unwrap(), "SELECT 3;");
+        assert_eq!(
+            execution_text(sql, range, Mode::default()).unwrap(),
+            "SELECT 3;"
+        );
     }
 
     #[test]
@@ -233,11 +370,17 @@ mod server_tests {
 
     fn fixture_options() -> OptsBuilder {
         let port: u16 = std::env::var("RUSTABLE_MYSQL_TEST_PORT")
-            .expect("set disposable server port").parse().unwrap();
+            .expect("set disposable server port")
+            .parse()
+            .unwrap();
         assert!([43316, 43317].contains(&port));
-        OptsBuilder::default().ip_or_hostname(Some("127.0.0.1"))
-            .tcp_port(port).user(Some("rustable")).pass(Some("rustable-test-only"))
-            .db_name(Some("rustable_test")).prefer_socket(false)
+        OptsBuilder::default()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(port)
+            .user(Some("rustable"))
+            .pass(Some("rustable-test-only"))
+            .db_name(Some("rustable_test"))
+            .prefer_socket(false)
             .tcp_connect_timeout(Some(std::time::Duration::from_secs(2)))
             .read_timeout(Some(std::time::Duration::from_secs(3)))
             .write_timeout(Some(std::time::Duration::from_secs(3)))
@@ -251,10 +394,13 @@ mod server_tests {
         let options = fixture_options();
         let mut conn = Conn::new(options.clone()).unwrap();
         let mut control = Conn::new(options.clone()).unwrap();
-        conn.query_drop("CREATE TEMPORARY TABLE rustable_cancel_probe (value INT) ENGINE=InnoDB").unwrap();
-        conn.query_drop("INSERT INTO rustable_cancel_probe VALUES (7)").unwrap();
+        conn.query_drop("CREATE TEMPORARY TABLE rustable_cancel_probe (value INT) ENGINE=InnoDB")
+            .unwrap();
+        conn.query_drop("INSERT INTO rustable_cancel_probe VALUES (7)")
+            .unwrap();
         conn.query_drop("START TRANSACTION").unwrap();
-        conn.query_drop("UPDATE rustable_cancel_probe SET value=8").unwrap();
+        conn.query_drop("UPDATE rustable_cancel_probe SET value=8")
+            .unwrap();
         let id = conn.connection_id();
         let (start_tx, start_rx) = std::sync::mpsc::channel();
         let cancellation = std::thread::spawn(move || {
@@ -262,9 +408,16 @@ mod server_tests {
             // Poll this user's own process, so KILL cannot run before the UPDATE.
             let deadline = Instant::now() + Duration::from_secs(2);
             loop {
-                let sql: Option<String> = control.exec_first(
-                    "SELECT INFO FROM information_schema.PROCESSLIST WHERE ID=?", (id,)).unwrap().flatten();
-                if sql.as_deref().is_some_and(|sql| sql.contains("SLEEP(10)")) { break; }
+                let sql: Option<String> = control
+                    .exec_first(
+                        "SELECT INFO FROM information_schema.PROCESSLIST WHERE ID=?",
+                        (id,),
+                    )
+                    .unwrap()
+                    .flatten();
+                if sql.as_deref().is_some_and(|sql| sql.contains("SLEEP(10)")) {
+                    break;
+                }
                 assert!(Instant::now() < deadline, "write did not start");
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -272,19 +425,32 @@ mod server_tests {
         });
         let started = Instant::now();
         start_tx.send(()).unwrap();
-        let result = conn.query_drop("UPDATE rustable_cancel_probe SET value=IF(SLEEP(10)=0,99,100)");
+        let result =
+            conn.query_drop("UPDATE rustable_cancel_probe SET value=IF(SLEEP(10)=0,99,100)");
         cancellation.join().unwrap();
         assert!(started.elapsed() < Duration::from_secs(3));
-        assert!(matches!(result, Err(::mysql::Error::MySqlError(ref error)) if error.code == 1317), "{result:?}");
+        assert!(
+            matches!(result, Err(::mysql::Error::MySqlError(ref error)) if error.code == 1317),
+            "{result:?}"
+        );
         assert_eq!(conn.transaction_status(), None);
         conn.ping().unwrap();
         assert_eq!(conn.transaction_status(), Some(true));
-        assert_eq!(conn.query_first::<i64, _>("SELECT value FROM rustable_cancel_probe").unwrap(), Some(8));
+        assert_eq!(
+            conn.query_first::<i64, _>("SELECT value FROM rustable_cancel_probe")
+                .unwrap(),
+            Some(8)
+        );
         conn.query_drop("ROLLBACK").unwrap();
-        assert_eq!(conn.query_first::<i64, _>("SELECT value FROM rustable_cancel_probe").unwrap(), Some(7));
+        assert_eq!(
+            conn.query_first::<i64, _>("SELECT value FROM rustable_cancel_probe")
+                .unwrap(),
+            Some(7)
+        );
         assert_eq!(conn.transaction_status(), Some(false));
 
-        let mut stalled = Conn::new(options.read_timeout(Some(Duration::from_millis(100)))).unwrap();
+        let mut stalled =
+            Conn::new(options.read_timeout(Some(Duration::from_millis(100)))).unwrap();
         let started = Instant::now();
         assert!(stalled.query_drop("SELECT SLEEP(1)").is_err());
         assert!(started.elapsed() < Duration::from_secs(2));
@@ -298,8 +464,13 @@ mod server_tests {
     #[ignore = "requires disposable server: RUSTABLE_MYSQL_TEST_PORT=43316 or 43317"]
     fn live_server_routines_modes_and_transaction_status() {
         let port: u16 = std::env::var("RUSTABLE_MYSQL_TEST_PORT")
-            .expect("set disposable server port").parse().unwrap();
-        assert!([43316, 43317].contains(&port), "use the isolated fixture ports");
+            .expect("set disposable server port")
+            .parse()
+            .unwrap();
+        assert!(
+            [43316, 43317].contains(&port),
+            "use the isolated fixture ports"
+        );
         let options = OptsBuilder::default()
             .ip_or_hostname(Some("127.0.0.1"))
             .tcp_port(port)
@@ -313,7 +484,8 @@ mod server_tests {
         // The protocol connection is reused; no implicit BEGIN is needed for reads.
         let id: u64 = conn.query_first("SELECT CONNECTION_ID()").unwrap().unwrap();
         assert_eq!(conn.transaction_status(), Some(false));
-        conn.query_drop("DROP PROCEDURE IF EXISTS rustable_delimiter_probe").unwrap();
+        conn.query_drop("DROP PROCEDURE IF EXISTS rustable_delimiter_probe")
+            .unwrap();
         let script = "DELIMITER $$\nCREATE PROCEDURE rustable_delimiter_probe() BEGIN SELECT '日本' AS label; SELECT 9007199254740993 AS exact_integer; END$$\nDELIMITER ;\nSELECT 3;";
         let routine = editor_ranges(script, Mode::default()).remove(0);
         let prepared = execution_text(script, routine, Mode::default()).unwrap();
@@ -326,33 +498,61 @@ mod server_tests {
         let second: Vec<::mysql::Row> = results.iter().unwrap().collect::<Result<_, _>>().unwrap();
         assert_eq!(second[0].get::<u64, _>(0).unwrap(), 9007199254740993);
         drop(results); // Drain CALL's final status result before reusing connection.
-        assert_eq!(conn.query_first::<u64, _>("SELECT CONNECTION_ID()").unwrap(), Some(id));
-        conn.query_drop("SET SESSION sql_mode='ANSI_QUOTES,NO_BACKSLASH_ESCAPES'").unwrap();
-        let mode = Mode { ansi_quotes: true, no_backslash_escapes: true };
+        assert_eq!(
+            conn.query_first::<u64, _>("SELECT CONNECTION_ID()")
+                .unwrap(),
+            Some(id)
+        );
+        conn.query_drop("SET SESSION sql_mode='ANSI_QUOTES,NO_BACKSLASH_ESCAPES'")
+            .unwrap();
+        let mode = Mode {
+            ansi_quotes: true,
+            no_backslash_escapes: true,
+        };
         let sql = "SELECT 'a\\' AS value; SELECT 2 AS value;";
         let statements = ranges(sql, mode, true).unwrap();
         assert_eq!(statements.len(), 2);
-        assert_eq!(conn.query_first::<String, _>(&sql[statements[0].clone()]).unwrap(), Some("a\\".into()));
-        conn.query_drop("CREATE TEMPORARY TABLE rustable_tx_probe (value INT) ENGINE=InnoDB").unwrap();
-        conn.query_drop("INSERT INTO rustable_tx_probe VALUES (7)").unwrap();
+        assert_eq!(
+            conn.query_first::<String, _>(&sql[statements[0].clone()])
+                .unwrap(),
+            Some("a\\".into())
+        );
+        conn.query_drop("CREATE TEMPORARY TABLE rustable_tx_probe (value INT) ENGINE=InnoDB")
+            .unwrap();
+        conn.query_drop("INSERT INTO rustable_tx_probe VALUES (7)")
+            .unwrap();
         conn.query_drop("START TRANSACTION").unwrap();
         assert_eq!(conn.transaction_status(), Some(true));
-        conn.query_drop("UPDATE rustable_tx_probe SET value=8").unwrap();
+        conn.query_drop("UPDATE rustable_tx_probe SET value=8")
+            .unwrap();
         // ERR packets have no transaction flags. Do not mistake unknown for idle.
-        assert!(conn.query_drop("SELECT * FROM rustable_missing_table_93847").is_err());
+        assert!(
+            conn.query_drop("SELECT * FROM rustable_missing_table_93847")
+                .is_err()
+        );
         assert_eq!(conn.transaction_status(), None);
         conn.ping().unwrap();
         assert_eq!(conn.transaction_status(), Some(true));
         conn.query_drop("ROLLBACK").unwrap();
         assert_eq!(conn.transaction_status(), Some(false));
-        assert_eq!(conn.query_first::<i64, _>("SELECT value FROM rustable_tx_probe").unwrap(), Some(7));
+        assert_eq!(
+            conn.query_first::<i64, _>("SELECT value FROM rustable_tx_probe")
+                .unwrap(),
+            Some(7)
+        );
         conn.query_drop("START TRANSACTION").unwrap();
-        conn.query_drop("UPDATE rustable_tx_probe SET value=9").unwrap();
+        conn.query_drop("UPDATE rustable_tx_probe SET value=9")
+            .unwrap();
         // Regular DDL implicitly commits, unlike CREATE TEMPORARY TABLE.
-        conn.query_drop("DROP PROCEDURE rustable_delimiter_probe").unwrap();
+        conn.query_drop("DROP PROCEDURE rustable_delimiter_probe")
+            .unwrap();
         assert_eq!(conn.transaction_status(), Some(false));
         conn.query_drop("ROLLBACK").unwrap();
-        assert_eq!(conn.query_first::<i64, _>("SELECT value FROM rustable_tx_probe").unwrap(), Some(9));
+        assert_eq!(
+            conn.query_first::<i64, _>("SELECT value FROM rustable_tx_probe")
+                .unwrap(),
+            Some(9)
+        );
         let mut killer = Conn::new(options).unwrap();
         killer.query_drop(format!("KILL CONNECTION {id}")).unwrap();
         assert!(conn.query_drop("SELECT 1").is_err());
@@ -365,15 +565,33 @@ mod server_tests {
 #[derive(Debug)]
 pub(crate) struct Lexer(pub Mode);
 impl sqlparser::dialect::Dialect for Lexer {
-    fn dialect(&self) -> std::any::TypeId { std::any::TypeId::of::<sqlparser::dialect::MySqlDialect>() }
-    fn is_identifier_start(&self, ch: char) -> bool { sqlparser::dialect::MySqlDialect {}.is_identifier_start(ch) }
-    fn is_identifier_part(&self, ch: char) -> bool { sqlparser::dialect::MySqlDialect {}.is_identifier_part(ch) }
-    fn is_delimited_identifier_start(&self, ch: char) -> bool { ch == '`' || (self.0.ansi_quotes && ch == '"') }
-    fn supports_string_literal_backslash_escape(&self) -> bool { !self.0.no_backslash_escapes }
-    fn ignores_wildcard_escapes(&self) -> bool { true }
-    fn supports_numeric_prefix(&self) -> bool { true }
-    fn supports_multiline_comment_hints(&self) -> bool { true }
-    fn requires_single_line_comment_whitespace(&self) -> bool { true }
+    fn dialect(&self) -> std::any::TypeId {
+        std::any::TypeId::of::<sqlparser::dialect::MySqlDialect>()
+    }
+    fn is_identifier_start(&self, ch: char) -> bool {
+        sqlparser::dialect::MySqlDialect {}.is_identifier_start(ch)
+    }
+    fn is_identifier_part(&self, ch: char) -> bool {
+        sqlparser::dialect::MySqlDialect {}.is_identifier_part(ch)
+    }
+    fn is_delimited_identifier_start(&self, ch: char) -> bool {
+        ch == '`' || (self.0.ansi_quotes && ch == '"')
+    }
+    fn supports_string_literal_backslash_escape(&self) -> bool {
+        !self.0.no_backslash_escapes
+    }
+    fn ignores_wildcard_escapes(&self) -> bool {
+        true
+    }
+    fn supports_numeric_prefix(&self) -> bool {
+        true
+    }
+    fn supports_multiline_comment_hints(&self) -> bool {
+        true
+    }
+    fn requires_single_line_comment_whitespace(&self) -> bool {
+        true
+    }
 }
 
 /// Executable comments are SQL, not annotations. Keep them visible to safety
@@ -383,18 +601,42 @@ pub(crate) fn executable_comments(sql: &str, mode: Mode) -> Result<Vec<String>, 
     #[derive(Debug)]
     struct RawComments(Mode);
     impl sqlparser::dialect::Dialect for RawComments {
-        fn dialect(&self) -> std::any::TypeId { std::any::TypeId::of::<sqlparser::dialect::MySqlDialect>() }
-        fn is_identifier_start(&self, ch: char) -> bool { Lexer(self.0).is_identifier_start(ch) }
-        fn is_identifier_part(&self, ch: char) -> bool { Lexer(self.0).is_identifier_part(ch) }
-        fn is_delimited_identifier_start(&self, ch: char) -> bool { Lexer(self.0).is_delimited_identifier_start(ch) }
-        fn supports_string_literal_backslash_escape(&self) -> bool { !self.0.no_backslash_escapes }
-        fn ignores_wildcard_escapes(&self) -> bool { true }
-        fn requires_single_line_comment_whitespace(&self) -> bool { true }
-    }
-    Tokenizer::new(&RawComments(mode), sql).tokenize().map(|tokens| tokens.into_iter().filter_map(|token| {
-        match token {
-            Token::Whitespace(Whitespace::MultiLineComment(comment)) if comment.starts_with('!') || comment.starts_with("M!") => Some(comment),
-            _ => None,
+        fn dialect(&self) -> std::any::TypeId {
+            std::any::TypeId::of::<sqlparser::dialect::MySqlDialect>()
         }
-    }).collect()).map_err(|error| error.to_string())
+        fn is_identifier_start(&self, ch: char) -> bool {
+            Lexer(self.0).is_identifier_start(ch)
+        }
+        fn is_identifier_part(&self, ch: char) -> bool {
+            Lexer(self.0).is_identifier_part(ch)
+        }
+        fn is_delimited_identifier_start(&self, ch: char) -> bool {
+            Lexer(self.0).is_delimited_identifier_start(ch)
+        }
+        fn supports_string_literal_backslash_escape(&self) -> bool {
+            !self.0.no_backslash_escapes
+        }
+        fn ignores_wildcard_escapes(&self) -> bool {
+            true
+        }
+        fn requires_single_line_comment_whitespace(&self) -> bool {
+            true
+        }
+    }
+    Tokenizer::new(&RawComments(mode), sql)
+        .tokenize()
+        .map(|tokens| {
+            tokens
+                .into_iter()
+                .filter_map(|token| match token {
+                    Token::Whitespace(Whitespace::MultiLineComment(comment))
+                        if comment.starts_with('!') || comment.starts_with("M!") =>
+                    {
+                        Some(comment)
+                    }
+                    _ => None,
+                })
+                .collect()
+        })
+        .map_err(|error| error.to_string())
 }

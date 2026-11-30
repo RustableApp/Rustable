@@ -114,8 +114,12 @@ impl View {
                     break;
                 };
                 self.received += 1;
-                let mut summary = crate::redis_workspace::display_key(&message.preview[..message.preview.len().min(120)]);
-                if message.bytes > 120 { summary.push('…'); }
+                let mut summary = crate::redis_workspace::display_key(
+                    &message.preview[..message.preview.len().min(120)],
+                );
+                if message.bytes > 120 {
+                    summary.push('…');
+                }
                 let channel = crate::redis_workspace::display_key(&message.channel);
                 if self.messages.len() == 1000 {
                     self.messages.pop_front();
@@ -159,9 +163,16 @@ impl View {
         }
         let mut open = true;
         let mut publish = None;
-        egui::Window::new("Redis Pub/Sub").open(&mut open).anchor(egui::Align2::CENTER_CENTER,egui::Vec2::ZERO).default_width(820.0).default_height(540.0).max_height(650.0).vscroll(true).show(ctx,|ui|{
-            publish = self.contents(ui, connected, ready, read_only, false);
-        });
+        egui::Window::new("Redis Pub/Sub")
+            .open(&mut open)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .default_width(820.0)
+            .default_height(540.0)
+            .max_height(650.0)
+            .vscroll(true)
+            .show(ctx, |ui| {
+                publish = self.contents(ui, connected, ready, read_only, false);
+            });
         if !open {
             if let Some(worker) = &self.subscription {
                 worker.stop();
@@ -173,67 +184,149 @@ impl View {
         self.open = open;
         publish
     }
-    pub fn pane(&mut self, ui: &mut egui::Ui, connected: bool, ready: bool, read_only: bool) -> Option<Publish> {
+    pub fn pane(
+        &mut self,
+        ui: &mut egui::Ui,
+        connected: bool,
+        ready: bool,
+        read_only: bool,
+    ) -> Option<Publish> {
         self.drain(ui.ctx());
         let mut publish = None;
-        egui::TopBottomPanel::bottom("redis-publish-composer").frame(egui::Frame::new().inner_margin(12)).show_inside(ui, |ui| {
-            publish = self.publish_composer(ui, ready, read_only);
-        });
-        egui::ScrollArea::vertical().id_salt("pubsub-main").show(ui, |ui| {
-            self.contents(ui, connected, ready, read_only, true);
-        });
+        egui::TopBottomPanel::bottom("redis-publish-composer")
+            .frame(egui::Frame::new().inner_margin(12))
+            .show_inside(ui, |ui| {
+                publish = self.publish_composer(ui, ready, read_only);
+            });
+        egui::ScrollArea::vertical()
+            .id_salt("pubsub-main")
+            .show(ui, |ui| {
+                self.contents(ui, connected, ready, read_only, true);
+            });
         publish
     }
-    fn publish_composer(&mut self, ui: &mut egui::Ui, ready: bool, read_only: bool) -> Option<Publish> {
+    fn publish_composer(
+        &mut self,
+        ui: &mut egui::Ui,
+        ready: bool,
+        read_only: bool,
+    ) -> Option<Publish> {
         let mut publish = None;
         let message_width = (ui.available_width() - 220.0 - 100.0 - 24.0).max(100.0);
-        egui::Grid::new("publish-composer-fields").num_columns(3).spacing(egui::vec2(12.0, 6.0)).show(ui, |ui| {
-            ui.weak("Channel name");
-            ui.horizontal(|ui| { ui.weak("Message"); ui.checkbox(&mut self.hex, "Hex"); });
-            ui.label("");
-            ui.end_row();
-            ui.vertical(|ui| {
-                ui.set_width(220.0);
-                ui.add(egui::TextEdit::singleline(&mut self.publish_channel).desired_width(f32::INFINITY).char_limit(8192));
-            });
-            ui.vertical(|ui| {
-                ui.set_width(message_width);
-                ui.add(egui::TextEdit::multiline(&mut self.payload).desired_rows(2).desired_width(f32::INFINITY).char_limit(131072).hint_text("Enter message"));
-            });
-            if ui.add_enabled(ready && !read_only && !self.publishing, crate::redis_workspace::action_button("arrow-right", "Publish")).on_hover_text("Publish to subscribers immediately").clicked() {
-                match draft(&self.publish_channel, &self.payload, self.hex) {
-                    Ok(request) => { self.publishing = true; self.publish_status = "Publishing…".into(); publish = Some(request); }
-                    Err(error) => self.publish_status = error,
+        egui::Grid::new("publish-composer-fields")
+            .num_columns(3)
+            .spacing(egui::vec2(12.0, 6.0))
+            .show(ui, |ui| {
+                ui.weak("Channel name");
+                ui.horizontal(|ui| {
+                    ui.weak("Message");
+                    ui.checkbox(&mut self.hex, "Hex");
+                });
+                ui.label("");
+                ui.end_row();
+                ui.vertical(|ui| {
+                    ui.set_width(220.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.publish_channel)
+                            .desired_width(f32::INFINITY)
+                            .char_limit(8192),
+                    );
+                });
+                ui.vertical(|ui| {
+                    ui.set_width(message_width);
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.payload)
+                            .desired_rows(2)
+                            .desired_width(f32::INFINITY)
+                            .char_limit(131072)
+                            .hint_text("Enter message"),
+                    );
+                });
+                if ui
+                    .add_enabled(
+                        ready && !read_only && !self.publishing,
+                        crate::redis_workspace::action_button("arrow-right", "Publish"),
+                    )
+                    .on_hover_text("Publish to subscribers immediately")
+                    .clicked()
+                {
+                    match draft(&self.publish_channel, &self.payload, self.hex) {
+                        Ok(request) => {
+                            self.publishing = true;
+                            self.publish_status = "Publishing…".into();
+                            publish = Some(request);
+                        }
+                        Err(error) => self.publish_status = error,
+                    }
                 }
-            }
-            ui.end_row();
-        });
-        if !self.publish_status.is_empty() { ui.label(&self.publish_status); }
+                ui.end_row();
+            });
+        if !self.publish_status.is_empty() {
+            ui.label(&self.publish_status);
+        }
         publish
     }
     fn subscription_controls(&mut self, ui: &mut egui::Ui, connected: bool, active: bool) {
         let context = ui.ctx().clone();
         let ctx = &context;
-            ui.horizontal(|ui|{
-                ui.add_enabled_ui(!active, |ui| { crate::controls::segments(ui,"subscription-mode",&mut self.pattern,&[(false,"Channel",76.0),(true,"Pattern",76.0)]); });
-                ui.add_enabled(!active,egui::TextEdit::singleline(&mut self.target).desired_width(280.0).char_limit(8192));
-                if !active && ui.add_enabled(connected,egui::Button::new("Subscribe")).clicked(){
-                    match name(&self.target) {
-                        Ok(target)=>{self.error.clear();self.messages.clear();self.received=0;self.selected=None;self.detail=None;self.subscription=Some(self.worker(Request::Subscribe{target,pattern:self.pattern},ctx));},
-                        Err(error)=>self.error=error,
-                    }
-                }
-                if active && ui.button("Unsubscribe").clicked(){self.subscription.as_ref().unwrap().stop();}
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(!active, |ui| {
+                crate::controls::segments(
+                    ui,
+                    "subscription-mode",
+                    &mut self.pattern,
+                    &[(false, "Channel", 76.0), (true, "Pattern", 76.0)],
+                );
             });
+            ui.add_enabled(
+                !active,
+                egui::TextEdit::singleline(&mut self.target)
+                    .desired_width(280.0)
+                    .char_limit(8192),
+            );
+            if !active
+                && ui
+                    .add_enabled(connected, egui::Button::new("Subscribe"))
+                    .clicked()
+            {
+                match name(&self.target) {
+                    Ok(target) => {
+                        self.error.clear();
+                        self.messages.clear();
+                        self.received = 0;
+                        self.selected = None;
+                        self.detail = None;
+                        self.subscription = Some(self.worker(
+                            Request::Subscribe {
+                                target,
+                                pattern: self.pattern,
+                            },
+                            ctx,
+                        ));
+                    }
+                    Err(error) => self.error = error,
+                }
+            }
+            if active && ui.button("Unsubscribe").clicked() {
+                self.subscription.as_ref().unwrap().stop();
+            }
+        });
     }
-    fn contents(&mut self, ui: &mut egui::Ui, connected: bool, ready: bool, read_only: bool, embedded: bool) -> Option<Publish> {
+    fn contents(
+        &mut self,
+        ui: &mut egui::Ui,
+        connected: bool,
+        ready: bool,
+        read_only: bool,
+        embedded: bool,
+    ) -> Option<Publish> {
         let context = ui.ctx().clone();
         let ctx = &context;
         let mut publish = None;
-            crate::controls::base_spacing(ui.spacing_mut());
-            crate::controls::rounded_action_buttons(ui);
-            let active=self.subscription.as_ref().is_some_and(|w|!w.done());
-            ui.horizontal(|ui| {
+        crate::controls::base_spacing(ui.spacing_mut());
+        crate::controls::rounded_action_buttons(ui);
+        let active = self.subscription.as_ref().is_some_and(|w| !w.done());
+        ui.horizontal(|ui| {
                 ui.strong("Messages").on_hover_text("Pub/Sub spans databases and has no replay. Messages sent while disconnected are lost.");
                 if let Some(worker) = &self.subscription { ui.weak(worker.status()); }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -243,65 +336,140 @@ impl View {
                     ui.checkbox(&mut self.follow, "Follow latest");
                 });
             });
+        ui.add_space(12.0);
+        if !self.messages.is_empty() {
+            self.subscription_controls(ui, connected, active);
             ui.add_space(12.0);
-            if !self.messages.is_empty() {
-                self.subscription_controls(ui, connected, active);
-                ui.add_space(12.0);
-            }
-            if self.messages.is_empty(){
-                let height = (ui.available_height() - 220.0).max(280.0);
-                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), height), egui::Layout::top_down(egui::Align::Center), |ui| {
+        }
+        if self.messages.is_empty() {
+            let height = (ui.available_height() - 220.0).max(280.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), height),
+                egui::Layout::top_down(egui::Align::Center),
+                |ui| {
                     ui.add_space((height * 0.3).max(12.0));
-                    ui.heading(if active { "Listening for messages" } else { "No active subscription" });
+                    ui.heading(if active {
+                        "Listening for messages"
+                    } else {
+                        "No active subscription"
+                    });
                     ui.weak("Subscribe to a channel or pattern to see new messages.");
                     ui.add_space(16.0);
                     ui.horizontal(|ui| {
                         ui.add_space(((ui.available_width() - 660.0) * 0.5).max(0.0));
                         self.subscription_controls(ui, connected, active);
                     });
-                });
-            }else{
-                use egui_extras::{Column, TableBuilder};
-                crate::controls::table_surface(ui, |ui| {
-                    crate::controls::table_header_background(ui, 32.0);
-                    TableBuilder::new(ui).cell_layout(egui::Layout::left_to_right(egui::Align::Center)).id_salt("pubsub-messages").striped(true).max_scroll_height(336.0).stick_to_bottom(self.follow)
-                        .column(Column::exact(110.0)).column(Column::initial(220.0).clip(true)).column(Column::remainder().clip(true))
-                        .header(32.0, |mut row| { for name in ["Received (local)", "Channel", "Message"] { row.col(|ui| { crate::controls::table_header(ui, name); }); } })
-                        .body(|body| body.rows(28.0, self.messages.len(), |mut table_row| {
+                },
+            );
+        } else {
+            use egui_extras::{Column, TableBuilder};
+            crate::controls::table_surface(ui, |ui| {
+                crate::controls::table_header_background(ui, 32.0);
+                TableBuilder::new(ui)
+                    .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                    .id_salt("pubsub-messages")
+                    .striped(true)
+                    .max_scroll_height(336.0)
+                    .stick_to_bottom(self.follow)
+                    .column(Column::exact(110.0))
+                    .column(Column::initial(220.0).clip(true))
+                    .column(Column::remainder().clip(true))
+                    .header(32.0, |mut row| {
+                        for name in ["Received (local)", "Channel", "Message"] {
+                            row.col(|ui| {
+                                crate::controls::table_header(ui, name);
+                            });
+                        }
+                    })
+                    .body(|body| {
+                        body.rows(28.0, self.messages.len(), |mut table_row| {
                             let row = &self.messages[table_row.index()];
-                            table_row.col(|ui| { ui.label(&row.received_at); });
                             table_row.col(|ui| {
-                                if ui.selectable_label(self.selected == Some(row.id), &row.channel).clicked() {
+                                ui.label(&row.received_at);
+                            });
+                            table_row.col(|ui| {
+                                if ui
+                                    .selectable_label(self.selected == Some(row.id), &row.channel)
+                                    .clicked()
+                                {
                                     self.selected = Some(row.id);
-                                    self.detail = Some(crate::redis_value::StringViews::new(&row.message.preview, 0, row.message.bytes == row.message.preview.len()));
+                                    self.detail = Some(crate::redis_value::StringViews::new(
+                                        &row.message.preview,
+                                        0,
+                                        row.message.bytes == row.message.preview.len(),
+                                    ));
                                 }
                             });
-                            table_row.col(|ui| { ui.add(egui::Label::new(egui::RichText::new(&row.summary).monospace()).truncate()); });
-                        }));
-                    ui.add_space(10.0);
-                    ui.separator();
-                    ui.add_space(8.0);
-                    let dropped = self.subscription.as_ref().map_or(0, |worker| worker.dropped());
-                    ui.weak(format!("{} retained · {} received · {dropped} dropped", self.messages.len(), self.received))
+                            table_row.col(|ui| {
+                                ui.add(
+                                    egui::Label::new(egui::RichText::new(&row.summary).monospace())
+                                        .truncate(),
+                                );
+                            });
+                        })
+                    });
+                ui.add_space(10.0);
+                ui.separator();
+                ui.add_space(8.0);
+                let dropped = self
+                    .subscription
+                    .as_ref()
+                    .map_or(0, |worker| worker.dropped());
+                ui.weak(format!("{} retained · {} received · {dropped} dropped", self.messages.len(), self.received))
                         .on_hover_text("Up to 1,000 messages retained; each preview is bounded to 4 KiB. Dropped messages arrived while the bounded receiver was busy.");
-                });
+            });
+        }
+        if let Some(detail) = &self.detail {
+            ui.horizontal(|ui| {
+                crate::controls::segments(
+                    ui,
+                    "pubsub-format",
+                    &mut self.mode,
+                    &[
+                        (crate::redis_value::StringMode::Text, "Text", 50.0),
+                        (crate::redis_value::StringMode::Json, "JSON", 52.0),
+                        (crate::redis_value::StringMode::Hex, "Hex", 48.0),
+                    ],
+                );
+                ui.weak("Selected message preview");
+            });
+            let lines = match self.mode {
+                crate::redis_value::StringMode::Json => &detail.json,
+                crate::redis_value::StringMode::Hex => &detail.hex,
+                _ => &detail.text,
+            };
+            if self.mode == crate::redis_value::StringMode::Json
+                && let Some(error) = &detail.json_error
+            {
+                ui.add(egui::Label::new(error).wrap());
             }
-            if let Some(detail)=&self.detail {
-                ui.horizontal(|ui|{crate::controls::segments(ui,"pubsub-format",&mut self.mode,&[(crate::redis_value::StringMode::Text,"Text",50.0),(crate::redis_value::StringMode::Json,"JSON",52.0),(crate::redis_value::StringMode::Hex,"Hex",48.0)]);ui.weak("Selected message preview");});
-                let lines=match self.mode {crate::redis_value::StringMode::Json=>&detail.json,crate::redis_value::StringMode::Hex=>&detail.hex,_=>&detail.text};
-                if self.mode==crate::redis_value::StringMode::Json && let Some(error)=&detail.json_error {ui.add(egui::Label::new(error).wrap());}
-                egui::ScrollArea::both().id_salt("pubsub-detail").max_height(140.0).show_rows(ui,18.0,lines.len(),|ui,range|{
+            egui::ScrollArea::both()
+                .id_salt("pubsub-detail")
+                .max_height(140.0)
+                .show_rows(ui, 18.0, lines.len(), |ui, range| {
                     for i in range {
-                        if self.mode==crate::redis_value::StringMode::Json {
-                            let mut job=egui::text::LayoutJob::default();
-                            for token in &detail.json_tokens[i] {job.append(&lines[i][token.range.clone()],0.0,egui::TextFormat{font_id:egui::FontId::monospace(12.0),color:token.kind.color(ui.visuals().dark_mode),..Default::default()});}
+                        if self.mode == crate::redis_value::StringMode::Json {
+                            let mut job = egui::text::LayoutJob::default();
+                            for token in &detail.json_tokens[i] {
+                                job.append(
+                                    &lines[i][token.range.clone()],
+                                    0.0,
+                                    egui::TextFormat {
+                                        font_id: egui::FontId::monospace(12.0),
+                                        color: token.kind.color(ui.visuals().dark_mode),
+                                        ..Default::default()
+                                    },
+                                );
+                            }
                             ui.label(job);
-                        }else{ui.monospace(&lines[i]);}
+                        } else {
+                            ui.monospace(&lines[i]);
+                        }
                     }
                 });
-            }
-            ui.add_space(12.0);
-            egui::CollapsingHeader::new("Active channels").open(self.reveal_channels.take()).show(ui,|ui|{
+        }
+        ui.add_space(12.0);
+        egui::CollapsingHeader::new("Active channels").open(self.reveal_channels.take()).show(ui,|ui|{
                 let lookup_active=self.lookup.as_ref().is_some_and(|w|w.busy());
                 ui.horizontal(|ui|{
                     ui.label("Pattern");ui.add(egui::TextEdit::singleline(&mut self.channel_filter).desired_width(280.0).char_limit(8192));
@@ -317,12 +485,15 @@ impl View {
                 }
                 ui.add(egui::Label::new("Up to 1,000 channels / 1 MiB per response. Narrow the pattern if the limit is exceeded. Channel names accept quotes and \\xHH escapes.").wrap());
             });
-            if !embedded { publish = self.publish_composer(ui, ready, read_only); }
-            if !self.error.is_empty(){ui.colored_label(ui.visuals().error_fg_color,&self.error);}
+        if !embedded {
+            publish = self.publish_composer(ui, ready, read_only);
+        }
+        if !self.error.is_empty() {
+            ui.colored_label(ui.visuals().error_fg_color, &self.error);
+        }
 
         publish
     }
-
 }
 fn name(text: &str) -> Result<Vec<u8>, String> {
     let mut commands = crate::redis_commands::parse(&format!("X {text}"))?;
@@ -412,7 +583,6 @@ impl View {
                 true
             }
             _ => {
-
                 if let Some(worker) = &self.subscription {
                     worker.stop();
                     worker.done()
@@ -511,7 +681,6 @@ mod benchmarks {
                 view.drain(&ctx);
             }
             if scenario == 2 {
-
                 view.payload = "x".repeat(65535);
             }
             let (lookup, lookup_sender) = crate::redis_pubsub::fixture_worker();

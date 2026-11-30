@@ -30,20 +30,28 @@ impl HistoryStep {
 
 impl ChangeHistory {
     fn record(&mut self, changes: &[Change]) {
-        let prefix = self.current.iter().zip(changes)
-            .take_while(|(old, new)| old == new).count();
+        let prefix = self
+            .current
+            .iter()
+            .zip(changes)
+            .take_while(|(old, new)| old == new)
+            .count();
         if prefix == self.current.len() && prefix == changes.len() {
             return;
         }
         // Never let the suffix overlap the common prefix (including pure
         // insertion/deletion and repeated identical changes).
-        let suffix = self.current[prefix..].iter().rev()
+        let suffix = self.current[prefix..]
+            .iter()
+            .rev()
             .zip(changes[prefix..].iter().rev())
-            .take_while(|(old, new)| old == new).count();
+            .take_while(|(old, new)| old == new)
+            .count();
         let new_end = changes.len() - suffix;
         let old_end = self.current.len() - suffix;
         self.steps.truncate(self.position);
-        let replacement = self.current
+        let replacement = self
+            .current
             .splice(prefix..old_end, changes[prefix..new_end].iter().cloned())
             .collect();
         self.steps.push(HistoryStep {
@@ -73,22 +81,42 @@ impl ChangeHistory {
     }
 
     fn cell_target(&self, redo: bool) -> Option<(Change, Option<String>)> {
-        let index = if redo { self.position } else { self.position.checked_sub(1)? };
+        let index = if redo {
+            self.position
+        } else {
+            self.position.checked_sub(1)?
+        };
         let step = self.steps.get(index)?;
         let current = &self.current[step.start..step.start + step.len];
-        let change = current.iter().chain(&step.replacement)
-            .find(|change| matches!(change, Change::Cell { .. } | Change::InsertRow { .. } | Change::DeleteRow { .. }))?;
+        let change = current.iter().chain(&step.replacement).find(|change| {
+            matches!(
+                change,
+                Change::Cell { .. } | Change::InsertRow { .. } | Change::DeleteRow { .. }
+            )
+        })?;
         let column = if let Change::InsertRow { id, fields, .. } = change {
             let other = step.replacement.iter().find_map(|change| match change {
-                Change::InsertRow { id: other, fields, .. } if other == id => Some(fields),
+                Change::InsertRow {
+                    id: other, fields, ..
+                } if other == id => Some(fields),
                 _ => None,
             });
-            other.and_then(|other| fields.iter().chain(other).find_map(|(name, _)| {
-                let before = fields.iter().find(|(field, _)| field == name).map(|(_, value)| value);
-                let after = other.iter().find(|(field, _)| field == name).map(|(_, value)| value);
-                (before != after).then(|| name.clone())
-            }))
-        } else { None };
+            other.and_then(|other| {
+                fields.iter().chain(other).find_map(|(name, _)| {
+                    let before = fields
+                        .iter()
+                        .find(|(field, _)| field == name)
+                        .map(|(_, value)| value);
+                    let after = other
+                        .iter()
+                        .find(|(field, _)| field == name)
+                        .map(|(_, value)| value);
+                    (before != after).then(|| name.clone())
+                })
+            })
+        } else {
+            None
+        };
         Some((change.clone(), column))
     }
 
@@ -162,27 +190,89 @@ impl Rustable {
     }
 
     fn focus_history_cell(&mut self, change: Change) {
-        let Change::Cell { table, column, original, original_columns, .. } = change else { return; };
+        let Change::Cell {
+            table,
+            column,
+            original,
+            original_columns,
+            ..
+        } = change
+        else {
+            return;
+        };
         let grid = self.grid();
-        if table != self.edit_table() || !self.can_edit_rows()
-            || original_columns.as_ref().is_some_and(|columns| columns != &grid.columns) { return; }
-        let Some(row) = grid.rows.iter().position(|row| row == &original) else { return; };
-        let Some(col) = grid.columns.iter().position(|name| name == &column) else { return; };
-        if self.edit_columns().get(col).is_some_and(|column| column.generated)
-            || row_is_deleted(&self.changes, &table, &original) { return; }
-        let value = self.changes.iter().find_map(|change| match change {
-            Change::Cell { table: t, column: c, original: r, value, original_columns: columns }
-                if t == &table && c == &column && r == &original && columns == &original_columns => Some(value),
-            _ => None,
-        }).unwrap_or(&original[col]);
-        if matches!(value, Value::Blob(_)) { return; }
-        let text = if matches!(value, Value::Null) { String::new() } else { db::display(value) };
-        if text.len() > 65536 { return; }
+        if table != self.edit_table()
+            || !self.can_edit_rows()
+            || original_columns
+                .as_ref()
+                .is_some_and(|columns| columns != &grid.columns)
+        {
+            return;
+        }
+        let Some(row) = grid.rows.iter().position(|row| row == &original) else {
+            return;
+        };
+        let Some(col) = grid.columns.iter().position(|name| name == &column) else {
+            return;
+        };
+        if self
+            .edit_columns()
+            .get(col)
+            .is_some_and(|column| column.generated)
+            || row_is_deleted(&self.changes, &table, &original)
+        {
+            return;
+        }
+        let value = self
+            .changes
+            .iter()
+            .find_map(|change| match change {
+                Change::Cell {
+                    table: t,
+                    column: c,
+                    original: r,
+                    value,
+                    original_columns: columns,
+                } if t == &table
+                    && c == &column
+                    && r == &original
+                    && columns == &original_columns =>
+                {
+                    Some(value)
+                }
+                _ => None,
+            })
+            .unwrap_or(&original[col]);
+        if matches!(value, Value::Blob(_)) {
+            return;
+        }
+        let text = if matches!(value, Value::Null) {
+            String::new()
+        } else {
+            db::display(value)
+        };
+        if text.len() > 65536 {
+            return;
+        }
         self.edit = Some(CellEdit {
-            bulk_rows: Vec::new(), bulk_changed: false, undo_initialized: false,
-            insert_id: None, advance: 0, table, column, original_value: original[col].clone(),
-            kind: match value { Value::Null => 0, Value::Integer(_) => 1, Value::Real(_) => 2, _ => 3 },
-            row: original, text, focus: true, inspector: false,
+            bulk_rows: Vec::new(),
+            bulk_changed: false,
+            undo_initialized: false,
+            insert_id: None,
+            advance: 0,
+            table,
+            column,
+            original_value: original[col].clone(),
+            kind: match value {
+                Value::Null => 0,
+                Value::Integer(_) => 1,
+                Value::Real(_) => 2,
+                _ => 3,
+            },
+            row: original,
+            text,
+            focus: true,
+            inspector: false,
         });
         self.selected = self.row_selection.click(row, false, false, self.selected);
         self.row_selection.cell_column = col;
@@ -192,33 +282,57 @@ impl Rustable {
     }
 
     pub(super) fn staged_history_shortcuts(&mut self, ctx: &egui::Context) {
-        if self.pending.is_some() { return; }
+        if self.pending.is_some() {
+            return;
+        }
         // Avoid inspecting text history on ordinary rendering/input frames.
-        if !ctx.input(|input| input.events.iter().any(|event| matches!(event,
+        if !ctx.input(|input| {
+            input.events.iter().any(|event| matches!(event,
             egui::Event::Key { key: egui::Key::Z, pressed: true, repeat: false, modifiers, .. }
                 if modifiers.command && !modifiers.alt && !(modifiers.ctrl && modifiers.mac_cmd)
-        ))) { return; }
+        ))
+        }) {
+            return;
+        }
         let focused = ctx.memory(|memory| memory.focused());
         let key = egui::Id::new((ctx.viewport_id(), "active-cell-editor"));
         let cell_editor = ctx.data(|data| data.get_temp::<egui::Id>(key));
         let state = focused.and_then(|id| TextEdit::load_state(ctx, id));
         if let Some(edit) = &self.edit {
             let starting = edit.focus && !edit.undo_initialized;
-            if starting && state.is_some() && focused != cell_editor { return; }
-            if !starting && (focused != cell_editor || focused.is_none()) { return; }
+            if starting && state.is_some() && focused != cell_editor {
+                return;
+            }
+            if !starting && (focused != cell_editor || focused.is_none()) {
+                return;
+            }
             let redo = ctx.input(|input| input.events.iter().any(|event| matches!(event,
                 egui::Event::Key { key: egui::Key::Z, pressed: true, modifiers, .. } if modifiers.shift
             )));
-            if !starting && state.as_ref().is_some_and(|state| {
-                if redo { state.has_text_undo(&edit.text) || state.has_redo(&(state.cursor.char_range().unwrap_or_default(), edit.text.clone())) }
-                else { state.has_text_undo(&edit.text) }
-            }) { return; }
+            if !starting
+                && state.as_ref().is_some_and(|state| {
+                    if redo {
+                        state.has_text_undo(&edit.text)
+                            || state.has_redo(&(
+                                state.cursor.char_range().unwrap_or_default(),
+                                edit.text.clone(),
+                            ))
+                    } else {
+                        state.has_text_undo(&edit.text)
+                    }
+                })
+            {
+                return;
+            }
             // No typing remains to undo. Drop the unmodified editor rather than
             // staging it (which could manufacture a history step or fail parsing).
             self.edit = None;
-            if let Some(id) = focused { ctx.memory_mut(|memory| memory.surrender_focus(id)); }
-            if self.view == View::Data { self.focus_page_grid = true; }
-            else if let Some(id) = self.tabs[self.tab].result_grid_focus {
+            if let Some(id) = focused {
+                ctx.memory_mut(|memory| memory.surrender_focus(id));
+            }
+            if self.view == View::Data {
+                self.focus_page_grid = true;
+            } else if let Some(id) = self.tabs[self.tab].result_grid_focus {
                 ctx.memory_mut(|memory| memory.request_focus(id));
             }
         } else if state.is_some() {
@@ -252,10 +366,14 @@ impl Rustable {
             self.restore_change_history(redo);
             if let Some((target, column)) = target {
                 match target {
-                    Change::InsertRow { id, table, .. } if table == self.browse.table && self.view == View::Data => {
+                    Change::InsertRow { id, table, .. }
+                        if table == self.browse.table && self.view == View::Data =>
+                    {
                         if let Some(index) = self.insert_ids().iter().position(|item| *item == id) {
                             let row = self.table.rows.len() + index;
-                            let col = column.and_then(|name| self.table.columns.iter().position(|c| c == &name)).unwrap_or(0);
+                            let col = column
+                                .and_then(|name| self.table.columns.iter().position(|c| c == &name))
+                                .unwrap_or(0);
                             self.selected = Some(row);
                             self.row_selection.focus_pending(row);
                             self.row_selection.cell_column = col;
@@ -282,7 +400,8 @@ mod tests {
     use super::*;
 
     fn cell(value: &str) -> Change {
-        Change::Cell { original_columns: None,
+        Change::Cell {
+            original_columns: None,
             table: "t".into(),
             column: "name".into(),
             original: vec![Value::Integer(1), Value::Text("original".into())],
@@ -357,14 +476,18 @@ mod tests {
                     let expected = if position > 0 {
                         position -= 1;
                         Some(snapshots[position].clone())
-                    } else { None };
+                    } else {
+                        None
+                    };
                     assert_eq!(history.undo(), expected);
                 }
                 1 => {
                     let expected = if position + 1 < snapshots.len() {
                         position += 1;
                         Some(snapshots[position].clone())
-                    } else { None };
+                    } else {
+                        None
+                    };
                     assert_eq!(history.redo(), expected);
                 }
                 2 if iteration % 17 == 0 => {
@@ -376,14 +499,19 @@ mod tests {
                     let index = seed as usize % (next.len() + 1);
                     match action {
                         3 => next.clear(),
-                        4 if !next.is_empty() => { next.remove(index.min(next.len() - 1)); }
+                        4 if !next.is_empty() => {
+                            next.remove(index.min(next.len() - 1));
+                        }
                         5 if !next.is_empty() => {
                             let index = index.min(next.len() - 1);
                             next[index] = cell(&iteration.to_string());
                         }
                         6 => next.reverse(),
-                        7 => {}, // no-op must preserve redo
-                        _ => next.insert(index, cell(if iteration % 2 == 0 { "same" } else { "other" })),
+                        7 => {} // no-op must preserve redo
+                        _ => next.insert(
+                            index,
+                            cell(if iteration % 2 == 0 { "same" } else { "other" }),
+                        ),
                     }
                     history.record(&next);
                     if next != snapshots[position] {
@@ -413,19 +541,32 @@ mod tests {
             history.record(&changes);
         }
         let retained_changes = history.current.len()
-            + history.steps.iter().map(|step| step.replacement.len()).sum::<usize>();
+            + history
+                .steps
+                .iter()
+                .map(|step| step.replacement.len())
+                .sum::<usize>();
         assert_eq!(retained_changes, 128);
         let pointer = match &history.current[0] {
-            Change::Cell { value: Value::Text(text), .. } => text.as_ptr(),
+            Change::Cell {
+                value: Value::Text(text),
+                ..
+            } => text.as_ptr(),
             _ => unreachable!(),
         };
         // A middle replacement must preserve the prefix and suffix allocations.
         changes[64] = cell("replacement");
         history.record(&changes);
-        assert!(matches!(&history.current[0], Change::Cell { value: Value::Text(text), .. } if text.as_ptr() == pointer));
+        assert!(
+            matches!(&history.current[0], Change::Cell { value: Value::Text(text), .. } if text.as_ptr() == pointer)
+        );
         assert_eq!(history.steps.last().unwrap().replacement.len(), 1);
-        for _ in 0..129 { assert!(history.undo().is_some()); }
-        for _ in 0..129 { assert!(history.redo().is_some()); }
+        for _ in 0..129 {
+            assert!(history.undo().is_some());
+        }
+        for _ in 0..129 {
+            assert!(history.redo().is_some());
+        }
         assert_eq!(history.current, changes);
         history.clear();
         assert_eq!(history.current.capacity(), 0);
@@ -463,7 +604,8 @@ mod tests {
     fn edit(app: &mut Rustable, value: &str) {
         app.edit = Some(CellEdit {
             bulk_rows: Vec::new(),
-            bulk_changed: false, undo_initialized: false,
+            bulk_changed: false,
+            undo_initialized: false,
             insert_id: None,
             advance: 0,
             table: "t".into(),
@@ -565,7 +707,8 @@ mod tests {
                 .iter()
                 .map(|row| (row.clone(), row[1].clone()))
                 .collect(),
-            bulk_changed: true, undo_initialized: false,
+            bulk_changed: true,
+            undo_initialized: false,
             insert_id: None,
             advance: 0,
             table: "t".into(),
@@ -621,17 +764,28 @@ mod tests {
                 _ => vec![],
             };
             let start = std::time::Instant::now();
-            let output = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0))),
-                time: Some(frame as f64 + if frame >= 450 { 30.0 } else { 0.0 }), events,
-                ..Default::default()
-            }, |ctx| {
-                app.staged_history_shortcuts(ctx);
-                egui::CentralPanel::default().show(ctx, |ui| { inline_value(ui, &mut app.edit); });
-            });
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(600.0, 400.0),
+                    )),
+                    time: Some(frame as f64 + if frame >= 450 { 30.0 } else { 0.0 }),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    app.staged_history_shortcuts(ctx);
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        inline_value(ui, &mut app.edit);
+                    });
+                },
+            );
             let _ = ctx.tessellate(output.shapes, output.pixels_per_point);
             if phase == 4 {
-                if frame >= 100 { samples.push(start.elapsed().as_secs_f64() * 1000.0); }
+                if frame >= 100 {
+                    samples.push(start.elapsed().as_secs_f64() * 1000.0);
+                }
                 assert!(app.changes.is_empty());
                 assert!(app.edit.is_none());
             }
@@ -640,23 +794,46 @@ mod tests {
         crate::ui_benchmark::report("history/cell-undo-handoff", &samples);
     }
 
-    fn grid_frame(ctx: &egui::Context, app: &mut Rustable, time: &mut f64, events: Vec<egui::Event>) -> egui::FullOutput {
+    fn grid_frame(
+        ctx: &egui::Context,
+        app: &mut Rustable,
+        time: &mut f64,
+        events: Vec<egui::Event>,
+    ) -> egui::FullOutput {
         *time += 0.05;
-        ctx.run(egui::RawInput {
-            time: Some(*time), events,
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 500.0))),
-            ..Default::default()
-        }, |ctx| {
-            app.staged_history_shortcuts(ctx);
-            egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui));
-        })
+        ctx.run(
+            egui::RawInput {
+                time: Some(*time),
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 500.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| {
+                app.staged_history_shortcuts(ctx);
+                egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui));
+            },
+        )
     }
 
     fn click_grid(ctx: &egui::Context, app: &mut Rustable, time: &mut f64, pos: egui::Pos2) {
         for pressed in [true, false] {
-            grid_frame(ctx, app, time, vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton {
-                pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default(),
-            }]);
+            grid_frame(
+                ctx,
+                app,
+                time,
+                vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ],
+            );
         }
     }
 
@@ -672,27 +849,49 @@ mod tests {
             app.clear_change_history();
             edit(&mut app, "earlier");
             let later = Change::Cell {
-                original_columns: None, table: "t".into(), column: "name".into(),
-                original: app.table.rows[1].clone(), value: Value::Text("later".into()),
+                original_columns: None,
+                table: "t".into(),
+                column: "name".into(),
+                original: app.table.rows[1].clone(),
+                value: Value::Text("later".into()),
             };
             app.changes.push(later.clone());
             app.record_changes();
             app.focus_history_cell(later);
             grid_frame(&ctx, &mut app, &mut time, vec![]);
             grid_frame(&ctx, &mut app, &mut time, vec![]);
-            grid_frame(&ctx, &mut app, &mut time, vec![egui::Event::Text("typing".into())]);
-            grid_frame(&ctx, &mut app, &mut time, vec![key(false, true), key(false, false)]);
-            if iteration == 90 { time += 30.0; }
+            grid_frame(
+                &ctx,
+                &mut app,
+                &mut time,
+                vec![egui::Event::Text("typing".into())],
+            );
+            grid_frame(
+                &ctx,
+                &mut app,
+                &mut time,
+                vec![key(false, true), key(false, false)],
+            );
+            if iteration == 90 {
+                time += 30.0;
+            }
             let start = Instant::now();
             for _ in 0..2 {
-                let output = grid_frame(&ctx, &mut app, &mut time, vec![key(false, true), key(false, false)]);
+                let output = grid_frame(
+                    &ctx,
+                    &mut app,
+                    &mut time,
+                    vec![key(false, true), key(false, false)],
+                );
                 let _ = ctx.tessellate(output.shapes, output.pixels_per_point);
             }
-            if iteration >= 20 { samples.push(start.elapsed().as_secs_f64() * 1000.0); }
+            if iteration >= 20 {
+                samples.push(start.elapsed().as_secs_f64() * 1000.0);
+            }
             assert!(app.changes.is_empty());
             assert_eq!(app.selected, Some(0));
             assert_eq!(app.edit.as_ref().unwrap().text, "original");
-        assert_eq!(app.row_selection.cell_columns, Some((1, 1)));
+            assert_eq!(app.row_selection.cell_columns, Some((1, 1)));
         }
         samples.sort_by(f64::total_cmp);
         crate::ui_benchmark::report("history/populated-cell-navigation", &samples);
@@ -705,10 +904,19 @@ mod tests {
         let first = app.changes.clone();
         // Stage a second row, then reopen it and type more.
         app.edit = Some(CellEdit {
-            bulk_rows: Vec::new(), bulk_changed: false, undo_initialized: false,
-            insert_id: None, advance: 0, table: "t".into(), column: "name".into(),
-            row: app.table.rows[1].clone(), original_value: app.table.rows[1][1].clone(),
-            text: "later".into(), kind: 3, focus: true, inspector: false,
+            bulk_rows: Vec::new(),
+            bulk_changed: false,
+            undo_initialized: false,
+            insert_id: None,
+            advance: 0,
+            table: "t".into(),
+            column: "name".into(),
+            row: app.table.rows[1].clone(),
+            original_value: app.table.rows[1][1].clone(),
+            text: "later".into(),
+            kind: 3,
+            focus: true,
+            inspector: false,
         });
         assert!(app.finish_cell_edit());
         let second = app.changes.clone();
@@ -716,34 +924,93 @@ mod tests {
         let mut time = 0.0;
         grid_frame(&ctx, &mut app, &mut time, vec![]);
         grid_frame(&ctx, &mut app, &mut time, vec![]);
-        grid_frame(&ctx, &mut app, &mut time, vec![egui::Event::Text("typing".into())]);
+        grid_frame(
+            &ctx,
+            &mut app,
+            &mut time,
+            vec![egui::Event::Text("typing".into())],
+        );
         let typed = app.edit.as_ref().unwrap().text.clone();
-        assert_eq!(typed, "typing", "entry typing replaces the selected cell value");
-        grid_frame(&ctx, &mut app, &mut time, vec![key(true, true), key(true, false)]);
-        assert_eq!(app.edit.as_ref().unwrap().text, typed, "Redo must not discard fresh typing");
-        grid_frame(&ctx, &mut app, &mut time, vec![key(false, true), key(false, false)]);
+        assert_eq!(
+            typed, "typing",
+            "entry typing replaces the selected cell value"
+        );
+        grid_frame(
+            &ctx,
+            &mut app,
+            &mut time,
+            vec![key(true, true), key(true, false)],
+        );
+        assert_eq!(
+            app.edit.as_ref().unwrap().text,
+            typed,
+            "Redo must not discard fresh typing"
+        );
+        grid_frame(
+            &ctx,
+            &mut app,
+            &mut time,
+            vec![key(false, true), key(false, false)],
+        );
         assert_eq!(app.edit.as_ref().unwrap().text, "later");
         assert_eq!(app.changes, second);
         let id = ctx.memory(|m| m.focused()).unwrap();
-        assert_eq!(TextEdit::load_state(&ctx, id).unwrap().cursor.char_range().unwrap().as_sorted_char_range(), 0..5);
+        assert_eq!(
+            TextEdit::load_state(&ctx, id)
+                .unwrap()
+                .cursor
+                .char_range()
+                .unwrap()
+                .as_sorted_char_range(),
+            0..5
+        );
         // Cursor movement and an idle history point must not trap Cmd+Z.
-        grid_frame(&ctx, &mut app, &mut time, vec![egui::Event::Key {
-            key: egui::Key::End, physical_key: None, pressed: true, repeat: false, modifiers: Default::default(),
-        }]);
+        grid_frame(
+            &ctx,
+            &mut app,
+            &mut time,
+            vec![egui::Event::Key {
+                key: egui::Key::End,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+        );
         time += 2.0;
         grid_frame(&ctx, &mut app, &mut time, vec![]);
-        grid_frame(&ctx, &mut app, &mut time, vec![key(false, true), key(false, false)]);
+        grid_frame(
+            &ctx,
+            &mut app,
+            &mut time,
+            vec![key(false, true), key(false, false)],
+        );
         assert_eq!(app.changes, first);
         assert_eq!(app.edit.as_ref().unwrap().text, "second");
         assert_eq!(app.row_selection.cell_columns, Some((1, 1)));
-        grid_frame(&ctx, &mut app, &mut time, vec![key(false, true), key(false, false)]);
+        grid_frame(
+            &ctx,
+            &mut app,
+            &mut time,
+            vec![key(false, true), key(false, false)],
+        );
         assert!(app.changes.is_empty());
         assert_eq!(app.selected, Some(0));
         assert_eq!(app.edit.as_ref().unwrap().text, "original");
         assert_eq!(app.row_selection.cell_columns, Some((1, 1)));
-        grid_frame(&ctx, &mut app, &mut time, vec![key(true, true), key(true, false)]);
+        grid_frame(
+            &ctx,
+            &mut app,
+            &mut time,
+            vec![key(true, true), key(true, false)],
+        );
         assert_eq!(app.changes, first);
-        grid_frame(&ctx, &mut app, &mut time, vec![key(true, true), key(true, false)]);
+        grid_frame(
+            &ctx,
+            &mut app,
+            &mut time,
+            vec![key(true, true), key(true, false)],
+        );
         assert_eq!(app.changes, second);
     }
 
@@ -753,24 +1020,43 @@ mod tests {
         let mut time = 0.0;
         grid_frame(&ctx, &mut app, &mut time, vec![]);
         let output = grid_frame(&ctx, &mut app, &mut time, vec![]);
-        let pos = output.shapes.iter().find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.text() == "original" => Some(text.pos + egui::vec2(10.0, 6.0)),
-            _ => None,
-        }).unwrap();
+        let pos = output
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text() == "original" => {
+                    Some(text.pos + egui::vec2(10.0, 6.0))
+                }
+                _ => None,
+            })
+            .unwrap();
         for value in ["first", "second"] {
             click_grid(&ctx, &mut app, &mut time, pos);
             click_grid(&ctx, &mut app, &mut time, pos);
             assert!(app.edit.is_some(), "could not reopen editor for {value}");
             grid_frame(&ctx, &mut app, &mut time, vec![]);
             // Replace through the text widget, then blur to stage.
-            grid_frame(&ctx, &mut app, &mut time, vec![egui::Event::Key {
-                key: egui::Key::A, physical_key: None, pressed: true, repeat: false,
-                modifiers: egui::Modifiers::COMMAND,
-            }, egui::Event::Text(value.into())]);
+            grid_frame(
+                &ctx,
+                &mut app,
+                &mut time,
+                vec![
+                    egui::Event::Key {
+                        key: egui::Key::A,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::COMMAND,
+                    },
+                    egui::Event::Text(value.into()),
+                ],
+            );
             click_grid(&ctx, &mut app, &mut time, egui::pos2(600.0, 250.0));
             assert!(app.edit.is_none());
             grid_frame(&ctx, &mut app, &mut time, vec![]);
-            assert!(matches!(&app.changes[0], Change::Cell { value: Value::Text(text), .. } if text == value));
+            assert!(
+                matches!(&app.changes[0], Change::Cell { value: Value::Text(text), .. } if text == value)
+            );
         }
     }
 
@@ -784,10 +1070,19 @@ mod tests {
         let mut time = 0.0;
         let mut frame = |app: &mut Rustable, events| {
             time += 1.0;
-            let _ = ctx.run(egui::RawInput { time: Some(time), events, ..Default::default() }, |ctx| {
-                app.staged_history_shortcuts(ctx);
-                egui::CentralPanel::default().show(ctx, |ui| { inline_value(ui, &mut app.edit); });
-            });
+            let _ = ctx.run(
+                egui::RawInput {
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    app.staged_history_shortcuts(ctx);
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        inline_value(ui, &mut app.edit);
+                    });
+                },
+            );
         };
         frame(&mut app, vec![]);
         frame(&mut app, vec![egui::Event::Text("123".into())]);
@@ -814,7 +1109,13 @@ mod tests {
     fn undo_can_remove_new_row_before_its_first_editor_frame() {
         let (ctx, _file, mut app) = fixture();
         app.add_insert();
-        let _ = ctx.run(egui::RawInput { events: vec![key(false, true)], ..Default::default() }, |ctx| app.staged_history_shortcuts(ctx));
+        let _ = ctx.run(
+            egui::RawInput {
+                events: vec![key(false, true)],
+                ..Default::default()
+            },
+            |ctx| app.staged_history_shortcuts(ctx),
+        );
         assert!(app.edit.is_none());
         assert!(app.changes.is_empty());
     }
@@ -824,9 +1125,17 @@ mod tests {
         let (ctx, _file, mut app) = fixture();
         app.add_insert();
         let _ = ctx.run(Default::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| { inline_value(ui, &mut app.edit); });
+            egui::CentralPanel::default().show(ctx, |ui| {
+                inline_value(ui, &mut app.edit);
+            });
         });
-        let _ = ctx.run(egui::RawInput { events: vec![key(false, true)], ..Default::default() }, |ctx| app.staged_history_shortcuts(ctx));
+        let _ = ctx.run(
+            egui::RawInput {
+                events: vec![key(false, true)],
+                ..Default::default()
+            },
+            |ctx| app.staged_history_shortcuts(ctx),
+        );
         assert!(app.edit.is_none());
         assert!(app.changes.is_empty());
         assert!(app.pending.is_none());

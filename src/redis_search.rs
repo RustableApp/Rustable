@@ -65,7 +65,8 @@ pub(crate) struct View {
     indexes: Vec<Vec<u8>>,
     catalog_loaded: bool,
     catalog_page: usize,
-    metadata: std::collections::BTreeMap<Vec<u8>, Result<crate::redis_search_catalog::Metadata, String>>,
+    metadata:
+        std::collections::BTreeMap<Vec<u8>, Result<crate::redis_search_catalog::Metadata, String>>,
     metadata_attempted: std::collections::BTreeSet<usize>,
     index: Option<Vec<u8>>,
     schema: Vec<Field>,
@@ -88,31 +89,82 @@ impl View {
     #[cfg(test)]
     pub(crate) fn prepare_catalog_benchmark(&mut self) {
         self.catalog_loaded = true;
-        self.metadata_attempted.extend(0..self.indexes.len().div_ceil(crate::redis_search_catalog::PAGE_SIZE));
-        self.metadata = self.indexes.iter().cloned().map(|index| (index, Ok(crate::redis_search_catalog::Metadata {
-            prefixes: "app:users:".into(), types: "TAG, TEXT".into(), documents: Some(1000), fields: 4,
-        }))).collect();
+        self.metadata_attempted.extend(
+            0..self
+                .indexes
+                .len()
+                .div_ceil(crate::redis_search_catalog::PAGE_SIZE),
+        );
+        self.metadata = self
+            .indexes
+            .iter()
+            .cloned()
+            .map(|index| {
+                (
+                    index,
+                    Ok(crate::redis_search_catalog::Metadata {
+                        prefixes: "app:users:".into(),
+                        types: "TAG, TEXT".into(),
+                        documents: Some(1000),
+                        fields: 4,
+                    }),
+                )
+            })
+            .collect();
     }
-    pub fn loaded_indexes(&self) -> &[Vec<u8>] { &self.indexes }
+    pub fn loaded_indexes(&self) -> &[Vec<u8>] {
+        &self.indexes
+    }
     #[cfg(feature = "qa")]
     pub fn preview_request(&mut self, step: usize) -> Request {
         self.open = true;
         if std::env::var_os("RUSTABLE_REDIS_INDEX_MANAGEMENT_CAPTURE").is_some() {
             let index = b"idx:users".to_vec();
-            self.index = None; self.create = None; self.drop_index = None;
+            self.index = None;
+            self.create = None;
+            self.drop_index = None;
             match step {
                 0 => return Request::Indexes,
                 1 => return Request::Metadata(vec![index]),
                 2 => {
-                    self.create = Some(crate::redis_search_manage::Create { name: "idx:products".into(), prefix: "products:".into(), fields: vec![
-                        crate::redis_search_manage::Field { path: "name".into(), kind: crate::redis_search_manage::Kind::Text, sortable: true, ..Default::default() },
-                        crate::redis_search_manage::Field { path: "price".into(), kind: crate::redis_search_manage::Kind::Numeric, ..Default::default() },
-                    ], ..Default::default() });
+                    self.create = Some(crate::redis_search_manage::Create {
+                        name: "idx:products".into(),
+                        prefix: "products:".into(),
+                        fields: vec![
+                            crate::redis_search_manage::Field {
+                                path: "name".into(),
+                                kind: crate::redis_search_manage::Kind::Text,
+                                sortable: true,
+                                ..Default::default()
+                            },
+                            crate::redis_search_manage::Field {
+                                path: "price".into(),
+                                kind: crate::redis_search_manage::Kind::Numeric,
+                                ..Default::default()
+                            },
+                        ],
+                        ..Default::default()
+                    });
                     return Request::Metadata(vec![index]);
                 }
-                3 => { self.drop_index = Some(index.clone()); self.drop_confirmation = "DROP".into(); return Request::Metadata(vec![index]); }
-                4 => { self.index = Some(index.clone()); return Request::Schema(index); }
-                _ => { self.index = Some(index.clone()); return Request::Query { index, query: "*".into(), offset: 0, options: Options::default() }; }
+                3 => {
+                    self.drop_index = Some(index.clone());
+                    self.drop_confirmation = "DROP".into();
+                    return Request::Metadata(vec![index]);
+                }
+                4 => {
+                    self.index = Some(index.clone());
+                    return Request::Schema(index);
+                }
+                _ => {
+                    self.index = Some(index.clone());
+                    return Request::Query {
+                        index,
+                        query: "*".into(),
+                        offset: 0,
+                        options: Options::default(),
+                    };
+                }
             }
         }
         if step == 0 {
@@ -170,7 +222,9 @@ impl View {
             options: self.options.clone(),
         }
     }
-    pub fn needs_indexes(&self) -> bool { !self.catalog_loaded && !self.pending }
+    pub fn needs_indexes(&self) -> bool {
+        !self.catalog_loaded && !self.pending
+    }
     pub fn begin(&mut self) {
         self.pending = true;
         self.error = None;
@@ -183,17 +237,30 @@ impl View {
                 match mutation {
                     crate::redis_search_manage::Mutation::Create(draft) => {
                         let name = draft.name.into_bytes();
-                        if !self.indexes.contains(&name) { self.indexes.push(name); self.indexes.sort(); }
-                        self.create = None; self.notice = Some("Index created. Redis may still be indexing existing documents.".into());
+                        if !self.indexes.contains(&name) {
+                            self.indexes.push(name);
+                            self.indexes.sort();
+                        }
+                        self.create = None;
+                        self.notice = Some(
+                            "Index created. Redis may still be indexing existing documents.".into(),
+                        );
                     }
                     crate::redis_search_manage::Mutation::Drop(name) => {
                         self.indexes.retain(|index| index != &name);
-                        if self.index.as_ref() == Some(&name) { self.index = None; self.schema.clear(); self.results = None; }
-                        self.drop_index = None; self.drop_confirmation.clear();
+                        if self.index.as_ref() == Some(&name) {
+                            self.index = None;
+                            self.schema.clear();
+                            self.results = None;
+                        }
+                        self.drop_index = None;
+                        self.drop_confirmation.clear();
                         self.notice = Some("Index dropped. Documents were preserved.".into());
                     }
                 }
-                self.catalog_page = 0; self.metadata.clear(); self.metadata_attempted.clear();
+                self.catalog_page = 0;
+                self.metadata.clear();
+                self.metadata_attempted.clear();
             }
             Reply::Aggregate(report) => {
                 self.aggregate_report = Some(report);
@@ -207,9 +274,13 @@ impl View {
                 self.profile_visible = true;
                 self.collapse_schema = true;
             }
-            Reply::Metadata(rows) => { self.metadata.extend(rows); }
+            Reply::Metadata(rows) => {
+                self.metadata.extend(rows);
+            }
             Reply::Indexes(indexes) => {
-                self.metadata.clear(); self.metadata_attempted.clear(); self.catalog_page = 0;
+                self.metadata.clear();
+                self.metadata_attempted.clear();
+                self.catalog_page = 0;
                 self.catalog_loaded = true;
                 if self.index.as_ref().is_some_and(|i| !indexes.contains(i)) {
                     self.index = None;
@@ -277,12 +348,22 @@ impl View {
         }
         let mut open = true;
         let mut action = None;
-        egui::Window::new("Search indexes").open(&mut open).default_width(720.0)
+        egui::Window::new("Search indexes")
+            .open(&mut open)
+            .default_width(720.0)
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .frame(egui::Frame::window(&ctx.style()).inner_margin(16).corner_radius(10.0))
-            .default_height(500.0).max_height(620.0).vscroll(true).collapsible(false).show(ctx, |ui| {
-            action = self.contents(ui, enabled);
-        });
+            .frame(
+                egui::Frame::window(&ctx.style())
+                    .inner_margin(16)
+                    .corner_radius(10.0),
+            )
+            .default_height(500.0)
+            .max_height(620.0)
+            .vscroll(true)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                action = self.contents(ui, enabled);
+            });
         self.open = open;
         action
     }
@@ -294,29 +375,66 @@ impl View {
         ui.horizontal(|ui| {
             ui.heading("Search indexes");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add_enabled(enabled && self.writable && !self.pending, crate::redis_workspace::action_button("plus", "Create index")).clicked() {
-                    self.create.get_or_insert_with(Default::default); self.drop_index = None; self.notice = None;
+                if ui
+                    .add_enabled(
+                        enabled && self.writable && !self.pending,
+                        crate::redis_workspace::action_button("plus", "Create index"),
+                    )
+                    .clicked()
+                {
+                    self.create.get_or_insert_with(Default::default);
+                    self.drop_index = None;
+                    self.notice = None;
                 }
-                if ui.add_enabled(enabled && !self.pending, crate::redis_workspace::action_button("refresh-cw", "Refresh")).clicked() {
+                if ui
+                    .add_enabled(
+                        enabled && !self.pending,
+                        crate::redis_workspace::action_button("refresh-cw", "Refresh"),
+                    )
+                    .clicked()
+                {
                     action = Some(Action::Request(Request::Indexes));
                 }
             });
         });
         ui.add_space(12.0);
-        if let Some(notice) = &self.notice { ui.label(notice); }
+        if let Some(notice) = &self.notice {
+            ui.label(notice);
+        }
         if let Some(draft) = &mut self.create {
             let mut cancel = false;
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.heading("Create search index");
-                ui.add_enabled_ui(enabled && self.writable && !self.pending, |ui| draft.form(ui));
+                ui.add_enabled_ui(enabled && self.writable && !self.pending, |ui| {
+                    draft.form(ui)
+                });
                 let validation = draft.validate(!self.writable);
-                if let Err(error) = &validation { ui.weak(error); }
+                if let Err(error) = &validation {
+                    ui.weak(error);
+                }
                 ui.horizontal(|ui| {
-                    cancel = ui.add_enabled(!self.pending, crate::redis_workspace::action_button("x", "Cancel")).clicked();
-                    if ui.add_enabled(enabled && !self.pending && validation.is_ok(), crate::redis_workspace::action_button("check", "Create index")).clicked() { action = Some(Action::Mutate(crate::redis_search_manage::Mutation::Create(draft.clone()))); }
+                    cancel = ui
+                        .add_enabled(
+                            !self.pending,
+                            crate::redis_workspace::action_button("x", "Cancel"),
+                        )
+                        .clicked();
+                    if ui
+                        .add_enabled(
+                            enabled && !self.pending && validation.is_ok(),
+                            crate::redis_workspace::action_button("check", "Create index"),
+                        )
+                        .clicked()
+                    {
+                        action = Some(Action::Mutate(
+                            crate::redis_search_manage::Mutation::Create(draft.clone()),
+                        ));
+                    }
                 });
             });
-            if cancel { self.create = None; }
+            if cancel {
+                self.create = None;
+            }
             ui.add_space(12.0);
         }
         if let Some(name) = &self.drop_index {
@@ -332,70 +450,199 @@ impl View {
                     }
                 });
             });
-            if cancel { self.drop_index = None; self.drop_confirmation.clear(); }
+            if cancel {
+                self.drop_index = None;
+                self.drop_confirmation.clear();
+            }
             ui.add_space(12.0);
         }
         use egui_extras::{Column, TableBuilder};
         let start = self.catalog_page * crate::redis_search_catalog::PAGE_SIZE;
         let end = (start + crate::redis_search_catalog::PAGE_SIZE).min(self.indexes.len());
         crate::controls::table_surface(ui, |ui| {
-        crate::controls::table_header_background(ui, 32.0);
-        let compact = ui.available_width() < 900.0;
-        TableBuilder::new(ui).cell_layout(egui::Layout::left_to_right(egui::Align::Center)).id_salt("redis-index-catalog").striped(true)
-            .column(Column::remainder().at_least(100.0).clip(true)).column(Column::initial(if compact {120.0} else {200.0}).clip(true))
-            .column(Column::initial(if compact {110.0} else {190.0}).clip(true)).column(Column::exact(80.0)).column(Column::exact(60.0)).column(Column::exact(125.0))
-            .header(32.0, |mut row| { for (index, title) in ["Index name", "Prefixes", "Field types", "Documents", "Fields", ""].into_iter().enumerate() {
-                row.col(|ui| {
-                    ui.with_layout(if matches!(index, 3 | 4) { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) }, |ui| { crate::controls::table_header(ui, title); });
-                });
-            } })
-            .body(|body| body.rows(32.0, end.saturating_sub(start), |mut row| {
-                let index = &self.indexes[start + row.index()];
-                let metadata = self.metadata.get(index);
-                row.col(|ui| { let response = ui.monospace(label(index)); if let Some(Err(error)) = metadata { response.on_hover_text(error); } });
-                let info = metadata.and_then(|value| value.as_ref().ok());
-                row.col(|ui| { ui.add(egui::Label::new(info.map_or("—", |m| m.prefixes.as_str())).truncate()).on_hover_text(info.map_or("—", |m| m.prefixes.as_str())); });
-                row.col(|ui| { ui.add(egui::Label::new(info.map_or("—", |m| m.types.as_str())).truncate()).on_hover_text(info.map_or("—", |m| m.types.as_str())); });
-                row.col(|ui| { ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { ui.label(info.and_then(|m| m.documents).map_or_else(|| "—".into(), |n| n.to_string())); }); });
-                row.col(|ui| { ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { ui.label(info.map_or_else(|| "—".into(), |m| m.fields.to_string())); }); });
-                row.col(|ui| {
-                    if ui.add_enabled(enabled && !self.pending, crate::redis_workspace::action_button("search", "Query")).clicked() {
-                        self.index = Some(index.clone()); self.schema.clear(); self.results = None;
-                        self.options = Options::default(); self.aggregate = Default::default();
-                        self.aggregate_report = None; self.profile = None; self.profile_visible = false;
-                        action = Some(Action::Request(Request::Schema(index.clone())));
+            crate::controls::table_header_background(ui, 32.0);
+            let compact = ui.available_width() < 900.0;
+            TableBuilder::new(ui)
+                .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
+                .id_salt("redis-index-catalog")
+                .striped(true)
+                .column(Column::remainder().at_least(100.0).clip(true))
+                .column(Column::initial(if compact { 120.0 } else { 200.0 }).clip(true))
+                .column(Column::initial(if compact { 110.0 } else { 190.0 }).clip(true))
+                .column(Column::exact(80.0))
+                .column(Column::exact(60.0))
+                .column(Column::exact(125.0))
+                .header(32.0, |mut row| {
+                    for (index, title) in [
+                        "Index name",
+                        "Prefixes",
+                        "Field types",
+                        "Documents",
+                        "Fields",
+                        "",
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        row.col(|ui| {
+                            ui.with_layout(
+                                if matches!(index, 3 | 4) {
+                                    egui::Layout::right_to_left(egui::Align::Center)
+                                } else {
+                                    egui::Layout::left_to_right(egui::Align::Center)
+                                },
+                                |ui| {
+                                    crate::controls::table_header(ui, title);
+                                },
+                            );
+                        });
                     }
-                    if crate::redis_value_editor::icon(ui, "trash-2", "Drop index…", enabled && self.writable && !self.pending).clicked() {
-                        self.drop_index = Some(index.clone()); self.drop_confirmation.clear(); self.create = None; self.notice = None;
+                })
+                .body(|body| {
+                    body.rows(32.0, end.saturating_sub(start), |mut row| {
+                        let index = &self.indexes[start + row.index()];
+                        let metadata = self.metadata.get(index);
+                        row.col(|ui| {
+                            let response = ui.monospace(label(index));
+                            if let Some(Err(error)) = metadata {
+                                response.on_hover_text(error);
+                            }
+                        });
+                        let info = metadata.and_then(|value| value.as_ref().ok());
+                        row.col(|ui| {
+                            ui.add(
+                                egui::Label::new(info.map_or("—", |m| m.prefixes.as_str()))
+                                    .truncate(),
+                            )
+                            .on_hover_text(info.map_or("—", |m| m.prefixes.as_str()));
+                        });
+                        row.col(|ui| {
+                            ui.add(
+                                egui::Label::new(info.map_or("—", |m| m.types.as_str())).truncate(),
+                            )
+                            .on_hover_text(info.map_or("—", |m| m.types.as_str()));
+                        });
+                        row.col(|ui| {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        info.and_then(|m| m.documents)
+                                            .map_or_else(|| "—".into(), |n| n.to_string()),
+                                    );
+                                },
+                            );
+                        });
+                        row.col(|ui| {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        info.map_or_else(|| "—".into(), |m| m.fields.to_string()),
+                                    );
+                                },
+                            );
+                        });
+                        row.col(|ui| {
+                            if ui
+                                .add_enabled(
+                                    enabled && !self.pending,
+                                    crate::redis_workspace::action_button("search", "Query"),
+                                )
+                                .clicked()
+                            {
+                                self.index = Some(index.clone());
+                                self.schema.clear();
+                                self.results = None;
+                                self.options = Options::default();
+                                self.aggregate = Default::default();
+                                self.aggregate_report = None;
+                                self.profile = None;
+                                self.profile_visible = false;
+                                action = Some(Action::Request(Request::Schema(index.clone())));
+                            }
+                            if crate::redis_value_editor::icon(
+                                ui,
+                                "trash-2",
+                                "Drop index…",
+                                enabled && self.writable && !self.pending,
+                            )
+                            .clicked()
+                            {
+                                self.drop_index = Some(index.clone());
+                                self.drop_confirmation.clear();
+                                self.create = None;
+                                self.notice = None;
+                            }
+                        });
+                    })
+                });
+            ui.add_space(10.0);
+            ui.separator();
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.weak(format!(
+                    "{} {} · {}–{} shown",
+                    self.indexes.len(),
+                    if self.indexes.len() == 1 {
+                        "index"
+                    } else {
+                        "indexes"
+                    },
+                    if end == 0 { 0 } else { start + 1 },
+                    end
+                ));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add_enabled(
+                            enabled && !self.pending && end < self.indexes.len(),
+                            crate::redis_workspace::action_button("chevron-right", "Next"),
+                        )
+                        .clicked()
+                    {
+                        self.catalog_page += 1;
+                    }
+                    if ui
+                        .add_enabled(
+                            enabled && !self.pending && self.catalog_page > 0,
+                            crate::redis_workspace::action_button("chevron-left", "Previous"),
+                        )
+                        .clicked()
+                    {
+                        self.catalog_page -= 1;
                     }
                 });
-            }));
-        ui.add_space(10.0);
-        ui.separator();
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.weak(format!("{} {} · {}–{} shown", self.indexes.len(), if self.indexes.len() == 1 { "index" } else { "indexes" }, if end == 0 {0} else {start + 1}, end));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add_enabled(enabled && !self.pending && end < self.indexes.len(), crate::redis_workspace::action_button("chevron-right", "Next")).clicked() { self.catalog_page += 1; }
-                if ui.add_enabled(enabled && !self.pending && self.catalog_page > 0, crate::redis_workspace::action_button("chevron-left", "Previous")).clicked() { self.catalog_page -= 1; }
             });
-        });
         });
         let start = self.catalog_page * crate::redis_search_catalog::PAGE_SIZE;
         let end = (start + crate::redis_search_catalog::PAGE_SIZE).min(self.indexes.len());
-        if action.is_none() && enabled && !self.pending && self.catalog_loaded && start < end && self.metadata_attempted.insert(self.catalog_page) {
-            action = Some(Action::Request(Request::Metadata(self.indexes[start..end].to_vec())));
+        if action.is_none()
+            && enabled
+            && !self.pending
+            && self.catalog_loaded
+            && start < end
+            && self.metadata_attempted.insert(self.catalog_page)
+        {
+            action = Some(Action::Request(Request::Metadata(
+                self.indexes[start..end].to_vec(),
+            )));
         }
-        if self.pending { ui.spinner(); }
-        if let Some(error) = &self.error { ui.colored_label(ui.visuals().error_fg_color, error); }
-        if self.indexes.is_empty() && !self.pending { ui.weak("No search indexes loaded. Refresh to discover indexes on this connection."); }
+        if self.pending {
+            ui.spinner();
+        }
+        if let Some(error) = &self.error {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+        if self.indexes.is_empty() && !self.pending {
+            ui.weak("No search indexes loaded. Refresh to discover indexes on this connection.");
+        }
         action
     }
     fn contents(&mut self, ui: &mut egui::Ui, enabled: bool) -> Option<Action> {
         let mut action = None;
-            crate::redis_workspace::browser_style(ui);
+        crate::redis_workspace::browser_style(ui);
 
-            ui.add_enabled_ui(enabled && !self.pending, |ui| {
+        ui.add_enabled_ui(enabled && !self.pending, |ui| {
                 ui.horizontal(|ui| {
                     if ui.add(crate::redis_workspace::action_button("chevron-left", "Indexes")).clicked() { self.index = None; }
                     ui.weak("/");
@@ -546,15 +793,19 @@ impl View {
                 }
                 });
             });
-            if self.pending { ui.horizontal(|ui| { ui.spinner(); ui.label("Loading…"); }); }
-            if let Some(error) = &self.error {
-                ui.colored_label(ui.visuals().error_fg_color, error);
-                ui.weak("Check Search support and permissions, then retry. Your query is retained.");
-            }
+        if self.pending {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Loading…");
+            });
+        }
+        if let Some(error) = &self.error {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+            ui.weak("Check Search support and permissions, then retry. Your query is retained.");
+        }
 
         action
     }
-
 }
 fn label(bytes: &[u8]) -> String {
     crate::redis_workspace::display_key(bytes)
@@ -564,7 +815,9 @@ impl Request {
     pub fn command(&self) -> Result<redis::Cmd, String> {
         let mut cmd;
         match self {
-            Self::Metadata(_) => return Err("Catalog metadata requires the bounded batch path.".into()),
+            Self::Metadata(_) => {
+                return Err("Catalog metadata requires the bounded batch path.".into());
+            }
             Self::Indexes => cmd = redis::cmd("FT._LIST"),
             Self::Schema(index) => {
                 validate_index(index)?;
@@ -679,7 +932,9 @@ impl Request {
             return Err("Unexpected Search response.".into());
         };
         match self {
-            Self::Aggregate(_) | Self::Profile(_) | Self::Metadata(_) => Err("Unexpected query decoder.".into()),
+            Self::Aggregate(_) | Self::Profile(_) | Self::Metadata(_) => {
+                Err("Unexpected query decoder.".into())
+            }
             Self::Indexes => {
                 if values.len() > 1000 {
                     return Err("More than 1,000 indexes returned; use the command editor to narrow inspection.".into());
@@ -839,7 +1094,10 @@ mod tests {
         view.begin();
         assert!(!view.needs_indexes());
         view.receive(super::Reply::Indexes(vec![]));
-        assert!(!view.needs_indexes(), "an empty catalog is still a loaded catalog");
+        assert!(
+            !view.needs_indexes(),
+            "an empty catalog is still a loaded catalog"
+        );
         view.receive(super::Reply::Indexes(vec![b"idx:users".to_vec()]));
         assert!(!view.needs_indexes());
     }
@@ -967,58 +1225,153 @@ mod tests {
     fn index_management_frame_benchmark() {
         for drop in [false, true] {
             let ctx = egui::Context::default();
-            let mut view = View { writable: true, catalog_loaded: true, ..Default::default() };
-            if drop { view.drop_index = Some(b"idx:users".to_vec()); view.drop_confirmation = "DROP".into(); }
-            else { view.create = Some(crate::redis_search_manage::Create { name: "idx:users".into(), prefix: "users:".into(), fields: (0..8).map(|i| crate::redis_search_manage::Field { path: format!("field_{i}"), ..Default::default() }).collect(), ..Default::default() }); }
+            let mut view = View {
+                writable: true,
+                catalog_loaded: true,
+                ..Default::default()
+            };
+            if drop {
+                view.drop_index = Some(b"idx:users".to_vec());
+                view.drop_confirmation = "DROP".into();
+            } else {
+                view.create = Some(crate::redis_search_manage::Create {
+                    name: "idx:users".into(),
+                    prefix: "users:".into(),
+                    fields: (0..8)
+                        .map(|i| crate::redis_search_manage::Field {
+                            path: format!("field_{i}"),
+                            ..Default::default()
+                        })
+                        .collect(),
+                    ..Default::default()
+                });
+            }
             let mut samples = vec![];
             for frame in 0..180 {
                 let started = std::time::Instant::now();
-                let output = ctx.run(egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0,760.0))),
-                    time: Some(frame as f64 / 120.0 + if frame >= 100 {30.0} else {0.0}), ..Default::default()
-                }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| { assert!(view.pane(ui, true).is_none()); }); });
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1000.0, 760.0),
+                        )),
+                        time: Some(frame as f64 / 120.0 + if frame >= 100 { 30.0 } else { 0.0 }),
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            assert!(view.pane(ui, true).is_none());
+                        });
+                    },
+                );
                 let _ = ctx.tessellate(output.shapes, output.pixels_per_point);
-                if frame >= 20 { samples.push(started.elapsed().as_secs_f64() * 1000.0); }
+                if frame >= 20 {
+                    samples.push(started.elapsed().as_secs_f64() * 1000.0);
+                }
             }
             samples.sort_by(f64::total_cmp);
-            crate::ui_benchmark::report(if drop { "redis/search/drop-review" } else { "redis/search/create-eight-fields" }, &samples);
+            crate::ui_benchmark::report(
+                if drop {
+                    "redis/search/drop-review"
+                } else {
+                    "redis/search/create-eight-fields"
+                },
+                &samples,
+            );
         }
     }
 
     #[test]
     fn index_forms_submit_reviewed_actions_and_retain_failed_drafts() {
-        fn frame(ctx: &egui::Context, view: &mut View, events: Vec<egui::Event>) -> (egui::FullOutput, Option<Action>) {
+        fn frame(
+            ctx: &egui::Context,
+            view: &mut View,
+            events: Vec<egui::Event>,
+        ) -> (egui::FullOutput, Option<Action>) {
             let mut action = None;
-            let output = ctx.run(egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 760.0))), events, ..Default::default()
-            }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| { action = view.pane(ui, true); }); });
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 760.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        action = view.pane(ui, true);
+                    });
+                },
+            );
             (output, action)
         }
         fn click(ctx: &egui::Context, view: &mut View, label: &str) -> Option<Action> {
             let (output, _) = frame(ctx, view, vec![]);
             fn find(shape: &egui::Shape, label: &str, found: &mut Vec<egui::Pos2>) {
                 match shape {
-                    egui::Shape::Text(text) if text.galley.text() == label => found.push(text.pos + text.galley.size() * 0.5),
-                    egui::Shape::Vec(shapes) => for shape in shapes { find(shape, label, found); },
+                    egui::Shape::Text(text) if text.galley.text() == label => {
+                        found.push(text.pos + text.galley.size() * 0.5)
+                    }
+                    egui::Shape::Vec(shapes) => {
+                        for shape in shapes {
+                            find(shape, label, found);
+                        }
+                    }
                     _ => {}
                 }
             }
             let mut positions = vec![];
-            for shape in output.shapes { find(&shape.shape, label, &mut positions); }
+            for shape in output.shapes {
+                find(&shape.shape, label, &mut positions);
+            }
             let pos = *positions.last().expect("action visible");
             for pressed in [true, false] {
-                let (_, action) = frame(ctx, view, vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }]);
-                if action.is_some() { return action; }
+                let (_, action) = frame(
+                    ctx,
+                    view,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+                if action.is_some() {
+                    return action;
+                }
             }
             None
         }
         use crate::redis_search_manage::{Create, Field as CreateField, Mutation};
-        let draft = Create { name: "idx:review".into(), prefix: "users:".into(), fields: vec![CreateField { path: "name".into(), ..Default::default() }], ..Default::default() };
+        let draft = Create {
+            name: "idx:review".into(),
+            prefix: "users:".into(),
+            fields: vec![CreateField {
+                path: "name".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
         let ctx = egui::Context::default();
-        let mut view = View { writable: true, catalog_loaded: true, create: Some(draft.clone()), ..Default::default() };
-        for _ in 0..4 { frame(&ctx, &mut view, vec![]); }
-        assert!(matches!(click(&ctx, &mut view, "Create index"), Some(Action::Mutate(Mutation::Create(value))) if value == draft));
-        view.begin(); view.pending = false; view.error = Some("Index already exists".into());
+        let mut view = View {
+            writable: true,
+            catalog_loaded: true,
+            create: Some(draft.clone()),
+            ..Default::default()
+        };
+        for _ in 0..4 {
+            frame(&ctx, &mut view, vec![]);
+        }
+        assert!(
+            matches!(click(&ctx, &mut view, "Create index"), Some(Action::Mutate(Mutation::Create(value))) if value == draft)
+        );
+        view.begin();
+        view.pending = false;
+        view.error = Some("Index already exists".into());
         frame(&ctx, &mut view, vec![]);
         assert_eq!(view.create.as_ref(), Some(&draft));
         view.receive(Reply::MutationCompleted(Mutation::Create(draft)));
@@ -1026,10 +1379,13 @@ mod tests {
         view.metadata_attempted.insert(0);
         view.drop_index = Some(b"idx:review".to_vec());
         assert!(click(&ctx, &mut view, "Drop index").is_none());
-        view.drop_confirmation = "DROP".into(); view.writable = false;
+        view.drop_confirmation = "DROP".into();
+        view.writable = false;
         assert!(click(&ctx, &mut view, "Drop index").is_none());
         view.writable = true;
-        assert!(matches!(click(&ctx, &mut view, "Drop index"), Some(Action::Mutate(Mutation::Drop(name))) if name == b"idx:review"));
+        assert!(
+            matches!(click(&ctx, &mut view, "Drop index"), Some(Action::Mutate(Mutation::Drop(name))) if name == b"idx:review")
+        );
     }
 
     #[test]

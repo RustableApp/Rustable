@@ -153,10 +153,30 @@ impl View {
     pub(crate) fn prepare_benchmark(&mut self) {
         struct Fixture;
         impl analysis::Source for Fixture {
-            fn page(&mut self,_:u64)->Result<(u64,Vec<Vec<u8>>),String>{Ok((0,(0..1000).map(|i|format!("namespace{}:key:{i:04}",i%16).into_bytes()).collect()))}
-            fn samples(&mut self,keys:&[Vec<u8>])->Result<Vec<analysis::Sample>,String>{Ok(keys.iter().map(|_|analysis::Sample {bytes:Some(1024),ttl_ms:-1,kind:"string".into()}).collect())}
+            fn page(&mut self, _: u64) -> Result<(u64, Vec<Vec<u8>>), String> {
+                Ok((
+                    0,
+                    (0..1000)
+                        .map(|i| format!("namespace{}:key:{i:04}", i % 16).into_bytes())
+                        .collect(),
+                ))
+            }
+            fn samples(&mut self, keys: &[Vec<u8>]) -> Result<Vec<analysis::Sample>, String> {
+                Ok(keys
+                    .iter()
+                    .map(|_| analysis::Sample {
+                        bytes: Some(1024),
+                        ttl_ms: -1,
+                        kind: "string".into(),
+                    })
+                    .collect())
+            }
         }
-        self.data=Some(Prepared::new(analysis::collect(&mut Fixture,0,&Progress::default())));
+        self.data = Some(Prepared::new(analysis::collect(
+            &mut Fixture,
+            0,
+            &Progress::default(),
+        )));
     }
 
     #[cfg(feature = "qa")]
@@ -368,9 +388,23 @@ impl View {
                 .unwrap_or_else(|| "Unknown date".into());
         ui.add_space(4.0);
         ui.weak(format!("Generated {created}"));
-        if report.missing > 0 { ui.weak(format!("{} keys disappeared during collection.", report.missing)); }
+        if report.missing > 0 {
+            ui.weak(format!(
+                "{} keys disappeared during collection.",
+                report.missing
+            ));
+        }
         ui.add_space(4.0);
-        ui.add(egui::Label::new(egui::RichText::new("SCAN is not a snapshot; keys and expiry may change during the report.").small().color(ui.visuals().weak_text_color())).wrap());
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(
+                    "SCAN is not a snapshot; keys and expiry may change during the report.",
+                )
+                .small()
+                .color(ui.visuals().weak_text_color()),
+            )
+            .wrap(),
+        );
         ui.add_space(16.0);
         egui::ScrollArea::vertical()
             .id_salt("database-analysis-report")
@@ -388,7 +422,17 @@ impl View {
                     ui.allocate_ui_with_layout(
                         egui::vec2(ui.available_width(), body_height + 88.0),
                         egui::Layout::top_down(egui::Align::Min),
-                        |ui| crate::controls::report_table_fixed(ui, id, title, headers, rows, numeric, body_height),
+                        |ui| {
+                            crate::controls::report_table_fixed(
+                                ui,
+                                id,
+                                title,
+                                headers,
+                                rows,
+                                numeric,
+                                body_height,
+                            )
+                        },
                     );
                 };
                 let rankings = |left: &mut egui::Ui, right: &mut egui::Ui| {
@@ -467,26 +511,47 @@ mod tests {
             view.prepare_benchmark();
             let mut reached = false;
             for frame in 0..60 {
-                let output = ctx.run(egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.0))),
-                    time: Some(frame as f64 / 60.0),
-                    events: if frame > 2 { vec![
-                        egui::Event::PointerMoved(egui::pos2(width - 12.0, 500.0)),
-                        egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -80.0), modifiers: egui::Modifiers::NONE },
-                    ] } else { vec![] },
-                    ..Default::default()
-                }, |ctx| { egui::CentralPanel::default().show(ctx, |ui| view.show(ui, 0, true)); });
+                let output = ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 600.0),
+                        )),
+                        time: Some(frame as f64 / 60.0),
+                        events: if frame > 2 {
+                            vec![
+                                egui::Event::PointerMoved(egui::pos2(width - 12.0, 500.0)),
+                                egui::Event::MouseWheel {
+                                    unit: egui::MouseWheelUnit::Point,
+                                    delta: egui::vec2(0.0, -80.0),
+                                    modifiers: egui::Modifiers::NONE,
+                                },
+                            ]
+                        } else {
+                            vec![]
+                        },
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| view.show(ui, 0, true));
+                    },
+                );
                 fn visible(shape: &egui::Shape, clip: egui::Rect) -> bool {
                     match shape {
-                        egui::Shape::Text(text) => text.galley.text() == analysis::EXPIRY_LABELS[5]
-                            && clip.contains(text.pos + text.galley.size() * 0.5),
+                        egui::Shape::Text(text) => {
+                            text.galley.text() == analysis::EXPIRY_LABELS[5]
+                                && clip.contains(text.pos + text.galley.size() * 0.5)
+                        }
                         egui::Shape::Vec(shapes) => shapes.iter().any(|s| visible(s, clip)),
                         _ => false,
                     }
                 }
                 reached |= output.shapes.iter().any(|s| visible(&s.shape, s.clip_rect));
             }
-            assert!(reached, "expiry rows must remain reachable at width {width}");
+            assert!(
+                reached,
+                "expiry rows must remain reachable at width {width}"
+            );
         }
     }
     fn fixture() -> Report {

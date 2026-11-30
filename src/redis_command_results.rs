@@ -65,12 +65,18 @@ pub(crate) fn execute(
                 command.push(' ');
             }
             let bytes = &arg[..arg.len().min(256)];
-            if !bytes.is_empty() && bytes.iter().all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'"' | b'\\')) {
+            if !bytes.is_empty()
+                && bytes
+                    .iter()
+                    .all(|byte| byte.is_ascii_graphic() && !matches!(byte, b'"' | b'\\'))
+            {
                 command.push_str(std::str::from_utf8(bytes).unwrap());
             } else {
                 command.push_str(&crate::redis_commands::quote(bytes));
             }
-            if arg.len() > bytes.len() { command.push('…'); }
+            if arg.len() > bytes.len() {
+                command.push('…');
+            }
         }
         let mut elapsed = Duration::ZERO;
         let (status, mut output) = if failed {
@@ -129,9 +135,12 @@ mod tests {
     use super::*;
     #[test]
     fn empty_and_binary_arguments_remain_distinguishable_in_headers() {
-        let commands = crate::redis_commands::parse(r#"GET ""
+        let commands = crate::redis_commands::parse(
+            r#"GET ""
 GET "a b"
-GET \x00"#).unwrap();
+GET \x00"#,
+        )
+        .unwrap();
         let report = execute(&commands, |_| Ok(redis::Value::Nil));
         assert_eq!(report.entries[0].command, "GET \"\"");
         assert!(report.entries[1].command.contains("\"a b\""));

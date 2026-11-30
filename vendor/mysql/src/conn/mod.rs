@@ -204,6 +204,7 @@ impl ResultSetInfo {
 struct ConnInner {
     opts: Opts,
     stream: Option<MySyncFramed<Stream>>,
+    shutdown: Option<crate::io::ShutdownHandle>,
     stmt_cache: StmtCache,
 
     // TODO: clean this up
@@ -235,6 +236,7 @@ impl ConnInner {
         ConnInner {
             stmt_cache: StmtCache::new(opts.get_stmt_cache_size()),
             stream: None,
+            shutdown: None,
             capability_flags: CapabilityFlags::empty(),
             status_flags: StatusFlags::empty(),
             status_known: false,
@@ -360,6 +362,12 @@ impl Conn {
             .map(Option::unwrap_or_default)
     }
 
+    /// Returns a cheap clone of the abort-only TCP handle, including TLS sockets.
+    /// Socket transports do not provide a TCP handle.
+    pub fn shutdown_handle(&self) -> Option<crate::io::ShutdownHandle> {
+        self.0.shutdown.clone()
+    }
+
     fn stream_ref(&self) -> &MySyncFramed<Stream> {
         self.0.stream.as_ref().expect("incomplete connection")
     }
@@ -406,9 +414,21 @@ impl Conn {
         Opts: TryFrom<T, Error = E>,
         crate::Error: From<E>,
     {
+        Self::new_with_socket_hook(opts, |_| {})
+    }
+
+    /// Creates a connection and registers each TCP socket before TLS/authentication.
+    /// The hook receives an abort-only handle; existing identity checks are unchanged.
+    pub fn new_with_socket_hook<T, E, F>(opts: T, mut hook: F) -> Result<Conn>
+    where
+        Opts: TryFrom<T, Error = E>,
+        crate::Error: From<E>,
+        F: FnMut(Option<crate::io::ShutdownHandle>),
+    {
         let opts = Opts::try_from(opts)?;
         let mut conn = Conn(Box::new(ConnInner::empty(opts)));
         conn.connect_stream()?;
+        hook(conn.shutdown_handle());
         conn.connect()?;
         let mut conn = {
             if let Some(new_opts) = conn.can_improved()? {
@@ -416,6 +436,7 @@ impl Conn {
                 improved_conn
                     .connect_stream()
                     .and_then(|_| {
+                        hook(improved_conn.shutdown_handle());
                         improved_conn.connect()?;
                         Ok(improved_conn)
                     })
@@ -575,6 +596,7 @@ impl Conn {
                 bind_address,
             )?
         };
+        self.0.shutdown = stream.shutdown_handle()?;
         self.0.stream = Some(MySyncFramed::new(stream));
         Ok(())
     }

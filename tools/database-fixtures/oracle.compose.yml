@@ -1,0 +1,28 @@
+# Native ARM64 Oracle Free 23.26.4; fixture credentials are intentionally public.
+# No user data mounts. Faststart data must stay visible in the image/writable layer:
+# a tmpfs over /opt/oracle/oradata would hide its pre-expanded database.
+name: rustable-oracle-qa
+services:
+  oracle:
+    image: gvenzl/oracle-free:23.26.4-slim-faststart@sha256:80a93426507ad712f6920949aebbfdb6e651832bc17631c6e49a864651d6cc6b
+    platform: linux/arm64
+    mem_limit: 4g
+    cpus: 2
+    shm_size: 1g
+    ports:
+      - "127.0.0.1:41521:1521"
+    environment:
+      ORACLE_PASSWORD: RustableFixtureAdmin1
+      APP_USER: RUSTABLE_FIXTURE
+      APP_USER_PASSWORD: RustableFixtureOnly1
+    volumes:
+      - ./oracle-seed.sql:/container-entrypoint-initdb.d/001-seed.sql:ro
+    tmpfs:
+      - /tmp:size=134217728,mode=1777
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 5s
+      timeout: 5s
+      start_period: 60s
+      retries: 60
+    stop_grace_period: 30s

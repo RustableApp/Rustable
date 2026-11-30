@@ -1,9 +1,11 @@
 //! Machine-readable output for opt-in CPU rendering benchmarks, not presentation timing.
 pub(crate) fn report(name: &str, sorted_ms: &[f64]) {
     assert!(!sorted_ms.is_empty());
-    assert!(sorted_ms
-        .iter()
-        .all(|value| value.is_finite() && *value >= 0.0));
+    assert!(
+        sorted_ms
+            .iter()
+            .all(|value| value.is_finite() && *value >= 0.0)
+    );
     let percentile = |fraction: f64| {
         sorted_ms[((sorted_ms.len() as f64 * fraction) as usize).min(sorted_ms.len() - 1)]
     };

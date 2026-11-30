@@ -120,14 +120,18 @@ impl Rustable {
             tab.remove_pin(index);
         } else if let Some(index) = choose {
             if let Some(pin) = tab.pins.items.get(index) {
-                if !Arc::ptr_eq(&tab.grid, &pin.grid) { tab.result_search.cancel(); }
+                if !Arc::ptr_eq(&tab.grid, &pin.grid) {
+                    tab.result_search.cancel();
+                }
                 tab.selected_pin = Some(index);
                 tab.grid = pin.grid.clone();
                 tab.result_pages = Default::default();
             } else {
                 tab.result_index = index - tab.pins.items.len();
                 tab.selected_pin = None;
-                if !Arc::ptr_eq(&tab.grid, &tab.results[tab.result_index]) { tab.result_search.cancel(); }
+                if !Arc::ptr_eq(&tab.grid, &tab.results[tab.result_index]) {
+                    tab.result_search.cancel();
+                }
                 tab.grid = tab.results[tab.result_index].clone();
                 tab.result_pages = Default::default();
             }

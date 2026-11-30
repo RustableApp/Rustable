@@ -2,9 +2,15 @@
 use eframe::egui;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Outcome { Finished, Failed }
+pub(crate) enum Outcome {
+    Finished,
+    Failed,
+}
 
-pub(crate) fn take_background_completion(pending: &mut Option<Outcome>, focused: bool) -> Option<Outcome> {
+pub(crate) fn take_background_completion(
+    pending: &mut Option<Outcome>,
+    focused: bool,
+) -> Option<Outcome> {
     pending.take().filter(|_| !focused)
 }
 
@@ -22,9 +28,9 @@ pub(crate) fn show(_ctx: &egui::Context, _outcome: Outcome) {
 mod macos {
     use super::*;
     use block2::RcBlock;
-    use objc2::{define_class, msg_send, AnyThread};
     use objc2::rc::Retained;
     use objc2::runtime::{Bool, ProtocolObject};
+    use objc2::{AnyThread, define_class, msg_send};
     use objc2_foundation::{NSBundle, NSError, NSObject, NSObjectProtocol, NSString};
     use objc2_user_notifications::*;
     use std::cell::OnceCell;
@@ -39,11 +45,16 @@ mod macos {
         unsafe impl NSObjectProtocol for Delegate {}
         unsafe impl UNUserNotificationCenterDelegate for Delegate {
             #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
-            fn present(&self, _center: &UNUserNotificationCenter, _notification: &UNNotification,
-                completion: &block2::DynBlock<dyn Fn(UNNotificationPresentationOptions)>) {
+            fn present(
+                &self,
+                _center: &UNUserNotificationCenter,
+                _notification: &UNNotification,
+                completion: &block2::DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
+            ) {
                 // The query's window was unfocused when this alert was posted.
                 // Show it even if a different Rustable window is in front.
-                completion.call((UNNotificationPresentationOptions::Banner | UNNotificationPresentationOptions::List,));
+                completion.call((UNNotificationPresentationOptions::Banner
+                    | UNNotificationPresentationOptions::List,));
             }
         }
     );
@@ -57,14 +68,20 @@ mod macos {
     fn center() -> Option<Retained<UNUserNotificationCenter>> {
         // UNUserNotificationCenter requires an app bundle; cargo run and unit
         // tests must never call it as an unbundled command-line executable.
-        if !NSBundle::mainBundle().bundlePath().to_string().ends_with(".app") {
+        if !NSBundle::mainBundle()
+            .bundlePath()
+            .to_string()
+            .ends_with(".app")
+        {
             return None;
         }
         Some(UNUserNotificationCenter::currentNotificationCenter())
     }
 
     pub(super) fn prepare() {
-        let Some(center) = center() else { return; };
+        let Some(center) = center() else {
+            return;
+        };
         DELEGATE.with(|delegate| {
             delegate.get_or_init(|| {
                 // SAFETY: NSObject init initializes this stateless subclass.
@@ -80,7 +97,9 @@ mod macos {
     }
 
     pub(super) fn show(ctx: &egui::Context, outcome: Outcome) {
-        let Some(center) = center() else { return; };
+        let Some(center) = center() else {
+            return;
+        };
         prepare();
         let ctx = ctx.clone();
         let viewport = ctx.viewport_id();
@@ -89,17 +108,31 @@ mod macos {
         center.requestAuthorizationWithOptions_completionHandler(
             UNAuthorizationOptions::Alert,
             &RcBlock::new(move |granted: Bool, _error: *mut NSError| {
-                if !granted.as_bool() || ctx.input_for(viewport, |input| input.focused) { return; }
+                if !granted.as_bool() || ctx.input_for(viewport, |input| input.focused) {
+                    return;
+                }
                 let content = UNMutableNotificationContent::new();
                 let (title, body) = match outcome {
-                    Outcome::Finished => ("Query finished", "Your query completed. Return to Rustable to view the results."),
-                    Outcome::Failed => ("Query failed", "Your query ended with an error. Return to Rustable for details."),
+                    Outcome::Finished => (
+                        "Query finished",
+                        "Your query completed. Return to Rustable to view the results.",
+                    ),
+                    Outcome::Failed => (
+                        "Query failed",
+                        "Your query ended with an error. Return to Rustable for details.",
+                    ),
                 };
                 content.setTitle(&NSString::from_str(title));
                 content.setBody(&NSString::from_str(body));
-                let id = format!("rustable-query-{}-{}", std::process::id(), NEXT_ID.fetch_add(1, Ordering::Relaxed));
+                let id = format!(
+                    "rustable-query-{}-{}",
+                    std::process::id(),
+                    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+                );
                 let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
-                    &NSString::from_str(&id), &content, None,
+                    &NSString::from_str(&id),
+                    &content,
+                    None,
                 );
                 UNUserNotificationCenter::currentNotificationCenter()
                     .addNotificationRequest_withCompletionHandler(&request, None);
@@ -115,7 +148,10 @@ mod tests {
     fn notifications_are_once_only_and_do_not_wait_for_focus_loss() {
         for outcome in [Outcome::Finished, Outcome::Failed] {
             let mut pending = Some(outcome);
-            assert_eq!(take_background_completion(&mut pending, false), Some(outcome));
+            assert_eq!(
+                take_background_completion(&mut pending, false),
+                Some(outcome)
+            );
             assert_eq!(take_background_completion(&mut pending, false), None);
             pending = Some(outcome);
             assert_eq!(take_background_completion(&mut pending, true), None);

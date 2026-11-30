@@ -211,21 +211,39 @@ pub(crate) fn suggest_with_context(
         // Normalize this immutable catalog once, rather than allocating Unicode
         // scoring text for every command on every keystroke. Keep every suffix
         // so subcommands use exactly the same shared ranking as full commands.
-        static NAMES: std::sync::OnceLock<Vec<Vec<crate::search::SearchText>>> = std::sync::OnceLock::new();
-        let names = NAMES.get_or_init(|| catalog::COMMANDS.iter().map(|command| {
-            std::iter::once(0).chain(command.name.match_indices(' ').map(|(i, _)| i + 1))
-                .map(|start| crate::search::SearchText::new(&command.name[start..])).collect()
-        }).collect());
-        let mut candidates: Vec<_> = catalog::COMMANDS.iter().enumerate().filter_map(|(index, command)| {
-            let tail = command.name.strip_prefix(&stem)?;
-            // A single letter should not flood the menu with inner matches.
-            if upper.len() == 1 && !tail.starts_with(&upper) { return None; }
-            query.rank_name(names[index].get(lead.len())?).map(|rank| (rank, tail, command))
-        }).collect();
+        static NAMES: std::sync::OnceLock<Vec<Vec<crate::search::SearchText>>> =
+            std::sync::OnceLock::new();
+        let names = NAMES.get_or_init(|| {
+            catalog::COMMANDS
+                .iter()
+                .map(|command| {
+                    std::iter::once(0)
+                        .chain(command.name.match_indices(' ').map(|(i, _)| i + 1))
+                        .map(|start| crate::search::SearchText::new(&command.name[start..]))
+                        .collect()
+                })
+                .collect()
+        });
+        let mut candidates: Vec<_> = catalog::COMMANDS
+            .iter()
+            .enumerate()
+            .filter_map(|(index, command)| {
+                let tail = command.name.strip_prefix(&stem)?;
+                // A single letter should not flood the menu with inner matches.
+                if upper.len() == 1 && !tail.starts_with(&upper) {
+                    return None;
+                }
+                query
+                    .rank_name(names[index].get(lead.len())?)
+                    .map(|rank| (rank, tail, command))
+            })
+            .collect();
         candidates.sort_by_key(|(rank, _, _)| *rank);
         for (_, tail, c) in candidates.into_iter().take(50) {
             out.items.push(Item {
-                warning: context.capabilities.map_or("", |caps| caps.warning(c.name, c.since)),
+                warning: context
+                    .capabilities
+                    .map_or("", |caps| caps.warning(c.name, c.since)),
                 label: tail.into(),
                 insert: format!("{tail} "),
                 detail: c.summary,
@@ -239,7 +257,9 @@ pub(crate) fn suggest_with_context(
     let Some(command) = command else {
         return out;
     };
-    out.warning = context.capabilities.map_or("", |caps| caps.warning(command.name, command.since));
+    out.warning = context
+        .capabilities
+        .map_or("", |caps| caps.warning(command.name, command.since));
     out.signature = command.signature;
     out.summary = command.summary;
     let _ = (command.group, command.since);
@@ -267,16 +287,23 @@ pub(crate) fn suggest_with_context(
         states = next;
         closure(command, &mut states);
     }
-    let dynamic = counts::expected(command.name, &words[command.name.split_whitespace().count()..]);
-    let expected = if let Some(edges) = &dynamic { edges.iter().collect::<Vec<_>>() } else { command
-        .edges
-        .iter()
-        .filter(|e| {
-            !e.label.is_empty()
-                && states.contains(&e.from)
-                && (e.slot == 0 || !used_options.contains(&e.slot))
-        })
-        .collect::<Vec<_>>() };
+    let dynamic = counts::expected(
+        command.name,
+        &words[command.name.split_whitespace().count()..],
+    );
+    let expected = if let Some(edges) = &dynamic {
+        edges.iter().collect::<Vec<_>>()
+    } else {
+        command
+            .edges
+            .iter()
+            .filter(|e| {
+                !e.label.is_empty()
+                    && states.contains(&e.from)
+                    && (e.slot == 0 || !used_options.contains(&e.slot))
+            })
+            .collect::<Vec<_>>()
+    };
     let mut labels = Vec::new();
     for e in &expected {
         if !labels.contains(&e.label) {
@@ -390,41 +417,102 @@ mod tests {
             let result = at(text);
             assert_eq!(result.items[0].label, "GET");
             assert_eq!(result.items[0].insert, "GET ");
-            let prefix = result.items.iter().position(|i| i.label == "GETDEL").unwrap();
+            let prefix = result
+                .items
+                .iter()
+                .position(|i| i.label == "GETDEL")
+                .unwrap();
             let inner = result.items.iter().position(|i| i.label == "HGET").unwrap();
             assert!(prefix < inner);
         }
         assert_eq!(at("CLIENT GETNAME").items[0].label, "GETNAME");
         assert!(at("G").items.iter().all(|i| i.label.starts_with('G')));
-        assert!(at("GET ").items.iter().all(|i| i.detail.starts_with("Loaded key")));
+        assert!(
+            at("GET ")
+                .items
+                .iter()
+                .all(|i| i.detail.starts_with("Loaded key"))
+        );
         assert!(at("GT").items.iter().any(|i| i.label == "GET"));
         assert!(at("").items.len() <= 50);
     }
     #[test]
     fn cached_capabilities_annotate_without_hiding_or_claiming_acl_access() {
-        let caps = crate::redis_capabilities::Capabilities { version: Some([6,2,0]), commands: [Some(false), Some(true), None, None] };
-        let context = Context { capabilities: Some(&caps), ..Default::default() };
+        let caps = crate::redis_capabilities::Capabilities {
+            version: Some([6, 2, 0]),
+            commands: [Some(false), Some(true), None, None],
+        };
+        let context = Context {
+            capabilities: Some(&caps),
+            ..Default::default()
+        };
         let choices = suggest_with_context("LMP", 3, &context);
-        assert!(!choices.items.iter().find(|item| item.label == "LMPOP").unwrap().warning.is_empty());
+        assert!(
+            !choices
+                .items
+                .iter()
+                .find(|item| item.label == "LMPOP")
+                .unwrap()
+                .warning
+                .is_empty()
+        );
         let hints = suggest_with_context("JSON.GET ", 9, &context);
         assert!(hints.warning.contains("checked node"));
-        assert!(suggest_with_context("TS.GET ", 7, &context).warning.is_empty());
-        assert!(suggest_with_context("FT.SEARCH ", 10, &context).warning.is_empty());
+        assert!(
+            suggest_with_context("TS.GET ", 7, &context)
+                .warning
+                .is_empty()
+        );
+        assert!(
+            suggest_with_context("FT.SEARCH ", 10, &context)
+                .warning
+                .is_empty()
+        );
     }
     #[test]
     fn count_dependent_keys_and_option_values_do_not_overlap() {
         assert_eq!(at("EVAL 'return 1' 0 ").argument, "arg");
-        assert!(at("FCALL f 2 app:config ").items.iter().any(|i| i.detail.starts_with("Loaded key")));
+        assert!(
+            at("FCALL f 2 app:config ")
+                .items
+                .iter()
+                .any(|i| i.detail.starts_with("Loaded key"))
+        );
         assert_eq!(at("FCALL f 2 app:config other ").argument, "arg");
         assert_eq!(at("ZUNION 2 one ").argument, "key");
-        assert!(at("ZUNION 2 one two W").items.iter().any(|i| i.label == "WEIGHTS"));
+        assert!(
+            at("ZUNION 2 one two W")
+                .items
+                .iter()
+                .any(|i| i.label == "WEIGHTS")
+        );
         assert_eq!(at("ZUNION 2 one two WEIGHTS 1 ").argument, "weight");
         let done = at("ZUNION 2 one two WEIGHTS 1 2 ");
-        assert!(!done.items.iter().any(|i| i.label == "WEIGHTS" || i.detail.starts_with("Loaded key")));
+        assert!(
+            !done
+                .items
+                .iter()
+                .any(|i| i.label == "WEIGHTS" || i.detail.starts_with("Loaded key"))
+        );
         assert!(done.items.iter().any(|i| i.label == "AGGREGATE"));
-        assert!(at("ZUNIONSTORE out 2 one two AGGREGATE ").items.iter().any(|i| i.label == "MAX"));
-        assert!(!at("ZDIFF 2 one two ").items.iter().any(|i| i.label == "WEIGHTS"));
-        assert!(at("LMPOP 2 one two ").items.iter().any(|i| i.label == "LEFT"));
+        assert!(
+            at("ZUNIONSTORE out 2 one two AGGREGATE ")
+                .items
+                .iter()
+                .any(|i| i.label == "MAX")
+        );
+        assert!(
+            !at("ZDIFF 2 one two ")
+                .items
+                .iter()
+                .any(|i| i.label == "WEIGHTS")
+        );
+        assert!(
+            at("LMPOP 2 one two ")
+                .items
+                .iter()
+                .any(|i| i.label == "LEFT")
+        );
         assert_eq!(at("BLMPOP 1 2 one two LEFT COUNT ").argument, "count");
         assert!(at("ZMPOP 1 one ").items.iter().any(|i| i.label == "MIN"));
         assert_eq!(at("SINTERCARD 2 one two LIMIT ").argument, "limit");
@@ -523,7 +611,9 @@ mod tests {
                     &context,
                 ));
                 let elapsed = start.elapsed().as_secs_f64() * 1000.0;
-                if i == 0 { println!("Redis completion first query {case}: {elapsed:.6} ms"); }
+                if i == 0 {
+                    println!("Redis completion first query {case}: {elapsed:.6} ms");
+                }
                 assert!(!result.items.is_empty(), "{text}");
                 assert!(result.items.len() <= 50);
                 if i >= 50 {

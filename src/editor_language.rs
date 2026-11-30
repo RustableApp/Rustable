@@ -31,7 +31,10 @@ impl LanguageSession {
         sql: &str,
         cursor: usize,
     ) -> Option<Vec<Value>> {
-        if !cfg!(target_arch = "wasm32") && !self.started && matches!(engine, "SQLite" | "PostgreSQL") {
+        if !cfg!(target_arch = "wasm32")
+            && !self.started
+            && matches!(engine, "SQLite" | "PostgreSQL")
+        {
             self.started = true;
             self.status = "Starting SQL language service…".into();
             let sqlite = engine == "SQLite";
@@ -93,7 +96,9 @@ impl LanguageSession {
                         completions = Some(items)
                     }
                     // Diagnostics are intentionally not shown while typing.
-                    Event::Diagnostics { id, version, items } => { let _ = (id, version, items); }
+                    Event::Diagnostics { id, version, items } => {
+                        let _ = (id, version, items);
+                    }
                     _ => {}
                 }
             }
@@ -119,7 +124,6 @@ impl LanguageSession {
             .as_ref()
             .is_some_and(|doc| doc.id == id && doc.version == version)
     }
-
 }
 
 /// LSP positions count UTF-16 code units, egui counts Unicode scalar values.

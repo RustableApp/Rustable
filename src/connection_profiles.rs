@@ -80,7 +80,9 @@ impl From<&crate::connection::PostgresConfig> for PostgresProfile {
             database: config.database.clone(),
             user: config.user.clone(),
             tls: config.tls,
-            ssh: config.ssh.as_ref().map(|ssh| SshOptions { ignore_config: ssh.config_file.as_deref() == Some(std::path::Path::new("/dev/null")),
+            ssh: config.ssh.as_ref().map(|ssh| SshOptions {
+                ignore_config: ssh.config_file.as_deref()
+                    == Some(std::path::Path::new("/dev/null")),
                 host: ssh.host.clone(),
                 port: ssh.port,
                 user: ssh.user.clone(),
@@ -106,38 +108,83 @@ pub struct MysqlProfile {
     pub read_timeout: std::time::Duration,
 }
 impl Default for MysqlProfile {
-    fn default() -> Self { Self::from(&crate::connection::MysqlConfig::default()) }
+    fn default() -> Self {
+        Self::from(&crate::connection::MysqlConfig::default())
+    }
 }
 impl From<&crate::connection::MysqlConfig> for MysqlProfile {
     fn from(config: &crate::connection::MysqlConfig) -> Self {
-        Self { host: config.host.clone(), port: config.port, database: config.database.clone(),
-            user: config.user.clone(), tls: config.tls, root_certificate: config.root_certificate.clone(),
-            ssh: config.ssh.as_ref().map(|ssh| SshOptions { ignore_config: ssh.config_file.as_deref() == Some(std::path::Path::new("/dev/null")), host:ssh.host.clone(),port:ssh.port,user:ssh.user.clone(),identity_file:ssh.identity_file.clone() }),
-            connect_timeout: config.connect_timeout, read_timeout: config.read_timeout }
+        Self {
+            host: config.host.clone(),
+            port: config.port,
+            database: config.database.clone(),
+            user: config.user.clone(),
+            tls: config.tls,
+            root_certificate: config.root_certificate.clone(),
+            ssh: config.ssh.as_ref().map(|ssh| SshOptions {
+                ignore_config: ssh.config_file.as_deref()
+                    == Some(std::path::Path::new("/dev/null")),
+                host: ssh.host.clone(),
+                port: ssh.port,
+                user: ssh.user.clone(),
+                identity_file: ssh.identity_file.clone(),
+            }),
+            connect_timeout: config.connect_timeout,
+            read_timeout: config.read_timeout,
+        }
     }
 }
 impl MysqlProfile {
     pub fn with_password(&self, password: String) -> crate::connection::MysqlConfig {
-        crate::connection::MysqlConfig { host: self.host.clone(), port: self.port, database: self.database.clone(),
-            user: self.user.clone(), password, tls: self.tls, root_certificate: self.root_certificate.clone(),
-            ssh: self.ssh.as_ref().map(|ssh| crate::ssh_tunnel::Config { host:ssh.host.clone(),port:ssh.port,user:ssh.user.clone(),identity_file:ssh.identity_file.clone(),known_hosts_file:None,config_file:ssh.ignore_config.then(|| PathBuf::from("/dev/null")),remote_host:self.host.clone(),remote_port:self.port }),
-            connect_timeout: self.connect_timeout, read_timeout: self.read_timeout }
+        crate::connection::MysqlConfig {
+            host: self.host.clone(),
+            port: self.port,
+            database: self.database.clone(),
+            user: self.user.clone(),
+            password,
+            tls: self.tls,
+            root_certificate: self.root_certificate.clone(),
+            ssh: self.ssh.as_ref().map(|ssh| crate::ssh_tunnel::Config {
+                host: ssh.host.clone(),
+                port: ssh.port,
+                user: ssh.user.clone(),
+                identity_file: ssh.identity_file.clone(),
+                known_hosts_file: None,
+                config_file: ssh.ignore_config.then(|| PathBuf::from("/dev/null")),
+                remote_host: self.host.clone(),
+                remote_port: self.port,
+            }),
+            connect_timeout: self.connect_timeout,
+            read_timeout: self.read_timeout,
+        }
     }
     pub fn validate(&self) -> Result<(), String> {
         required(&self.host, "Database host")?;
         required(&self.user, "Database user")?;
-        if self.port == 0 { return Err("Database port must be between 1 and 65535.".into()); }
+        if self.port == 0 {
+            return Err("Database port must be between 1 and 65535.".into());
+        }
         if self.connect_timeout.is_zero() || self.read_timeout.is_zero() {
             return Err("Connection and read timeouts must be greater than zero.".into());
         }
         if let Some(ssh) = &self.ssh {
             required(&ssh.host, "SSH host")?;
-            if ssh.identity_file.as_ref().is_some_and(|path| path.as_os_str().is_empty()) {
+            if ssh
+                .identity_file
+                .as_ref()
+                .is_some_and(|path| path.as_os_str().is_empty())
+            {
                 return Err("Choose an SSH key file or leave it unset to use the agent.".into());
             }
         }
-        if self.root_certificate.as_ref().is_some_and(|path| path.as_os_str().is_empty()) {
-            return Err("Choose a CA certificate file or leave it unset to use system roots.".into());
+        if self
+            .root_certificate
+            .as_ref()
+            .is_some_and(|path| path.as_os_str().is_empty())
+        {
+            return Err(
+                "Choose a CA certificate file or leave it unset to use system roots.".into(),
+            );
         }
         Ok(())
     }
@@ -145,21 +192,74 @@ impl MysqlProfile {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ConnectionKind {
+    Jdbc(crate::jdbc_connection::Settings),
+    Cassandra(crate::cassandra_connection::Settings),
+    InfluxDb(crate::influx_connection::Settings),
+    Warehouse(crate::cloud_warehouse_connection::Settings),
+    PgCompatible(crate::pg_compatible::Settings),
+    DuckDb(crate::duckdb_connection::Settings),
+    DynamoDb(crate::aws_connection::Settings),
+    SqlServer(crate::sqlserver_connection::Settings),
+    Athena(crate::aws_connection::AthenaSettings),
+    Service(crate::service_connection::Settings),
+    Document(crate::document_connection::Settings),
     SQLite { path: PathBuf },
     Postgres(PostgresProfile),
     Mysql(MysqlProfile),
     MariaDb(MysqlProfile),
+    SingleStore(MysqlProfile),
     Redis(Box<crate::redis_settings::Settings>),
 }
 impl ConnectionKind {
+    pub fn engine_name(&self) -> &'static str {
+        match self {
+            Self::Jdbc(settings) => settings.engine.label(),
+            Self::Cassandra(_) => "Cassandra",
+            Self::InfluxDb(_) => "InfluxDB",
+            Self::SQLite { .. } => "SQLite",
+            Self::Postgres(_) => "PostgreSQL",
+            Self::Mysql(_) => "MySQL",
+            Self::MariaDb(_) => "MariaDB",
+            Self::SingleStore(_) => "SingleStore",
+            Self::Redis(_) => "Redis",
+            Self::Service(settings) => settings.engine.label(),
+            Self::Document(settings) => settings.engine.label(),
+            Self::Athena(_) => "Amazon Athena",
+            Self::DynamoDb(_) => "DynamoDB",
+            Self::SqlServer(_) => "SQL Server",
+            Self::Warehouse(settings) => settings.engine.label(),
+            Self::PgCompatible(settings) => settings.engine.label(),
+            Self::DuckDb(_) => "DuckDB",
+        }
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         match self {
+            Self::DynamoDb(settings) => {
+                settings.validate()?;
+                if settings.service != crate::aws_connection::Service::DynamoDb {
+                    return Err("Choose the DynamoDB service.".into());
+                }
+                Ok(())
+            }
+            Self::Warehouse(settings) => settings.validate(),
+            Self::PgCompatible(settings) => settings.validate(),
+            Self::DuckDb(settings) => settings.validate(),
+            Self::Jdbc(settings) => settings.validate(),
+            Self::Cassandra(settings) => settings.validate(),
+            Self::InfluxDb(settings) => settings.validate(),
+            Self::SqlServer(settings) => settings.validate(),
+            Self::Athena(settings) => settings.validate(),
+            Self::Service(settings) => settings.validate(),
+            Self::Document(settings) => settings.validate(),
             Self::Redis(settings) => settings.validate(),
             Self::SQLite { path } if path.as_os_str().is_empty() => {
                 Err("Choose a SQLite file.".into())
             }
             Self::SQLite { .. } => Ok(()),
-            Self::Mysql(config) | Self::MariaDb(config) => config.validate(),
+            Self::Mysql(config) | Self::MariaDb(config) | Self::SingleStore(config) => {
+                config.validate()
+            }
             Self::Postgres(config) => {
                 required(&config.host, "Database host")?;
                 required(&config.database, "Database name")?;
@@ -265,13 +365,74 @@ impl ConnectionProfiles {
                     return true;
                 }
                 match &profile.connection {
-                    ConnectionKind::Redis(config) => contains("Redis") || contains(&format!("{}@{}:{}/{}", config.username, config.host, config.port, config.database)),
+                    ConnectionKind::Cassandra(config) => {
+                        contains("Cassandra")
+                            || contains(&config.keyspace)
+                            || contains(&config.host)
+                    }
+                    ConnectionKind::InfluxDb(config) => {
+                        contains("InfluxDB")
+                            || contains(&config.database)
+                            || contains(&config.endpoint)
+                    }
+                    ConnectionKind::Warehouse(config) => {
+                        contains(config.engine.label())
+                            || contains(&config.endpoint)
+                            || contains(&config.database)
+                    }
+                    ConnectionKind::PgCompatible(config) => contains(&config.label()),
+                    ConnectionKind::DuckDb(config) => {
+                        contains("DuckDB") || contains(&config.path.to_string_lossy())
+                    }
+                    ConnectionKind::DynamoDb(config) => {
+                        contains("DynamoDB")
+                            || contains(&config.region)
+                            || contains(&config.endpoint)
+                    }
+                    ConnectionKind::Jdbc(config) => {
+                        contains(config.engine.label())
+                            || contains(&config.host)
+                            || contains(&config.database)
+                    }
+                    ConnectionKind::SqlServer(config) => {
+                        contains("SQL Server")
+                            || contains(&config.host)
+                            || contains(&config.database)
+                    }
+                    ConnectionKind::Athena(config) => {
+                        contains("Amazon Athena")
+                            || contains(&config.aws.region)
+                            || contains(&config.database)
+                            || contains(&config.workgroup)
+                    }
+                    ConnectionKind::Service(config) => {
+                        contains(config.engine.label())
+                            || contains(&config.endpoint)
+                            || contains(&config.database)
+                    }
+                    ConnectionKind::Document(config) => {
+                        contains(config.engine.label())
+                            || contains(&config.endpoint)
+                            || contains(&config.database)
+                    }
+                    ConnectionKind::Redis(config) => {
+                        contains("Redis")
+                            || contains(&format!(
+                                "{}@{}:{}/{}",
+                                config.username, config.host, config.port, config.database
+                            ))
+                    }
                     ConnectionKind::SQLite { path } => {
                         contains("SQLite") || contains(&path.to_string_lossy())
                     }
-                    ConnectionKind::Mysql(config) | ConnectionKind::MariaDb(config) => {
-                        contains(if matches!(profile.connection, ConnectionKind::MariaDb(_)) { "MariaDB" } else { "MySQL" })
-                            || contains(&format!("{}@{}:{}/{}", config.user, config.host, config.port, config.database))
+                    ConnectionKind::Mysql(config)
+                    | ConnectionKind::MariaDb(config)
+                    | ConnectionKind::SingleStore(config) => {
+                        contains(profile.connection.engine_name())
+                            || contains(&format!(
+                                "{}@{}:{}/{}",
+                                config.user, config.host, config.port, config.database
+                            ))
                             || config.ssh.as_ref().is_some_and(|ssh| {
                                 contains(&format!("{}@{}:{}", ssh.user, ssh.host, ssh.port))
                             })
@@ -310,7 +471,11 @@ impl ConnectionProfiles {
         }
         copy.id = ProfileId(0);
         copy.remember_password = false;
-        if let ConnectionKind::Redis(settings) = &mut copy.connection && let Some(sentinel) = &mut settings.sentinel { sentinel.remember_password = false; }
+        if let ConnectionKind::Redis(settings) = &mut copy.connection
+            && let Some(sentinel) = &mut settings.sentinel
+        {
+            sentinel.remember_password = false;
+        }
         copy.name = name;
         self.add_profile(copy)
     }
@@ -468,7 +633,11 @@ impl ConnectionProfiles {
         for (profile, original) in self.profiles.iter_mut().zip(original_profile_ids) {
             if profile.id != original {
                 profile.remember_password = false;
-                if let ConnectionKind::Redis(settings) = &mut profile.connection && let Some(sentinel) = &mut settings.sentinel { sentinel.remember_password = false; }
+                if let ConnectionKind::Redis(settings) = &mut profile.connection
+                    && let Some(sentinel) = &mut settings.sentinel
+                {
+                    sentinel.remember_password = false;
+                }
             }
         }
         let groups: HashSet<GroupId> = self.groups.iter().map(|group| group.id).collect();
@@ -524,7 +693,10 @@ mod tests {
 
     #[test]
     fn legacy_ron_tls_booleans_keep_their_security_policy() {
-        for (legacy, expected) in [("true", crate::connection::PostgresTlsMode::VerifyFull), ("false", crate::connection::PostgresTlsMode::Disable)] {
+        for (legacy, expected) in [
+            ("true", crate::connection::PostgresTlsMode::VerifyFull),
+            ("false", crate::connection::PostgresTlsMode::Disable),
+        ] {
             let mut storage = Storage::default();
             eframe::set_value(&mut storage, "profile", &PostgresProfile::default());
             let encoded = storage.0.get_mut("profile").unwrap();
@@ -537,10 +709,16 @@ mod tests {
 
     #[test]
     fn ssh_config_defaults_allow_explicit_overrides_and_can_be_disabled() {
-        let mut profile = PostgresProfile { ssh: Some(SshOptions {
-            host: "gateway-alias".into(), user: "override-user".into(), port: 2222,
-            identity_file: Some("/tmp/override-key".into()), ..Default::default()
-        }), ..Default::default() };
+        let mut profile = PostgresProfile {
+            ssh: Some(SshOptions {
+                host: "gateway-alias".into(),
+                user: "override-user".into(),
+                port: 2222,
+                identity_file: Some("/tmp/override-key".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
         let config = profile.with_password(String::new()).ssh.unwrap();
         assert!(config.config_file.is_none());
         assert_eq!(config.port, 2222);
@@ -548,23 +726,36 @@ mod tests {
         profile.ssh.as_mut().unwrap().ignore_config = true;
         let config = profile.with_password(String::new()).ssh.unwrap();
         assert_eq!(config.config_file, Some(PathBuf::from("/dev/null")));
-        assert_eq!(config.identity_file, Some(PathBuf::from("/tmp/override-key")));
-        let old: SshOptions = serde_json::from_str(r#"{"host":"alias","port":0,"user":"","identity_file":null}"#).unwrap();
+        assert_eq!(
+            config.identity_file,
+            Some(PathBuf::from("/tmp/override-key"))
+        );
+        let old: SshOptions =
+            serde_json::from_str(r#"{"host":"alias","port":0,"user":"","identity_file":null}"#)
+                .unwrap();
         assert!(!old.ignore_config);
     }
 
     #[test]
     fn redis_profile_roundtrips_with_settings_and_no_embedded_password() {
-        let profile = Profile::draft("Redis".into(), ConnectionKind::Redis(Box::new(crate::redis_settings::Settings {
-            host: "cache.example.test".into(), database: 3, username: "app".into(),
-            root_certificate: Some("/tmp/ca.crt".into()), ..Default::default()
-        })));
+        let profile = Profile::draft(
+            "Redis".into(),
+            ConnectionKind::Redis(Box::new(crate::redis_settings::Settings {
+                host: "cache.example.test".into(),
+                database: 3,
+                username: "app".into(),
+                root_certificate: Some("/tmp/ca.crt".into()),
+                ..Default::default()
+            })),
+        );
         assert!(profile.validate().is_ok());
         let mut storage = Storage::default();
         eframe::set_value(&mut storage, "redis", &profile);
         let restored: Profile = eframe::get_value(&storage, "redis").unwrap();
         assert_eq!(restored, profile);
-        let ConnectionKind::Redis(config) = restored.connection else { panic!() };
+        let ConnectionKind::Redis(config) = restored.connection else {
+            panic!()
+        };
         let serialized = serde_json::to_string(&config).unwrap();
         assert!(!serialized.contains("password"));
         assert_eq!(config.database, 3);
@@ -590,7 +781,8 @@ mod tests {
         assert_eq!(legacy.user, "old-user");
         let mut profile = draft("Inherited SSH");
         if let ConnectionKind::Postgres(config) = &mut profile.connection {
-            config.ssh = Some(SshOptions { ignore_config: false,
+            config.ssh = Some(SshOptions {
+                ignore_config: false,
                 host: "alias".into(),
                 ..Default::default()
             });
@@ -616,7 +808,8 @@ mod tests {
             config.database = "warehouse".into();
             config.user = "analyst".into();
             config.port = 6432;
-            config.ssh = Some(SshOptions { ignore_config: false,
+            config.ssh = Some(SshOptions {
+                ignore_config: false,
                 host: "gateway.example.test".into(),
                 user: "ssh-user".into(),
                 ..Default::default()
@@ -667,7 +860,8 @@ mod tests {
         original.environment = "Production".into();
         original.color = [120, 30, 40];
         if let ConnectionKind::Postgres(config) = &mut original.connection {
-            config.ssh = Some(SshOptions { ignore_config: false,
+            config.ssh = Some(SshOptions {
+                ignore_config: false,
                 host: "gateway.test".into(),
                 user: "operator".into(),
                 identity_file: Some("/keys/qa".into()),
@@ -772,9 +966,14 @@ mod tests {
         storage.0.insert("old-profile".into(), legacy);
         let restored: Profile = eframe::get_value(&storage, "old-profile").unwrap();
         assert!(!restored.remember_password);
-        model.profiles[0].connection = ConnectionKind::Redis(Box::new(crate::redis_settings::Settings {
-            sentinel: Some(crate::redis_settings::Sentinel { remember_password: true, ..Default::default() }), ..Default::default()
-        }));
+        model.profiles[0].connection =
+            ConnectionKind::Redis(Box::new(crate::redis_settings::Settings {
+                sentinel: Some(crate::redis_settings::Sentinel {
+                    remember_password: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }));
         model.profiles[0].id = ProfileId(0);
         eframe::set_value(&mut storage, "repaired", &model);
         let repaired: ConnectionProfiles = eframe::get_value(&storage, "repaired").unwrap();
@@ -782,14 +981,17 @@ mod tests {
             !repaired.profiles[0].remember_password,
             "reassigned identities must not inherit secure-store references"
         );
-        let ConnectionKind::Redis(settings) = &repaired.profiles[0].connection else { panic!() };
+        let ConnectionKind::Redis(settings) = &repaired.profiles[0].connection else {
+            panic!()
+        };
         assert!(!settings.sentinel.as_ref().unwrap().remember_password);
     }
 
     #[test]
     fn saved_profiles_cannot_capture_session_passwords_or_private_key_bytes() {
         let config = PostgresProfile {
-            ssh: Some(SshOptions { ignore_config: false,
+            ssh: Some(SshOptions {
+                ignore_config: false,
                 host: "bastion.test".into(),
                 user: "alice".into(),
                 identity_file: Some("/keys/example".into()),
@@ -849,9 +1051,15 @@ mod mysql_profile_tests {
     use super::*;
     #[test]
     fn mysql_profile_roundtrip_never_retains_credentials() {
-        let config = crate::connection::MysqlConfig { host: "db.example.test".into(), port: 3307,
-            database: "metrics".into(), user: "reader".into(), password: "PRIVATE_PASSWORD_SENTINEL".into(),
-            root_certificate: Some("/certs/company.pem".into()), ..Default::default() };
+        let config = crate::connection::MysqlConfig {
+            host: "db.example.test".into(),
+            port: 3307,
+            database: "metrics".into(),
+            user: "reader".into(),
+            password: "PRIVATE_PASSWORD_SENTINEL".into(),
+            root_certificate: Some("/certs/company.pem".into()),
+            ..Default::default()
+        };
         let profile = MysqlProfile::from(&config);
         let json = serde_json::to_string(&profile).unwrap();
         assert!(!json.contains("password") && !json.contains(&config.password));
@@ -862,18 +1070,31 @@ mod mysql_profile_tests {
     }
     #[test]
     fn mysql_ssh_profile_restores_destination_without_credentials() {
-        let profile = MysqlProfile { host:"db.internal".into(),port:3307,
-            ssh:Some(SshOptions { ignore_config: false, host:"gateway".into(),user:"ssh-user".into(),identity_file:Some("/keys/client".into()),..Default::default() }),..Default::default() };
+        let profile = MysqlProfile {
+            host: "db.internal".into(),
+            port: 3307,
+            ssh: Some(SshOptions {
+                ignore_config: false,
+                host: "gateway".into(),
+                user: "ssh-user".into(),
+                identity_file: Some("/keys/client".into()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
         let config = profile.with_password("SESSION_SECRET".into());
         let ssh = config.ssh.as_ref().unwrap();
-        assert_eq!((&ssh.remote_host,ssh.remote_port),(&profile.host,3307));
-        assert_eq!(ssh.host,"gateway");
-        assert_eq!(ssh.port,0);
+        assert_eq!((&ssh.remote_host, ssh.remote_port), (&profile.host, 3307));
+        assert_eq!(ssh.host, "gateway");
+        assert_eq!(ssh.port, 0);
         assert!(ssh.known_hosts_file.is_none() && ssh.config_file.is_none());
-        assert_eq!(MysqlProfile::from(&config),profile);
+        assert_eq!(MysqlProfile::from(&config), profile);
         let json = serde_json::to_string(&profile).unwrap();
         assert!(!json.contains("SESSION_SECRET"));
-        assert_eq!(serde_json::from_str::<MysqlProfile>(&json).unwrap(),profile);
+        assert_eq!(
+            serde_json::from_str::<MysqlProfile>(&json).unwrap(),
+            profile
+        );
         assert!(profile.validate().is_ok());
         let mut invalid = profile;
         invalid.ssh.as_mut().unwrap().host.clear();
@@ -882,18 +1103,52 @@ mod mysql_profile_tests {
     #[test]
     fn mysql_gateway_search_finds_profiles_without_matching_private_key_paths() {
         let mut model = ConnectionProfiles::default();
-        let config = MysqlProfile { host:"db.internal".into(),database:"warehouse".into(),
-            ssh:Some(SshOptions { ignore_config: false, host:"gateway.example.test".into(),user:"jump-user".into(),port:2222,
-                identity_file:Some("/private/key-sentinel".into()) }),..Default::default() };
-        let mysql = model.add_profile(Profile::draft("Orders".into(),ConnectionKind::Mysql(config.clone()))).unwrap();
-        let maria = model.add_profile(Profile::draft("Reporting".into(),ConnectionKind::MariaDb(config))).unwrap();
-        let direct = model.add_profile(Profile::draft("Direct".into(),ConnectionKind::Mysql(MysqlProfile::default()))).unwrap();
-        for query in [" GATEWAY.EXAMPLE ","JUMP-USER","2222","DB.INTERNAL","WAREHOUSE"] {
-            assert_eq!(model.matching_profiles(query),vec![mysql,maria],"{query}");
+        let config = MysqlProfile {
+            host: "db.internal".into(),
+            database: "warehouse".into(),
+            ssh: Some(SshOptions {
+                ignore_config: false,
+                host: "gateway.example.test".into(),
+                user: "jump-user".into(),
+                port: 2222,
+                identity_file: Some("/private/key-sentinel".into()),
+            }),
+            ..Default::default()
+        };
+        let mysql = model
+            .add_profile(Profile::draft(
+                "Orders".into(),
+                ConnectionKind::Mysql(config.clone()),
+            ))
+            .unwrap();
+        let maria = model
+            .add_profile(Profile::draft(
+                "Reporting".into(),
+                ConnectionKind::MariaDb(config),
+            ))
+            .unwrap();
+        let direct = model
+            .add_profile(Profile::draft(
+                "Direct".into(),
+                ConnectionKind::Mysql(MysqlProfile::default()),
+            ))
+            .unwrap();
+        for query in [
+            " GATEWAY.EXAMPLE ",
+            "JUMP-USER",
+            "2222",
+            "DB.INTERNAL",
+            "WAREHOUSE",
+        ] {
+            assert_eq!(
+                model.matching_profiles(query),
+                vec![mysql, maria],
+                "{query}"
+            );
         }
         assert!(model.matching_profiles("key-sentinel").is_empty());
-        assert_eq!(model.matching_profiles(""),vec![mysql,maria,direct]);
-        assert_eq!(model.matching_profiles("MariaDB"),vec![maria]);
+        assert_eq!(model.matching_profiles(""), vec![mysql, maria, direct]);
+        assert_eq!(model.matching_profiles("MariaDB"), vec![maria]);
     }
 
     #[test]
@@ -903,14 +1158,19 @@ mod mysql_profile_tests {
         assert_eq!(profile.port, 3306);
         assert!(profile.database.is_empty());
         assert!(profile.validate().is_ok());
-        profile.port = 0; assert!(profile.validate().is_err());
+        profile.port = 0;
+        assert!(profile.validate().is_err());
         profile.port = 3306;
-        profile.connect_timeout = std::time::Duration::ZERO; assert!(profile.validate().is_err());
+        profile.connect_timeout = std::time::Duration::ZERO;
+        assert!(profile.validate().is_err());
         profile.connect_timeout = std::time::Duration::from_secs(5);
-        profile.read_timeout = std::time::Duration::ZERO; assert!(profile.validate().is_err());
+        profile.read_timeout = std::time::Duration::ZERO;
+        assert!(profile.validate().is_err());
         profile.read_timeout = std::time::Duration::from_secs(120);
-        profile.root_certificate = Some(PathBuf::new()); assert!(profile.validate().is_err());
+        profile.root_certificate = Some(PathBuf::new());
+        assert!(profile.validate().is_err());
         profile.root_certificate = None;
-        profile.host = "  ".into(); assert!(profile.validate().is_err());
+        profile.host = "  ".into();
+        assert!(profile.validate().is_err());
     }
 }

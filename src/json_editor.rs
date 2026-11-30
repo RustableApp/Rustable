@@ -13,7 +13,10 @@ pub(crate) const EDIT_LIMIT: usize = 64 * 1024;
 const VIEW_LIMIT: usize = 1024 * 1024;
 
 pub(crate) fn is_json_type(data_type: &str) -> bool {
-    matches!(data_type.trim().to_ascii_lowercase().as_str(), "json" | "jsonb")
+    matches!(
+        data_type.trim().to_ascii_lowercase().as_str(),
+        "json" | "jsonb"
+    )
 }
 
 /// Text that is a JSON object or array, for columns without a JSON type
@@ -28,7 +31,14 @@ pub(crate) fn looks_like_json(text: &str) -> bool {
 pub(crate) fn validate(text: &str) -> Result<(), String> {
     serde_json::from_str::<serde::de::IgnoredAny>(text)
         .map(|_| ())
-        .map_err(|error| format!("Line {}, column {}: {}", error.line(), error.column(), message(&error)))
+        .map_err(|error| {
+            format!(
+                "Line {}, column {}: {}",
+                error.line(),
+                error.column(),
+                message(&error)
+            )
+        })
 }
 
 fn message(error: &serde_json::Error) -> String {
@@ -78,7 +88,19 @@ fn tokens(text: &str) -> Vec<(Kind, &str)> {
             _ => {
                 let mut end = start + 1;
                 while end < bytes.len()
-                    && !matches!(bytes[end], b'{' | b'[' | b'}' | b']' | b':' | b',' | b'"' | b' ' | b'\t' | b'\n' | b'\r')
+                    && !matches!(
+                        bytes[end],
+                        b'{' | b'['
+                            | b'}'
+                            | b']'
+                            | b':'
+                            | b','
+                            | b'"'
+                            | b' '
+                            | b'\t'
+                            | b'\n'
+                            | b'\r'
+                    )
                 {
                     end += 1;
                 }
@@ -94,7 +116,10 @@ fn tokens(text: &str) -> Vec<(Kind, &str)> {
 
 pub(crate) fn pretty(text: &str) -> Result<String, String> {
     validate(text)?;
-    let tokens: Vec<_> = tokens(text).into_iter().filter(|(kind, _)| *kind != Kind::Space).collect();
+    let tokens: Vec<_> = tokens(text)
+        .into_iter()
+        .filter(|(kind, _)| *kind != Kind::Space)
+        .collect();
     let mut output = String::with_capacity(text.len() + text.len() / 4);
     let mut depth = 0usize;
     let newline = |output: &mut String, depth: usize| {
@@ -107,7 +132,10 @@ pub(crate) fn pretty(text: &str) -> Result<String, String> {
         match kind {
             Kind::Open => {
                 output.push_str(token);
-                if tokens.get(index + 1).is_some_and(|(next, _)| *next == Kind::Close) {
+                if tokens
+                    .get(index + 1)
+                    .is_some_and(|(next, _)| *next == Kind::Close)
+                {
                     continue;
                 }
                 depth += 1;
@@ -133,7 +161,11 @@ pub(crate) fn pretty(text: &str) -> Result<String, String> {
 
 pub(crate) fn compact(text: &str) -> Result<String, String> {
     validate(text)?;
-    Ok(tokens(text).into_iter().filter(|(kind, _)| *kind != Kind::Space).map(|(_, token)| token).collect())
+    Ok(tokens(text)
+        .into_iter()
+        .filter(|(kind, _)| *kind != Kind::Space)
+        .map(|(_, token)| token)
+        .collect())
 }
 
 fn highlight(text: &str, dark: bool) -> LayoutJob {
@@ -163,7 +195,15 @@ fn highlight(text: &str, dark: bool) -> LayoutJob {
             Kind::Space => plain,
             _ => punctuation,
         };
-        job.append(token, 0.0, TextFormat { font_id: FontId::monospace(13.0), color: foreground, ..Default::default() });
+        job.append(
+            token,
+            0.0,
+            TextFormat {
+                font_id: FontId::monospace(13.0),
+                color: foreground,
+                ..Default::default()
+            },
+        );
     }
     job
 }
@@ -178,7 +218,12 @@ impl egui::cache::ComputerMut<(&str, bool), LayoutJob> for Highlighter {
 
 fn layout(ui: &egui::Ui, text: &dyn egui::TextBuffer, width: f32) -> std::sync::Arc<egui::Galley> {
     type Cache = egui::cache::FrameCache<LayoutJob, Highlighter>;
-    let mut job = ui.ctx().memory_mut(|memory| memory.caches.cache::<Cache>().get((text.as_str(), ui.visuals().dark_mode)));
+    let mut job = ui.ctx().memory_mut(|memory| {
+        memory
+            .caches
+            .cache::<Cache>()
+            .get((text.as_str(), ui.visuals().dark_mode))
+    });
     job.wrap.max_width = width.max(1.0);
     ui.fonts_mut(|fonts| fonts.layout_job(job))
 }
@@ -212,7 +257,13 @@ pub(crate) enum Outcome {
 }
 
 impl JsonEditor {
-    pub(crate) fn new(target: Target, current: &Value, writable: bool, nullable: bool, strict: bool) -> Self {
+    pub(crate) fn new(
+        target: Target,
+        current: &Value,
+        writable: bool,
+        nullable: bool,
+        strict: bool,
+    ) -> Self {
         let source = match current {
             Value::Text(text) => text.clone(),
             Value::Null => String::new(),
@@ -250,7 +301,11 @@ impl JsonEditor {
 
     pub(crate) fn show(&mut self, ctx: &egui::Context) -> Outcome {
         let mut outcome = Outcome::Open;
-        let validation = if self.null { Ok(()) } else { validate(&self.text) };
+        let validation = if self.null {
+            Ok(())
+        } else {
+            validate(&self.text)
+        };
         let modal = egui::Modal::new(egui::Id::new("json-editor")).show(ctx, |ui| {
             let screen = ctx.content_rect();
             ui.set_width((screen.width() - 64.0).clamp(280.0, 820.0));
@@ -375,9 +430,15 @@ mod tests {
     fn formatting_preserves_exact_numbers_key_order_duplicates_and_strings() {
         let source = r#"{"z":12345678901234567890.123456789,"a":[1,{},[],"x, y: {z}"],"a":-0.0e10,"u":"é\"q"}"#;
         let formatted = pretty(source).unwrap();
-        assert_eq!(formatted, "{\n  \"z\": 12345678901234567890.123456789,\n  \"a\": [\n    1,\n    {},\n    [],\n    \"x, y: {z}\"\n  ],\n  \"a\": -0.0e10,\n  \"u\": \"\u{e9}\\\"q\"\n}");
+        assert_eq!(
+            formatted,
+            "{\n  \"z\": 12345678901234567890.123456789,\n  \"a\": [\n    1,\n    {},\n    [],\n    \"x, y: {z}\"\n  ],\n  \"a\": -0.0e10,\n  \"u\": \"\u{e9}\\\"q\"\n}"
+        );
         // Escapes are copied verbatim, never decoded.
-        assert_eq!(pretty("[\"\\u0041\\n\"]").unwrap(), "[\n  \"\\u0041\\n\"\n]");
+        assert_eq!(
+            pretty("[\"\\u0041\\n\"]").unwrap(),
+            "[\n  \"\\u0041\\n\"\n]"
+        );
         assert_eq!(compact(&formatted).unwrap(), source);
         assert_eq!(pretty("[]").unwrap(), "[]");
         assert_eq!(pretty("  \"é\"  ").unwrap(), "\"é\"");
@@ -396,20 +457,43 @@ mod tests {
     }
 
     fn target() -> Target {
-        Target { table: "t".into(), row: vec![Value::Integer(1)], column: "doc".into(), original: Value::Null }
+        Target {
+            table: "t".into(),
+            row: vec![Value::Integer(1)],
+            column: "doc".into(),
+            original: Value::Null,
+        }
     }
 
     #[test]
     fn values_are_shown_formatted_but_always_staged_compact() {
-        let mut editor = JsonEditor::new(target(), &Value::Text(r#"{"a":1,"b":[true]}"#.into()), true, true, true);
+        let mut editor = JsonEditor::new(
+            target(),
+            &Value::Text(r#"{"a":1,"b":[true]}"#.into()),
+            true,
+            true,
+            true,
+        );
         assert!(editor.text.contains('\n'));
         editor.text = editor.text.replace("true", "false");
-        assert_eq!(editor.staged_value().unwrap(), Value::Text(r#"{"a":1,"b":[false]}"#.into()));
+        assert_eq!(
+            editor.staged_value().unwrap(),
+            Value::Text(r#"{"a":1,"b":[false]}"#.into())
+        );
         // Stored pretty text and text typed with extra whitespace are compacted too.
-        let mut editor = JsonEditor::new(target(), &Value::Text("{\n \"a\": 1\n}".into()), true, true, true);
+        let mut editor = JsonEditor::new(
+            target(),
+            &Value::Text("{\n \"a\": 1\n}".into()),
+            true,
+            true,
+            true,
+        );
         assert_eq!(editor.text, "{\n  \"a\": 1\n}");
         editor.text = "{\n    \"a\" :  2 ,\n \"s\": \" spaced  text \"\n}".into();
-        assert_eq!(editor.staged_value().unwrap(), Value::Text(r#"{"a":2,"s":" spaced  text "}"#.into()));
+        assert_eq!(
+            editor.staged_value().unwrap(),
+            Value::Text(r#"{"a":2,"s":" spaced  text "}"#.into())
+        );
     }
 
     #[test]

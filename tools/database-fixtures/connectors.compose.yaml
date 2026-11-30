@@ -1,0 +1,52 @@
+# Opt-in, disposable connector fixtures. Never start alongside timing benchmarks.
+name: rustable-connector-qa
+services:
+  cassandra:
+    image: cassandra:5.0.9
+    profiles: [cassandra]
+    ports: ["127.0.0.1:${RUSTABLE_CASSANDRA_PORT:-43942}:9042"]
+    mem_limit: 2g
+    cpus: 2
+    environment:
+      CASSANDRA_CLUSTER_NAME: RustableDisposableQA
+      CASSANDRA_BROADCAST_RPC_ADDRESS: 127.0.0.1
+      MAX_HEAP_SIZE: 512M
+      HEAP_NEWSIZE: 100M
+    tmpfs: ["/var/lib/cassandra:size=768m"]
+    healthcheck:
+      test: ["CMD-SHELL", "cqlsh -e 'SELECT release_version FROM system.local' >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 5s
+      retries: 36
+      start_period: 20s
+  influx1:
+    image: influxdb:1.13.2
+    profiles: [influx1]
+    ports: ["127.0.0.1:43861:8086"]
+    mem_limit: 512m
+    cpus: 1
+    environment:
+      INFLUXDB_DB: rustable_qa
+    tmpfs: ["/var/lib/influxdb:size=256m,uid=1500,gid=1500"]
+  influx2:
+    image: influxdb:2.10.1
+    profiles: [influx2]
+    ports: ["127.0.0.1:43862:8086"]
+    mem_limit: 512m
+    cpus: 1
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: rustable
+      DOCKER_INFLUXDB_INIT_PASSWORD: disposable-rustable-password
+      DOCKER_INFLUXDB_INIT_ORG: rustable_qa
+      DOCKER_INFLUXDB_INIT_BUCKET: rustable_qa
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: rustable-disposable-qa-token
+    tmpfs: ["/var/lib/influxdb2:size=256m", "/etc/influxdb2:size=16m"]
+  influx3:
+    image: influxdb:3.12.3-core
+    profiles: [influx3]
+    ports: ["127.0.0.1:43863:8181"]
+    mem_limit: 1g
+    cpus: 1
+    command: ["influxdb3", "serve", "--node-id=rustable-qa", "--object-store=memory", "--without-auth"]
+    tmpfs: ["/var/lib/influxdb3:size=256m"]

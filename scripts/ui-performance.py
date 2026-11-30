@@ -150,6 +150,8 @@ def measure(binary, source, logs, label, iteration):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--structure', action='store_true', help='Compare only identical Structure content/search/scroll workloads on both revisions')
+    parser.add_argument('--csv-preview', action='store_true', help='Include identical CSV mapping/scrolling workloads on both revisions')
     parser.add_argument('--native-clicks', action='store_true', help='Compare shared editor and connection-list click input, including after idle')
     parser.add_argument('--query-protection', action='store_true', help='Compare query confirmation, password entry and protection settings')
     parser.add_argument('--pending-rows', action='store_true', help='Compare pending-row rendering and reediting with the identical fixture')
@@ -177,6 +179,9 @@ def main():
     parser.add_argument('--runs', type=int, default=5)
     args = parser.parse_args()
     global BENCHMARKS
+    if args.csv_preview:
+        BENCHMARKS += ('csv_preview_frame_benchmark',)
+        EXPECTED.update(f'csv/preview/{width}/{count}' for width in (500, 1100) for count in (4, 256))
     if args.native_clicks:
         BENCHMARKS = ('shared_click_frame_benchmark',)
         EXPECTED.clear()
@@ -259,6 +264,11 @@ def main():
     if args.redis_tools:
         BENCHMARKS += ('redis_diagnostics_frame_benchmark', 'redis_topology_frame_benchmark')
         EXPECTED.update(('redis/diagnostics', 'redis/topology'))
+    if args.structure:
+        BENCHMARKS = ('structure_content_width_frame_benchmark',)
+        EXPECTED.clear()
+        EXPECTED.update(f'structure/{width}/{count}/{phase}' for width in (760, 1280)
+                        for count in (5, 512) for phase in ('idle', 'scroll', 'search', 'typing'))
     base_sha = run(['git', 'rev-parse', '--verify', args.base + '^{commit}'], root, capture_output=True).stdout.strip()
     head_sha = run(['git', 'rev-parse', 'HEAD'], root, capture_output=True).stdout.strip()
     logs = (root / args.output).resolve()
@@ -280,6 +290,33 @@ def main():
         base_path = Path(temp) / 'base'
         run(['git', 'worktree', 'add', '--detach', str(base_path), base_sha], root)
         try:
+            if args.structure:
+                fixture = root / 'src' / 'structure_ui_tests.rs'
+                shutil.copy2(fixture, base_path / 'src' / fixture.name)
+                source = base_path / 'src' / 'app.rs'
+                if 'mod structure_ui_tests;' not in source.read_text():
+                    with source.open('a') as output:
+                        output.write('\n#[cfg(test)] #[path = "structure_ui_tests.rs"] mod structure_ui_tests;\n')
+                metadata['structure_fixture'] = fixture.read_text()
+                metadata['structure_baseline_adapter'] = 'Identical portable fixture; actual Structure renderer, same columns, viewports, scroll and search input. No measured-path instrumentation or API adaptation.'
+                (logs / 'environment.json').write_text(json.dumps(metadata, indent=2))
+            if args.csv_preview:
+                fixture = root / 'src' / 'csv_preview_ui_tests.rs'
+                fixture_text = fixture.read_text()
+                # Both versions render the same SQLite fixture and input sequence.
+                # Older revisions infer import capability from the engine name.
+                if 'struct ConnectorCapabilities' not in (base_path / 'src' / 'db.rs').read_text():
+                    fixture_text = fixture_text.replace('            app.capabilities.csv_import = true;\n', '')
+                # Geometry assertions are outside the timed interval and rely on
+                # candidate-only instrumentation, not on a baseline API.
+                fixture_text = re.sub(r'                // BEGIN candidate geometry checks.*?                // END candidate geometry checks\n', '', fixture_text, flags=re.S)
+                (base_path / 'src' / fixture.name).write_text(fixture_text)
+                source = base_path / 'src' / 'app.rs'
+                with source.open('a') as output:
+                    output.write('\n#[cfg(test)] #[path = "csv_preview_ui_tests.rs"] mod csv_preview_ui_tests;\n')
+                metadata['csv_preview_fixture'] = fixture.read_text()
+                metadata['csv_preview_baseline_adapter'] = 'Same SQLite data and input workload. Baseline infers capability from engine; new modal bounds assertions excluded outside timing because baseline has no instrumentation.'
+                (logs / 'environment.json').write_text(json.dumps(metadata, indent=2))
             if args.native_clicks:
                 fixture = root / 'src' / 'click_benchmark.rs'
                 shutil.copy2(fixture, base_path / 'src' / fixture.name)
@@ -291,7 +328,14 @@ def main():
                 (logs / 'environment.json').write_text(json.dumps(metadata, indent=2))
             if args.connection_activity:
                 fixture = root / 'src' / 'connection_activity_benchmark.rs'
-                shutil.copy2(fixture, base_path / 'src' / fixture.name)
+                fixture_text = fixture.read_text()
+                if 'struct ConnectorCapabilities' not in (base_path / 'src' / 'db.rs').read_text():
+                    fixture_text = '\n'.join(
+                        line for line in fixture_text.split('\n')
+                        if not re.fullmatch(r'\s*app\.capabilities = crate::db::ConnectorCapabilities::(?:SQLITE|POSTGRES);', line)
+                    )
+                    metadata['connection_activity_capability_adapter'] = 'Baseline infers capabilities from engine; candidate supplies the equivalent explicit SQLite/PostgreSQL snapshot. Same actions and fixtures.'
+                (base_path / 'src' / fixture.name).write_text(fixture_text)
                 source = base_path / 'src' / 'app.rs'
                 text = source.read_text()
                 if 'include!("connection_activity_benchmark.rs");' not in text:
@@ -372,7 +416,17 @@ def main():
                 (logs / 'environment.json').write_text(json.dumps(metadata, indent=2))
             if args.query_editor:
                 fixture = root / 'src' / 'query_layout_qa.rs'
-                shutil.copy2(fixture, base_path / 'src' / fixture.name)
+                fixture_text = fixture.read_text()
+                base_fixture_text = fixture_text
+                if 'struct ConnectorCapabilities' not in (base_path / 'src' / 'db.rs').read_text():
+                    # Older code inferred SQLite editing directly from engine.
+                    # Candidate needs the equivalent explicit connected snapshot.
+                    base_fixture_text = '\n'.join(
+                        line for line in fixture_text.split('\n')
+                        if 'app.capabilities = crate::db::ConnectorCapabilities::SQLITE;' not in line
+                    )
+                    metadata['query_editor_capability_adapter'] = 'Baseline infers SQLite capabilities from engine; candidate fixture sets the equivalent explicit SQLite capability snapshot. Same engine, data, actions and viewport.'
+                (base_path / 'src' / fixture.name).write_text(base_fixture_text)
                 app = base_path / 'src' / 'app.rs'
                 if 'mod query_layout_qa;' not in app.read_text():
                     with app.open('a') as output:

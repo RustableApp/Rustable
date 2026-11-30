@@ -201,11 +201,14 @@ impl Cluster {
         })
     }
     pub fn routes(&self) -> Vec<Option<Endpoint>> {
-        let mut routes=vec![None;SLOTS];
+        let mut routes = vec![None; SLOTS];
         for shard in &self.shards {
-            let primary=shard.nodes.iter().find(|n|n.primary && n.health=="online");
-            let endpoint=primary.and_then(|n|n.endpoint.clone());
-            for &(start,end) in &shard.ranges {
+            let primary = shard
+                .nodes
+                .iter()
+                .find(|n| n.primary && n.health == "online");
+            let endpoint = primary.and_then(|n| n.endpoint.clone());
+            for &(start, end) in &shard.ranges {
                 routes[start as usize..=end as usize].fill(endpoint.clone());
             }
         }
@@ -225,17 +228,22 @@ impl Cluster {
                         if let Some(node) = shard.nodes.get(depth) {
                             found = true;
                             let role = usize::from(node.primary);
-                            if (node.health == "online") == online && (!balanced || roles[role] < 4)
+                            if (node.health == "online") == online
+                                && (!balanced || roles[role] < 4)
                                 && let Some(endpoint) = &node.endpoint
                                 && !candidates.contains(endpoint)
                             {
                                 candidates.push(endpoint.clone());
                                 roles[role] += 1;
-                                if candidates.len() == 8 { return candidates; }
+                                if candidates.len() == 8 {
+                                    return candidates;
+                                }
                             }
                         }
                     }
-                    if !found { break; }
+                    if !found {
+                        break;
+                    }
                 }
             }
         }
@@ -320,23 +328,50 @@ mod tests {
     }
     #[test]
     fn reconnect_candidates_include_replicas_without_routing_reads_to_them() {
-        let cluster = Cluster { covered: 5, shards: (0..5).map(|i| Shard {
-            ranges: vec![(i, i)],
-            nodes: [true, false].into_iter().map(|primary| Node {
-                id: format!("{i:040x}"), primary, health: "online".into(),
-                endpoint: Some(Endpoint { host: "fixture.example".into(), port: 16000 + i + if primary { 0 } else { 10 } }),
-            }).collect(),
-        }).collect() };
+        let cluster = Cluster {
+            covered: 5,
+            shards: (0..5)
+                .map(|i| Shard {
+                    ranges: vec![(i, i)],
+                    nodes: [true, false]
+                        .into_iter()
+                        .map(|primary| Node {
+                            id: format!("{i:040x}"),
+                            primary,
+                            health: "online".into(),
+                            endpoint: Some(Endpoint {
+                                host: "fixture.example".into(),
+                                port: 16000 + i + if primary { 0 } else { 10 },
+                            }),
+                        })
+                        .collect(),
+                })
+                .collect(),
+        };
         let candidates = cluster.reconnect_nodes();
-        assert_eq!(candidates.iter().map(|e| e.port).collect::<Vec<_>>(), vec![16000, 16001, 16002, 16003, 16010, 16011, 16012, 16013]);
+        assert_eq!(
+            candidates.iter().map(|e| e.port).collect::<Vec<_>>(),
+            vec![16000, 16001, 16002, 16003, 16010, 16011, 16012, 16013]
+        );
         assert!(cluster.routes().iter().flatten().all(|e| e.port < 16010));
         let mut unavailable = cluster;
-        for shard in &mut unavailable.shards { shard.nodes[0].health = "failed".into(); }
+        for shard in &mut unavailable.shards {
+            shard.nodes[0].health = "failed".into();
+        }
         assert_eq!(unavailable.reconnect_nodes().len(), 8);
-        assert!(unavailable.reconnect_nodes()[..4].iter().all(|e| e.port >= 16010));
+        assert!(
+            unavailable.reconnect_nodes()[..4]
+                .iter()
+                .all(|e| e.port >= 16010)
+        );
         assert!(unavailable.routes().iter().all(Option::is_none));
         unavailable.shards[0].nodes[1].endpoint = None;
-        assert!(!unavailable.reconnect_nodes().iter().any(|e| e.port == 16010));
+        assert!(
+            !unavailable
+                .reconnect_nodes()
+                .iter()
+                .any(|e| e.port == 16010)
+        );
     }
     #[test]
     fn discovery_validates_ranges_and_preserves_announced_tls_identity() {

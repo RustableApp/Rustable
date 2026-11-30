@@ -81,7 +81,9 @@ pub(super) fn browse(
     let mut wire_bytes = 0usize;
     let mut decoded_truncated = false;
     while let Some(message) = messages.next().map_err(error)? {
-        if driver.cancel.load(Ordering::Relaxed) { return Err("Cancelled".into()); }
+        if driver.cancel.load(Ordering::Relaxed) {
+            return Err("Cancelled".into());
+        }
         match message {
             SimpleQueryMessage::RowDescription(fields) => {
                 if fields.len() != raw.len()

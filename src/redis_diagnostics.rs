@@ -213,8 +213,9 @@ pub(crate) fn keys(keys: &[Vec<u8>], values: Vec<redis::Value>) -> Result<Report
     let count = rows.len();
     let mut namespaces = std::collections::BTreeMap::<String, (u64, u64)>::new();
     for (key, bytes) in &rows {
-        let name =
-            crate::redis_workspace::display_key(key.split(|b| *b == b':').next().unwrap_or_default());
+        let name = crate::redis_workspace::display_key(
+            key.split(|b| *b == b':').next().unwrap_or_default(),
+        );
         let entry = namespaces.entry(name).or_default();
         entry.0 = entry.0.saturating_add(*bytes);
         entry.1 += 1;

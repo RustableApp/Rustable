@@ -836,10 +836,9 @@ impl OptsBuilder {
                 "cipher_suites" => {
                     #[cfg(feature = "rustls")]
                     {
-                        let supported_suites = rustls::ClientConfig::builder()
-                            .crypto_provider()
-                            .cipher_suites
-                            .clone();
+                        let supported_suites = crate::io::tls_crypto_provider()
+                            .map_err(|_| UrlError::InvalidValue(key.to_string(), value.to_string()))?
+                            .cipher_suites;
 
                         let mut selected_suites = Vec::new();
                         for name in value.split(",") {
