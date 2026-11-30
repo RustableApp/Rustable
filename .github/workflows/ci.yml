@@ -19,7 +19,9 @@ permissions:
   contents: read
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cancel a running main build: Signed release waits for the release
+  # commit's run to pass before drafting.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
     strategy:
@@ -46,6 +48,9 @@ jobs:
           cache-bin: false
           # Keep freshly built dependencies even when lint or tests fail.
           cache-on-failure: true
+          # Only main saves: the repository cache limit holds roughly one
+          # target cache per platform, and PR copies would evict main's.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Identify language-server toolchain
         id: lsp-toolchain
         shell: bash

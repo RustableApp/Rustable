@@ -36,6 +36,8 @@ jobs:
             . -> target
             tools/package -> target
           cache-bin: false
+          # Only main saves; see ci.yml.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Identify language-server toolchain
         id: lsp-toolchain
         shell: bash

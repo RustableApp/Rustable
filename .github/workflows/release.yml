@@ -43,14 +43,17 @@ jobs:
             . -> target
             tools/package -> target
           cache-bin: false
+          # Restore main's cache only. Tags never reuse each other's caches, so
+          # saving one would just evict main's under the repository limit.
+          save-if: false
       - name: Identify language-server toolchain
         id: lsp-toolchain
         shell: bash
         run: echo "version=$(mise exec -- rustc --version | tr ' ' '-')" >> "$GITHUB_OUTPUT"
       # Exact matches only: the packaging helper reuses existing server binaries.
       # Registry sources are needed to generate the bundled license notices.
-      - name: Cache pinned language servers and license sources
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+      - name: Restore pinned language servers and license sources
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           key: lsp-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.lsp-toolchain.outputs.version }}-${{ hashFiles('tools/postgres-language-server/src/**', 'tools/postgres-language-server/Cargo.*', 'tools/package/src/**', 'tools/package/Cargo.*', 'mise.toml') }}
           path: |
@@ -75,7 +78,8 @@ jobs:
       - name: Linux development libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev clang libclang-dev
-      - run: mise exec -- cargo test --locked
+      # Tests, lint and packaging tests run in Build and test for this exact
+      # commit, in parallel with this job; the draft job requires that run to pass.
       - run: mise run build-lsps
       - name: Install DMG layout tooling
         if: runner.os == 'macOS'
@@ -166,6 +170,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
@@ -186,5 +191,31 @@ jobs:
           test -s dist/Rustable-linux-x86_64.tar.gz
           cd dist
           sha256sum *.dmg *.zip *.tar.gz *.xml > SHA256SUMS
+      - name: Require passing Build and test for the release commit
+        timeout-minutes: 120
+        run: |
+          sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq .sha)
+          echo "Release commit: $sha"
+          while :; do
+            run=$(gh run list --workflow ci.yml --branch main --commit "$sha" \
+              --limit 1 --json status,conclusion,url --jq '.[0] // empty')
+            if [ -z "$run" ]; then
+              echo "::error::No Build and test run on main for $sha. Push the release commit to main, or dispatch Build and test on main for it, then re-run this job."
+              exit 1
+            fi
+            status=$(jq -r .status <<<"$run")
+            conclusion=$(jq -r .conclusion <<<"$run")
+            url=$(jq -r .url <<<"$run")
+            if [ "$status" = completed ]; then
+              if [ "$conclusion" = success ]; then
+                echo "Build and test passed: $url"
+                break
+              fi
+              echo "::error::Build and test concluded '$conclusion' for $sha: $url. Fix or re-run it, then re-run this job; the platform packages need not be rebuilt."
+              exit 1
+            fi
+            echo "Waiting for Build and test ($status): $url"
+            sleep 60
+          done
       - name: Create draft release for verification
         run: gh release create "$RELEASE_TAG" dist/* --verify-tag --draft --title "Rustable $RELEASE_TAG" --generate-notes
