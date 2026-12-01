@@ -27,9 +27,15 @@ jobs:
       matrix:
         os: [macos-15, windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    # Cold-cache runs after large dependency changes need headroom: a timed-out
-    # job skips its cache save, so a too-tight limit keeps every run cold.
-    timeout-minutes: 75
+    # Cold-cache runs after large dependency or cache-key changes need headroom:
+    # a timed-out job skips its cache save, so a too-tight limit keeps every run
+    # cold. A cold Windows run took 74 minutes.
+    timeout-minutes: 90
+    env:
+      # Line tables keep panic backtraces readable while shrinking test binaries,
+      # link time and the dependency cache. Keep this identical in release.yml:
+      # rust-cache hashes CARGO_* variables into the shared cache key.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
