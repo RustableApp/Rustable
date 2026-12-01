@@ -4,7 +4,7 @@ GitHub Actions has three separate workflows:
 
 - Build and test: macOS, Windows, Linux, on pull requests, build-related pushes to main, or manual dispatch. Main also builds the browser demo and warms release dependencies.
 - Package candidates: manually requested complete app/LSP/license bundles, retained as CI artifacts. macOS candidates are explicitly unsigned.
-- Signed release: an existing vX.Y.Z tag matching Cargo.toml. Builds every platform, signs and notarizes macOS, generates its signed Sparkle feed, and creates a GitHub draft only after all platform jobs succeed.
+- Signed release: an existing vX.Y.Z tag matching Cargo.toml. Builds every platform, signs and notarizes macOS, generates its signed Sparkle feed, and creates a GitHub draft only after all platform jobs succeed and Build and test has passed on main for the tagged commit. It does not repeat the test suite itself: Build and test runs lint, tests and packaging tests for that commit in parallel. If that run fails or is missing, fix or re-run it, then re-run only the failed draft job.
 
 Current stable release: [v0.5.2](RELEASE-0.5.2-VERIFICATION.md), a macOS menu-paste hotfix for [v0.5.1](RELEASE-0.5.1-VERIFICATION.md), with its matching live WASM demo deployed, HTTP/provenance verified, and interactive startup/SQLite query acceptance passed. v0.5.0 was tagged but never published.
 
@@ -14,7 +14,14 @@ The first release, v0.1.0, is published. See [its verification record](RELEASE-0
 
 Native CI, candidate packaging, and releases share Rust dependency caches keyed
 by platform and compiler. Main builds the updater-enabled macOS variant so its
-release dependencies are warm too. Browser builds separately cache their Rust
+release dependencies are warm too. Only main saves these caches: pull requests,
+candidates from other refs and tag releases restore them read-only. One
+platform's target cache is several gigabytes and the repository limit is 10 GB,
+so extra copies evict main's and leave every build cold.
+
+`mise.toml` pins an exact Rust version. A floating `stable` changes whenever a
+point release ships, and runs that resolve it differently cannot share caches.
+Update the pin deliberately, and expect the next main build to be cold. Browser builds separately cache their Rust
 dependencies and pinned wasm-bindgen CLI.
 
 Pinned language-server executables use an exact cache key covering platform,
