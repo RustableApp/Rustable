@@ -28,6 +28,9 @@ jobs:
     timeout-minutes: 120
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+      # Matches ci.yml so both workflows share one rust-cache key. It only
+      # affects dev-profile builds; release binaries are unchanged.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
