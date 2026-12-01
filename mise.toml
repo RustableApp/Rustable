@@ -3,7 +3,7 @@ java = "temurin-21.0.13.1+2.0.LTS"
 maven = "3.9.16"
 # Exact version: rust-cache and the language-server cache key on the compiler,
 # so a floating "stable" silently invalidates every CI and release cache.
-rust = "1.100.1"
+rust = { version = "1.100.1", components = "clippy,rustfmt" }
 python = "3.13.15"
 "cargo:resvg" = "0.45.1"
 "cargo:syntaqlite-cli" = { version = "0.13.3", default-features = false, features = ["bundled-sqlite-dialect"] }
