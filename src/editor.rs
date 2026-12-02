@@ -190,8 +190,10 @@ pub fn paint_line_numbers(
 ) {
     // ScrollArea may enforce a larger minimum viewport than our reserved gutter.
     // Follow the actual text viewport, not the requested gutter height.
+    // Never paint above the editor itself, even if the text viewport reports a
+    // taller rect: that would draw line numbers over controls above it.
     let clip = egui::Rect::from_min_max(
-        egui::pos2(gutter.left(), output.text_clip_rect.top()),
+        egui::pos2(gutter.left(), output.text_clip_rect.top().max(gutter.top())),
         egui::pos2(gutter.right(), output.text_clip_rect.bottom()),
     )
     .intersect(ui.clip_rect());

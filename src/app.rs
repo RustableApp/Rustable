@@ -5671,23 +5671,6 @@ Right-click to inspect or remove individual changes",
             tab.completion
                 .receive_server(&tab.sql, tab.cursor.start, &items);
         }
-        let search_action = {
-            let tab = &mut self.tabs[self.tab];
-            let was_open = tab.search.open;
-            let action = ui
-                .push_id(("query-find", tab.id), |ui| {
-                    if ui.is_enabled() {
-                        tab.search.show(ui, &tab.sql)
-                    } else {
-                        None
-                    }
-                })
-                .inner;
-            if was_open && !tab.search.open {
-                tab.focus_editor = true;
-            }
-            action
-        };
         // Reserve every control below the viewport. Under-reserving causes the
         // resizable panel to grow each frame after result tabs appear.
         let has_result_tabs =
@@ -5725,6 +5708,23 @@ Right-click to inspect or remove individual changes",
         );
         ui.painter()
             .rect_filled(editor_rect, 0.0, editor_background);
+        let search_action = {
+            let tab = &mut self.tabs[self.tab];
+            let was_open = tab.search.open;
+            let action = ui
+                .push_id(("query-find", tab.id), |ui| {
+                    if ui.is_enabled() {
+                        tab.search.show(ui, &tab.sql, editor_rect)
+                    } else {
+                        None
+                    }
+                })
+                .inner;
+            if was_open && !tab.search.open {
+                tab.focus_editor = true;
+            }
+            action
+        };
         ui.horizontal_top(|ui| {
             let (gutter, _) = ui.allocate_exact_size(
                 egui::vec2(gutter_width, editor_height),
