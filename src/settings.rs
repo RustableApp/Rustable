@@ -205,7 +205,6 @@ fn theme_card(ui: &mut egui::Ui, choice: Appearance, selected: bool, width: f32)
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-#[cfg(target_os = "macos")]
 fn settings_switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
     let (rect, mut response) = ui.allocate_exact_size(egui::vec2(34.0, 20.0), egui::Sense::click());
     if response.clicked() {
