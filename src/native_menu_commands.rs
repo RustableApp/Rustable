@@ -27,6 +27,7 @@ pub enum Command {
     RefreshCatalog,
     ReviewChanges,
     DiscardChanges,
+    SelectStatement,
 }
 impl Command {
     pub fn bit(self) -> u64 {
@@ -99,6 +100,7 @@ pub static GROUPS: &[(&str, &[Item])] = &[
             item(NewQuery, "New Query Tab", "t", false),
             item(RunCurrent, "Run Current", "\r", false),
             item(RunAll, "Run All", "\r", true),
+            item(SelectStatement, "Select Current Query", "a", true),
             item(Cancel, "Cancel Query", ".", false),
         ],
     ),

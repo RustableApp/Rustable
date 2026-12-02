@@ -94,7 +94,11 @@ impl Rustable {
                     && self.frame == 3
                 {
                     // Move to line 2; leave `2d` pending in normal mode.
-                    let keys = if scene == "visual" { "ggjwv3e" } else { "ggjw2d" };
+                    let keys = if scene == "visual" {
+                        "ggjwv3e"
+                    } else {
+                        "ggjw2d"
+                    };
                     input.events.push(egui::Event::Text(keys.into()));
                 }
                 if self.assist {
@@ -364,6 +368,17 @@ impl Rustable {
                     app.prefs.vim_mode = true;
                     app.settings_open = scene == "settings";
                 }
+                if let Ok(scene) = std::env::var("RUSTABLE_FIND_CAPTURE") {
+                    let search = &mut app.tabs[0].search;
+                    search.open = true;
+                    search.focus = true;
+                    search.needle = if scene == "empty" {
+                        String::new()
+                    } else {
+                        "customers".into()
+                    };
+                    search.replacement_visible = scene == "replace";
+                }
                 Ok(Box::new(Preview {
                     app,
                     interactive: std::env::var_os("RUSTABLE_CLICK_INTERACTIVE").is_some(),
@@ -373,6 +388,11 @@ impl Rustable {
                     vim,
                     menu_capture: std::env::var_os("RUSTABLE_CONTEXT_CAPTURE")
                         .map(|_| egui::pos2(width * 0.5, 20.0))
+                        .or_else(|| {
+                            // Run options chevron in the editor footer (1280 wide, 1 result).
+                            std::env::var_os("RUSTABLE_RUN_MENU_CAPTURE")
+                                .map(|_| egui::pos2(width - 11.0, 322.0))
+                        })
                         .or_else(|| {
                             std::env::var_os("RUSTABLE_QUERY_MENU_CAPTURE").map(|_| {
                                 if width < 720.0 {

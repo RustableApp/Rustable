@@ -645,6 +645,29 @@ impl TextEdit<'_> {
 
                 state.last_interaction_time = ui.ctx().input(|i| i.time);
             }
+
+            // Extending a selection past the visible edge scrolls the enclosing
+            // ScrollArea, faster the further the pointer is outside, and keeps
+            // frames coming while the pointer is held still.
+            if multiline && is_being_dragged {
+                let visible = ui.clip_rect();
+                let overshoot = if pointer_pos.y > visible.bottom() {
+                    pointer_pos.y - visible.bottom()
+                } else if pointer_pos.y < visible.top() {
+                    pointer_pos.y - visible.top()
+                } else {
+                    0.0
+                };
+                if overshoot != 0.0 {
+                    let dt = ui.input(|i| i.stable_dt).min(0.1);
+                    let speed = (overshoot.abs() * 12.0).clamp(240.0, 3000.0);
+                    ui.scroll_with_delta_animation(
+                        vec2(0.0, -overshoot.signum() * speed * dt),
+                        crate::style::ScrollAnimation::none(),
+                    );
+                    ui.ctx().request_repaint();
+                }
+            }
         }
 
         if interactive && response.hovered() {

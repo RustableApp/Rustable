@@ -21,6 +21,18 @@ impl egui::cache::ComputerMut<(&str, usize, crate::sql::Dialect), Option<std::op
     }
 }
 
+/// Character range of the statement Run Current would execute from `caret`,
+/// without surrounding whitespace. Cached per frame with the painted cue.
+pub fn current_statement(
+    ctx: &egui::Context,
+    sql: &str,
+    caret: usize,
+    dialect: crate::sql::Dialect,
+) -> Option<std::ops::Range<usize>> {
+    type Cache = egui::cache::FrameCache<Option<std::ops::Range<usize>>, TargetComputer>;
+    ctx.memory_mut(|m| m.caches.cache::<Cache>().get((sql, caret, dialect)))
+}
+
 /// Fill a reserved paint slot behind TextEdit, after its current-frame caret is known.
 /// A normal text selection replaces this cue because that selection is Run Current's target.
 pub fn paint_execution_target(
@@ -34,11 +46,7 @@ pub fn paint_execution_target(
     if !cursor.is_empty() {
         return;
     }
-    type Cache = egui::cache::FrameCache<Option<std::ops::Range<usize>>, TargetComputer>;
-    let target = ui
-        .ctx()
-        .memory_mut(|m| m.caches.cache::<Cache>().get((sql, cursor.start, dialect)));
-    let Some(target) = target else {
+    let Some(target) = current_statement(ui.ctx(), sql, cursor.start, dialect) else {
         return;
     };
     let color = if ui.visuals().dark_mode {

@@ -59,90 +59,228 @@ impl Search {
         if !self.open {
             return action;
         }
-        ui.horizontal(|ui| {
-            let field = ui.add(
-                egui::TextEdit::singleline(&mut self.needle)
-                    .hint_text("Find")
-                    .desired_width(180.0),
-            );
-            if self.focus {
-                field.request_focus();
-                self.focus = false;
-            }
-            if field.has_focus() || field.lost_focus() {
-                if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-                    self.open = false;
-                }
-                if ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::Enter)) {
-                    action = Some(Action::Previous);
-                } else if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
-                    action = Some(Action::Next);
-                }
-            }
-            if ui
-                .add(crate::icons::widget("chevron-left"))
-                .on_hover_text(format!(
-                    "Previous · {}",
-                    crate::icons::shortcut(ui.ctx(), true, "G")
-                ))
-                .clicked()
-            {
-                action = Some(Action::Previous);
-            }
-            if ui
-                .add(crate::icons::widget("chevron-right"))
-                .on_hover_text(format!(
-                    "Next · {}",
-                    crate::icons::shortcut(ui.ctx(), false, "G")
-                ))
-                .clicked()
-            {
-                action = Some(Action::Next);
-            }
-            ui.menu_button("Options", |ui| {
-                ui.checkbox(&mut self.options.ignore_case, "Ignore Case");
-                ui.checkbox(&mut self.options.wrap, "Wrap Around");
-                ui.separator();
-                ui.selectable_value(&mut self.options.mode, Mode::Contains, "Contains");
-                ui.selectable_value(&mut self.options.mode, Mode::StartsWith, "Starts With");
-                ui.selectable_value(&mut self.options.mode, Mode::FullWord, "Full Word");
-            });
-            match self.matcher(ui.ctx()) {
-                Ok(matcher) => {
-                    ui.weak(format!("{} matches", match_count(ui.ctx(), sql, &matcher)));
-                }
-                Err(error) => {
-                    ui.colored_label(egui::Color32::RED, error);
-                }
-            }
-            ui.checkbox(&mut self.replacement_visible, "Replace");
-            if ui.button("Done").clicked() {
-                self.open = false;
-            }
-        });
-        if self.replacement_visible {
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.replacement)
-                        .hint_text("Replace with")
-                        .desired_width(180.0),
-                );
-                ui.add_enabled_ui(!self.needle.is_empty(), |ui| {
-                    if ui.button("Replace").clicked() {
-                        action = Some(Action::Replace);
+        let height = crate::controls::BUTTON_HEIGHT;
+        let status = if self.needle.is_empty() {
+            None
+        } else {
+            Some(match self.matcher(ui.ctx()) {
+                Ok(matcher) => match match_count(ui.ctx(), sql, &matcher) {
+                    0 => Err("No matches".to_owned()),
+                    1 => Ok("1 match".to_owned()),
+                    count => Ok(format!("{count} matches")),
+                },
+                Err(error) => Err(error),
+            })
+        };
+        let bar = egui::Frame::new()
+            .fill(ui.visuals().faint_bg_color)
+            .inner_margin(egui::Margin::symmetric(8, 5))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing = egui::vec2(4.0, 5.0);
+                ui.horizontal(|ui| {
+                    ui.set_height(height);
+                    let field = pill(
+                        ui,
+                        &mut self.needle,
+                        "find-needle",
+                        "Find",
+                        Some("search"),
+                        status.as_ref(),
+                    );
+                    if self.focus {
+                        field.request_focus();
+                        self.focus = false;
                     }
-                    if ui
-                        .button("All")
-                        .on_hover_text("Replace all literal matches in this query tab")
-                        .clicked()
+                    if field.has_focus() || field.lost_focus() {
+                        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                        {
+                            self.open = false;
+                        }
+                        if ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::Enter))
+                        {
+                            action = Some(Action::Previous);
+                        } else if ui
+                            .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+                        {
+                            action = Some(Action::Next);
+                        }
+                    }
+                    let searchable = matches!(status, Some(Ok(_)));
+                    ui.add_space(2.0);
+                    ui.add_enabled_ui(searchable, |ui| {
+                        if ui
+                            .add(crate::icons::widget("chevron-left"))
+                            .on_hover_text(format!(
+                                "Previous match · {}",
+                                crate::icons::shortcut(ui.ctx(), true, "G")
+                            ))
+                            .clicked()
+                        {
+                            action = Some(Action::Previous);
+                        }
+                        if ui
+                            .add(crate::icons::widget("chevron-right"))
+                            .on_hover_text(format!(
+                                "Next match · {}",
+                                crate::icons::shortcut(ui.ctx(), false, "G")
+                            ))
+                            .clicked()
+                        {
+                            action = Some(Action::Next);
+                        }
+                    });
+                    let options = crate::icons::button(
+                        ui,
+                        "sliders-horizontal",
+                        egui::vec2(24.0, 24.0),
+                        self.options != Options::default(),
+                    )
+                    .on_hover_text("Match options");
+                    egui::Popup::menu(&options)
+                        .frame(egui::Frame::popup(ui.style()).inner_margin(6.0))
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| {
+                            ui.set_min_width(150.0);
+                            ui.checkbox(&mut self.options.ignore_case, "Ignore case");
+                            ui.checkbox(&mut self.options.wrap, "Wrap around");
+                            ui.separator();
+                            ui.selectable_value(&mut self.options.mode, Mode::Contains, "Contains");
+                            ui.selectable_value(
+                                &mut self.options.mode,
+                                Mode::StartsWith,
+                                "Starts with",
+                            );
+                            ui.selectable_value(
+                                &mut self.options.mode,
+                                Mode::FullWord,
+                                "Full word",
+                            );
+                        });
+                    if crate::icons::button(
+                        ui,
+                        "pencil",
+                        egui::vec2(24.0, 24.0),
+                        self.replacement_visible,
+                    )
+                    .on_hover_text(if self.replacement_visible {
+                        "Hide replace"
+                    } else {
+                        "Replace…"
+                    })
+                    .clicked()
                     {
-                        action = Some(Action::All);
+                        self.replacement_visible = !self.replacement_visible;
                     }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if crate::icons::button(ui, "x", egui::vec2(24.0, 24.0), false)
+                            .on_hover_text("Close find · Esc")
+                            .clicked()
+                        {
+                            self.open = false;
+                        }
+                    });
                 });
+                if self.replacement_visible {
+                    ui.horizontal(|ui| {
+                        ui.set_height(height);
+                        pill(
+                            ui,
+                            &mut self.replacement,
+                            "find-replacement",
+                            "Replace with",
+                            None,
+                            None,
+                        );
+                        ui.add_space(2.0);
+                        ui.add_enabled_ui(matches!(status, Some(Ok(_))), |ui| {
+                            let button =
+                                |text| egui::Button::new(text).min_size(egui::vec2(0.0, height));
+                            if ui.add(button("Replace")).clicked() {
+                                action = Some(Action::Replace);
+                            }
+                            if ui
+                                .add(button("Replace all"))
+                                .on_hover_text("Replace all literal matches in this query tab")
+                                .clicked()
+                            {
+                                action = Some(Action::All);
+                            }
+                        });
+                    });
+                }
             });
-        }
+        let rect = bar.response.rect;
+        ui.painter().hline(
+            rect.x_range(),
+            rect.bottom(),
+            ui.visuals().widgets.noninteractive.bg_stroke,
+        );
         action
     }
+}
+
+/// Rounded search field with an optional leading icon and trailing status.
+fn pill(
+    ui: &mut egui::Ui,
+    text: &mut String,
+    salt: &str,
+    hint: &str,
+    icon: Option<&'static str>,
+    status: Option<&Result<String, String>>,
+) -> egui::Response {
+    let id = ui.make_persistent_id(salt);
+    let focused = ui.memory(|m| m.has_focus(id));
+    let stroke = if focused {
+        egui::Stroke::new(1.0_f32, ui.visuals().selection.stroke.color)
+    } else {
+        ui.visuals().widgets.noninteractive.bg_stroke
+    };
+    egui::Frame::new()
+        .corner_radius(12.0)
+        .fill(ui.visuals().extreme_bg_color)
+        .stroke(stroke)
+        .inner_margin(egui::Margin::symmetric(8, 0))
+        .show(ui, |ui| {
+            ui.set_width(260.0);
+            ui.set_height(crate::controls::BUTTON_HEIGHT - 2.0);
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                // Reserve the icon column even without an icon so stacked
+                // fields keep their text aligned.
+                let (rect, _) =
+                    ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+                if let Some(icon) = icon {
+                    crate::icons::paint(
+                        ui.painter(),
+                        rect.center(),
+                        icon,
+                        13.0,
+                        ui.visuals().weak_text_color(),
+                    );
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if let Some(status) = status {
+                        let (label, color) = match status {
+                            Ok(label) => (label, ui.visuals().weak_text_color()),
+                            Err(label) => (label, ui.visuals().warn_fg_color),
+                        };
+                        ui.label(egui::RichText::new(label).size(11.0).color(color));
+                    }
+                    ui.add(
+                        egui::TextEdit::singleline(text)
+                            .id(id)
+                            .frame(false)
+                            .margin(egui::Margin::ZERO)
+                            .hint_text(hint)
+                            .desired_width(ui.available_width()),
+                    )
+                })
+                .inner
+            })
+            .inner
+        })
+        .inner
 }
 
 pub struct Matcher {

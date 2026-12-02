@@ -332,6 +332,8 @@ struct QueryTab {
     focus_editor: bool,
     search: crate::find::Search,
     vim: crate::vim::Vim,
+    /// Select the statement Run Current would execute on the next editor frame.
+    select_statement: bool,
 }
 impl QueryTab {
     fn remove_pin(&mut self, index: usize) {
@@ -404,6 +406,7 @@ impl QueryTab {
             focus_editor: true,
             search: Default::default(),
             vim: Default::default(),
+            select_statement: false,
         }
     }
 }
@@ -5773,6 +5776,42 @@ Right-click to inspect or remove individual changes",
                                 toggle_line_comments(tab, dialect, &mut state);
                                 state.store(ui.ctx(), editor_id);
                             }
+                            if ui.is_enabled()
+                                && ui.memory(|m| m.has_focus(editor_id))
+                                && ui.input_mut(|i| {
+                                    i.consume_key(
+                                        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                                        egui::Key::A,
+                                    )
+                                })
+                            {
+                                tab.select_statement = true;
+                            }
+                            if std::mem::take(&mut tab.select_statement) && ui.is_enabled() {
+                                let dialect = self.session_dialect.unwrap_or_else(|| {
+                                    crate::sql::Dialect::for_engine(&self.engine)
+                                });
+                                if let Some(range) = crate::editor::current_statement(
+                                    ui.ctx(),
+                                    &tab.sql,
+                                    tab.cursor.start,
+                                    dialect,
+                                ) {
+                                    let mut state = egui::TextEdit::load_state(ui.ctx(), editor_id)
+                                        .unwrap_or_default();
+                                    state.cursor.set_char_range(Some(
+                                        egui::text::CCursorRange::two(
+                                            egui::text::CCursor::new(range.start),
+                                            egui::text::CCursor::new(range.end),
+                                        ),
+                                    ));
+                                    state.store(ui.ctx(), editor_id);
+                                    tab.cursor = range;
+                                    tab.completion.dismiss();
+                                    tab.search.scroll = true;
+                                }
+                                tab.focus_editor = true;
+                            }
                             let was_formatting = tab.formatter.busy();
                             if let Some(formatted) = tab.formatter.poll(&tab.sql) {
                                 let mut state = egui::TextEdit::load_state(ui.ctx(), editor_id)
@@ -6127,7 +6166,7 @@ Right-click to inspect or remove individual changes",
                         egui::Popup::menu(&caret)
                             .frame(egui::Frame::popup(ui.style()).inner_margin(4.0))
                             .show(|ui| {
-                                ui.set_width(140.0);
+                                ui.set_width(168.0);
                                 ui.spacing_mut().interact_size.y = 20.0;
                                 ui.spacing_mut().item_spacing.y = 1.0;
                                 if ui
@@ -6148,6 +6187,19 @@ Right-click to inspect or remove individual changes",
                                     .clicked()
                                 {
                                     self.run_query(true);
+                                    ui.close();
+                                }
+                                ui.separator();
+                                if ui
+                                    .add(crate::icons::shortcut_menu_item(
+                                        "Select current",
+                                        true,
+                                        "A",
+                                    ))
+                                    .on_hover_text("Select the query Run current would execute")
+                                    .clicked()
+                                {
+                                    self.tabs[self.tab].select_statement = true;
                                     ui.close();
                                 }
                             });
@@ -19102,3 +19154,209 @@ mod sql_metadata_views;
 mod structure_ui_tests;
 #[path = "structure_widths.rs"]
 mod structure_widths;
+
+#[cfg(test)]
+mod editor_drag_scroll_tests {
+    use super::*;
+
+    struct Harness {
+        ctx: egui::Context,
+        app: Rustable,
+        time: f64,
+    }
+    impl Harness {
+        fn new(sql: String) -> Self {
+            let ctx = egui::Context::default();
+            let mut app = Rustable::with_preferences(&ctx, Preferences::default());
+            app.tabs[0].sql = sql;
+            let mut h = Self {
+                ctx,
+                app,
+                time: 0.0,
+            };
+            for _ in 0..3 {
+                h.frame(vec![]);
+            }
+            h
+        }
+        fn frame(&mut self, events: Vec<egui::Event>) -> egui::FullOutput {
+            self.time += 1.0 / 60.0;
+            let app = &mut self.app;
+            self.ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(900.0, 500.0),
+                    )),
+                    time: Some(self.time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.query_editor(ui));
+                },
+            )
+        }
+    }
+    fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    fn repaint_now(out: &egui::FullOutput) -> bool {
+        out.viewport_output
+            .values()
+            .any(|v| v.repaint_delay == std::time::Duration::ZERO)
+    }
+    fn selection_end(h: &Harness) -> usize {
+        h.app.tabs[0].cursor.end
+    }
+
+    #[test]
+    fn holding_a_drag_below_the_editor_keeps_scrolling_and_selecting() {
+        let sql: String = (0..300).map(|i| format!("SELECT {i};\n")).collect();
+        let mut h = Harness::new(sql);
+        let start = egui::pos2(120.0, 40.0);
+        h.frame(vec![egui::Event::PointerMoved(start), button(start, true)]);
+        let below = egui::pos2(120.0, 495.0);
+        h.frame(vec![egui::Event::PointerMoved(below)]);
+        let reached = selection_end(&h);
+        // No further pointer events: the selection keeps growing on its own.
+        for _ in 0..30 {
+            assert!(repaint_now(&h.frame(vec![])));
+        }
+        let held = selection_end(&h);
+        assert!(held > reached + 50, "{reached} -> {held}");
+
+        // Dragging above the editor scrolls back up.
+        let above = egui::pos2(120.0, 2.0);
+        h.frame(vec![egui::Event::PointerMoved(above)]);
+        for _ in 0..30 {
+            h.frame(vec![]);
+        }
+        assert!(selection_end(&h) < held, "{held} -> {}", selection_end(&h));
+
+        // Releasing stops scrolling and continuous repaints.
+        h.frame(vec![button(above, false)]);
+        let released = h.app.tabs[0].cursor.clone();
+        h.frame(vec![]);
+        let settled = h.frame(vec![]);
+        assert_eq!(h.app.tabs[0].cursor, released);
+        assert!(!repaint_now(&settled));
+    }
+
+    #[test]
+    fn dragging_inside_the_editor_does_not_autoscroll() {
+        let sql: String = (0..300).map(|i| format!("SELECT {i};\n")).collect();
+        let mut h = Harness::new(sql);
+        let start = egui::pos2(120.0, 40.0);
+        h.frame(vec![egui::Event::PointerMoved(start), button(start, true)]);
+        let inside = egui::pos2(120.0, 80.0);
+        h.frame(vec![egui::Event::PointerMoved(inside)]);
+        let selected = h.app.tabs[0].cursor.clone();
+        for _ in 0..10 {
+            h.frame(vec![]);
+        }
+        assert_eq!(h.app.tabs[0].cursor, selected);
+    }
+}
+
+#[cfg(test)]
+mod select_statement_tests {
+    use super::*;
+
+    fn frame(ctx: &egui::Context, app: &mut Rustable, events: Vec<egui::Event>) {
+        let _ = ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.query_editor(ui));
+            },
+        );
+    }
+    fn chord(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+    fn editor(sql: &str, caret: &str) -> (egui::Context, Rustable) {
+        let ctx = egui::Context::default();
+        let mut app = Rustable::with_preferences(&ctx, Preferences::default());
+        app.tabs[0].sql = sql.into();
+        for _ in 0..3 {
+            frame(&ctx, &mut app, vec![]);
+        }
+        // Place the caret by writing it into the focused editor's state.
+        let at = sql[..sql.find(caret).unwrap()].chars().count();
+        app.tabs[0].cursor = at..at;
+        let id = ctx.memory(|m| m.focused()).expect("editor focused");
+        let mut state = egui::TextEdit::load_state(&ctx, id).unwrap_or_default();
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::one(
+                egui::text::CCursor::new(at),
+            )));
+        state.store(&ctx, id);
+        frame(&ctx, &mut app, vec![]);
+        (ctx, app)
+    }
+    fn selected(app: &Rustable) -> String {
+        let tab = &app.tabs[0];
+        tab.sql
+            .chars()
+            .skip(tab.cursor.start)
+            .take(tab.cursor.len())
+            .collect()
+    }
+    const SELECT_CURRENT: egui::Modifiers = egui::Modifiers {
+        shift: true,
+        ..egui::Modifiers::COMMAND
+    };
+
+    #[test]
+    fn shortcut_selects_the_statement_run_current_would_execute() {
+        let sql = "SELECT '日本';\n\n  SELECT 2\n  FROM t;\nSELECT 3;";
+        let (ctx, mut app) = editor(sql, "FROM t");
+        frame(&ctx, &mut app, vec![chord(egui::Key::A, SELECT_CURRENT)]);
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(selected(&app), "SELECT 2\n  FROM t;");
+        // Repeating keeps the same statement rather than growing the selection.
+        frame(&ctx, &mut app, vec![chord(egui::Key::A, SELECT_CURRENT)]);
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(selected(&app), "SELECT 2\n  FROM t;");
+
+        let (ctx, mut app) = editor(sql, "';");
+        frame(&ctx, &mut app, vec![chord(egui::Key::A, SELECT_CURRENT)]);
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(selected(&app), "SELECT '日本';");
+    }
+
+    #[test]
+    fn select_all_and_menu_command_still_work() {
+        let sql = "SELECT 1;\nSELECT 2;";
+        let (ctx, mut app) = editor(sql, "2;");
+        frame(
+            &ctx,
+            &mut app,
+            vec![chord(egui::Key::A, egui::Modifiers::COMMAND)],
+        );
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(selected(&app), sql);
+
+        let (ctx, mut app) = editor(sql, "1;");
+        app.tabs[0].select_statement = true;
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![]);
+        assert_eq!(selected(&app), "SELECT 1;");
+    }
+}
