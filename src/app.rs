@@ -6166,7 +6166,7 @@ Right-click to inspect or remove individual changes",
                         egui::Popup::menu(&caret)
                             .frame(egui::Frame::popup(ui.style()).inner_margin(4.0))
                             .show(|ui| {
-                                ui.set_width(168.0);
+                                ui.set_width(140.0);
                                 ui.spacing_mut().interact_size.y = 20.0;
                                 ui.spacing_mut().item_spacing.y = 1.0;
                                 if ui
@@ -6187,19 +6187,6 @@ Right-click to inspect or remove individual changes",
                                     .clicked()
                                 {
                                     self.run_query(true);
-                                    ui.close();
-                                }
-                                ui.separator();
-                                if ui
-                                    .add(crate::icons::shortcut_menu_item(
-                                        "Select current",
-                                        true,
-                                        "A",
-                                    ))
-                                    .on_hover_text("Select the query Run current would execute")
-                                    .clicked()
-                                {
-                                    self.tabs[self.tab].select_statement = true;
                                     ui.close();
                                 }
                             });

@@ -84,6 +84,7 @@ pub static GROUPS: &[(&str, &[Item])] = &[
             item(Copy, "Copy", "c", false),
             item(Paste, "Paste", "v", false),
             item(SelectAll, "Select All", "a", false),
+            item(SelectStatement, "Select Current Query", "a", true),
         ],
     ),
     (
@@ -100,7 +101,6 @@ pub static GROUPS: &[(&str, &[Item])] = &[
             item(NewQuery, "New Query Tab", "t", false),
             item(RunCurrent, "Run Current", "\r", false),
             item(RunAll, "Run All", "\r", true),
-            item(SelectStatement, "Select Current Query", "a", true),
             item(Cancel, "Cancel Query", ".", false),
         ],
     ),
