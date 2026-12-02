@@ -339,6 +339,16 @@ and below the text row. Its default preserves upstream behavior. The inspector
 field editor opts into zero extra height; hover and focused carets use the same
 geometry. Text layout, selection and other editors are unchanged.
 
+### Modal editor hooks
+
+`egui::TextEdit::keep_focus_on_escape` sets the existing `EventFilter::escape`
+flag, so a focused editor keeps focus when Escape is pressed instead of the
+focus manager clearing it at the start of the pass. Disabled by default; the SQL
+editor enables it only while Vim key bindings are on. `TextEditUndoer` is
+re-exported from `egui::text_edit` so Vim commands can checkpoint and restore
+the editor's own history. Neither change alters layout or event handling for
+other editors.
+
 - `egui/src/style.rs` and `text_selection/visuals.rs`: opt-in
   `Selection::preserve_text_color` skips recoloring selected glyphs, retaining SQL
   syntax colors over the selection background. Disabled by default; Rustable

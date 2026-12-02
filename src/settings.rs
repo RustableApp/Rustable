@@ -20,7 +20,7 @@ impl Rustable {
         let width = (ctx.content_rect().width() - 64.0).clamp(280.0, 600.0);
         egui::Window::new("Settings").id(egui::Id::new((ctx.viewport_id(), "settings")))
             .open(&mut open).collapsible(false).resizable(false).default_width(width)
-            .default_pos(egui::pos2((ctx.content_rect().width()-width)/2.0, ((ctx.content_rect().height()-if width < 560.0 {560.0} else {450.0})/2.0).max(20.0)))
+            .default_pos(egui::pos2((ctx.content_rect().width()-width)/2.0, ((ctx.content_rect().height()-if width < 560.0 {660.0} else {550.0})/2.0).max(20.0)))
             .show(ctx, |ui| {
                 ui.set_width(width);
                 egui::Frame::new().inner_margin(16.0).show(ui, |ui| {
@@ -44,6 +44,23 @@ impl Rustable {
                     if self.prefs.appearance == Appearance::System { ui.label(RichText::new("Automatically follows your system appearance.").size(11.0).weak()); }
                     else { ui.label(RichText::new("Theme applies to every window.").size(11.0).weak()); }
                     ui.add_space(22.0);
+                    ui.label(RichText::new("Editor").size(15.0).strong());
+                    ui.add_space(10.0);
+                    egui::Frame::new().fill(ui.visuals().faint_bg_color).stroke(ui.visuals().widgets.noninteractive.bg_stroke).corner_radius(8).inner_margin(14.0).show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let available = ui.available_width();
+                        ui.horizontal(|ui| {
+                            let (rect, _) = ui.allocate_exact_size(egui::vec2(26.0,36.0),egui::Sense::hover());
+                            crate::icons::paint(ui.painter(),rect.center(),"code",19.0,ui.visuals().text_color());
+                            ui.allocate_ui_with_layout(egui::vec2((available-90.0).max(110.0), 36.0),egui::Layout::top_down(egui::Align::Min), |ui| {
+                                ui.set_width((available-90.0).max(110.0));
+                                ui.label(RichText::new("Vim key bindings").size(13.0).strong());
+                                ui.label(RichText::new("Modal editing in SQL query editors. Esc returns to Normal mode.").size(11.0).weak());
+                            });
+                            if settings_switch(ui, &mut self.prefs.vim_mode, "Vim key bindings").changed() { self.shared_preferences_dirty = true; }
+                        });
+                    });
+                    ui.add_space(22.0);
                     ui.label(RichText::new("Security").size(15.0).strong());
                     ui.add_space(10.0);
                     egui::Frame::new().fill(ui.visuals().faint_bg_color).stroke(ui.visuals().widgets.noninteractive.bg_stroke).corner_radius(8).inner_margin(14.0).show(ui, |ui| {
@@ -58,7 +75,7 @@ impl Rustable {
                                 ui.label(RichText::new("Authenticate before sending protected queries.").size(11.0).weak());
                             });
                             #[cfg(target_os = "macos")]
-                            if security_switch(ui, &mut self.prefs.touch_id).changed() { self.shared_preferences_dirty = true; }
+                            if settings_switch(ui, &mut self.prefs.touch_id, "Unlock Safe Mode with Touch ID").changed() { self.shared_preferences_dirty = true; }
                             #[cfg(not(target_os = "macos"))]
                             ui.weak("macOS");
                         });
@@ -189,19 +206,14 @@ fn theme_card(ui: &mut egui::Ui, choice: Appearance, selected: bool, width: f32)
 }
 
 #[cfg(target_os = "macos")]
-fn security_switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
+fn settings_switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
     let (rect, mut response) = ui.allocate_exact_size(egui::vec2(34.0, 20.0), egui::Sense::click());
     if response.clicked() {
         *on = !*on;
         response.mark_changed();
     }
     response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::WidgetType::Checkbox,
-            ui.is_enabled(),
-            *on,
-            "Unlock Safe Mode with Touch ID",
-        )
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *on, label)
     });
     let fill = if *on {
         ui.visuals().selection.bg_fill

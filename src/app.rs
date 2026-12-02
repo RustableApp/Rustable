@@ -185,6 +185,7 @@ struct Preferences {
     query_directory: Option<PathBuf>,
     appearance: Appearance,
     touch_id: bool,
+    vim_mode: bool,
     // Legacy sessions stored only SQL strings. Read them once during migration.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     queries: Vec<String>,
@@ -330,6 +331,7 @@ struct QueryTab {
     cursor: std::ops::Range<usize>,
     focus_editor: bool,
     search: crate::find::Search,
+    vim: crate::vim::Vim,
 }
 impl QueryTab {
     fn remove_pin(&mut self, index: usize) {
@@ -401,6 +403,7 @@ impl QueryTab {
             cursor: 0..0,
             focus_editor: true,
             search: Default::default(),
+            vim: Default::default(),
         }
     }
 }
@@ -974,6 +977,7 @@ impl Rustable {
         }
         child.prefs.appearance = self.prefs.appearance;
         child.prefs.touch_id = self.prefs.touch_id;
+        child.prefs.vim_mode = self.prefs.vim_mode;
         child.prefs.favorites = self.prefs.favorites.clone();
         child.prefs.query_directory = self.prefs.query_directory.clone();
         child.prefs.history = self.prefs.history.clone();
@@ -999,6 +1003,7 @@ impl Rustable {
         // exact edits, including removals, instead of append-only union semantics.
         self.prefs.appearance = child.prefs.appearance;
         self.prefs.touch_id = child.prefs.touch_id;
+        self.prefs.vim_mode = child.prefs.vim_mode;
         self.prefs.favorites = child.prefs.favorites.clone();
         self.prefs.query_directory = child.prefs.query_directory.clone();
         self.prefs.history = child.prefs.history.clone();
@@ -1028,6 +1033,7 @@ impl Rustable {
         let prefs = Preferences {
             appearance: self.prefs.appearance,
             touch_id: self.prefs.touch_id,
+            vim_mode: self.prefs.vim_mode,
             favorites: self.prefs.favorites.clone(),
             query_directory: self.prefs.query_directory.clone(),
             history: self.prefs.history.clone(),
@@ -3392,7 +3398,11 @@ impl Rustable {
                 || self.tabs[self.tab]
                     .result_grid_focus
                     .is_some_and(|id| ctx.memory(|m| m.has_focus(id)));
+            // In Vim insert and visual modes Escape belongs to the editor.
+            let vim_owns_escape =
+                self.prefs.vim_mode && self.tabs[self.tab].vim.mode != crate::vim::Mode::Normal;
             if !results_focused
+                && !vim_owns_escape
                 && self.tabs[self.tab].search.open
                 && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
             {
@@ -5773,6 +5783,39 @@ Right-click to inspect or remove individual changes",
                             if was_formatting && !tab.formatter.busy() {
                                 ui.ctx().request_repaint();
                             }
+                            let vim = self.prefs.vim_mode;
+                            if vim && ui.is_enabled() && ui.memory(|m| m.has_focus(editor_id)) {
+                                let outcome = tab.vim.drive(ui.ctx(), editor_id, &mut tab.sql);
+                                if outcome.changed {
+                                    tab.refresh_dirty();
+                                }
+                                if tab.vim.mode != crate::vim::Mode::Insert {
+                                    tab.completion.dismiss();
+                                }
+                                match outcome.search {
+                                    Some(crate::vim::Search::Open) => {
+                                        tab.search.open = true;
+                                        tab.search.focus = true;
+                                    }
+                                    Some(crate::vim::Search::Next) => {
+                                        tab.search.action = Some(crate::find::Action::Next);
+                                        ui.ctx().request_repaint();
+                                    }
+                                    Some(crate::vim::Search::Previous) => {
+                                        tab.search.action = Some(crate::find::Action::Previous);
+                                        ui.ctx().request_repaint();
+                                    }
+                                    None => {}
+                                }
+                            } else {
+                                tab.vim.idle();
+                            }
+                            let block_cursor = vim && tab.vim.mode != crate::vim::Mode::Insert;
+                            if block_cursor {
+                                let caret = &mut ui.visuals_mut().text_cursor;
+                                caret.stroke.color = Color32::TRANSPARENT;
+                                caret.blink = false;
+                            }
                             let accepted = if ui.is_enabled() {
                                 tab.completion.before(ui.ctx(), editor_id)
                             } else {
@@ -5804,7 +5847,11 @@ Right-click to inspect or remove individual changes",
                                 .vertical_align(egui::Align::Min)
                                 .desired_width(f32::INFINITY)
                                 .lock_focus(true)
+                                .keep_focus_on_escape(vim)
                                 .show(ui);
+                            if block_cursor && tab.vim.mode == crate::vim::Mode::Normal {
+                                crate::vim::paint_cursor(ui, &output);
+                            }
                             if tab.search.scroll {
                                 let rect = output
                                     .galley
@@ -5817,6 +5864,7 @@ Right-click to inspect or remove individual changes",
                                 tab.cursor = cursor.as_sorted_char_range();
                             }
                             let explicit_completion = output.response.has_focus()
+                                && !block_cursor
                                 && ui.input_mut(|i| {
                                     i.consume_key(egui::Modifiers::CTRL, egui::Key::Space)
                                 });
@@ -5969,8 +6017,30 @@ Right-click to inspect or remove individual changes",
         ui.add_space(4.0);
         let current = crate::editor::line_index(ui.ctx(), &self.tabs[self.tab].sql);
         let (line, column) = current.line_column(active_caret);
+        let vim_status = self.prefs.vim_mode.then(|| {
+            let vim = &self.tabs[self.tab].vim;
+            (vim.mode.label(), vim.pending())
+        });
         let cursor_status = |ui: &mut egui::Ui, status: &str| {
             ui.add_space((text_left - ui.cursor().left()).max(0.0));
+            if let Some((mode, pending)) = &vim_status {
+                let color = if *mode == "NORMAL" {
+                    ui.visuals().weak_text_color()
+                } else {
+                    ui.visuals().selection.stroke.color
+                };
+                ui.label(RichText::new(*mode).size(11.0).strong().color(color))
+                    .on_hover_text("Vim key bindings · turn off in Settings");
+                if !pending.is_empty() {
+                    ui.label(
+                        RichText::new(pending)
+                            .size(11.0)
+                            .monospace()
+                            .color(ui.visuals().text_color()),
+                    );
+                }
+                ui.add_space(6.0);
+            }
             ui.add(
                 egui::Label::new(
                     RichText::new(format!("Line {line}, column {column}"))
@@ -14718,6 +14788,165 @@ mod find_editor_tests {
             }],
         );
         assert_eq!(app.tabs[0].sql, "SELECT '日本', '日本';");
+    }
+}
+
+#[cfg(test)]
+mod vim_editor_tests {
+    use super::*;
+    use crate::vim::Mode;
+
+    fn frame(ctx: &egui::Context, app: &mut Rustable, events: Vec<egui::Event>) {
+        let _ = ctx.run(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.query_editor(ui));
+            },
+        );
+    }
+    fn text(s: &str) -> egui::Event {
+        egui::Event::Text(s.into())
+    }
+    fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }
+    }
+    fn escape() -> egui::Event {
+        key(egui::Key::Escape, egui::Modifiers::NONE)
+    }
+    fn editor(vim: bool, sql: &str) -> (egui::Context, Rustable) {
+        let ctx = egui::Context::default();
+        let mut app = Rustable::with_preferences(
+            &ctx,
+            Preferences {
+                vim_mode: vim,
+                ..Default::default()
+            },
+        );
+        app.tabs[0].sql = sql.into();
+        // Focus is requested on the first frame and its event filter applies after.
+        for _ in 0..3 {
+            frame(&ctx, &mut app, vec![]);
+        }
+        (ctx, app)
+    }
+    fn focused(ctx: &egui::Context) -> bool {
+        ctx.memory(|m| m.focused().is_some())
+    }
+
+    #[test]
+    fn normal_mode_commands_edit_the_query() {
+        let (ctx, mut app) = editor(true, "SELECT a FROM t");
+        app.tabs[0].saved_sql = Some(Arc::new("SELECT a FROM t".into()));
+        assert_eq!(app.tabs[0].vim.mode, Mode::Normal);
+        // egui places the caret after the text on focus; normal mode clamps it
+        // onto the last character, as Vim does.
+        assert_eq!(app.tabs[0].cursor, 14..14);
+        frame(&ctx, &mut app, vec![text("0w")]);
+        assert_eq!(app.tabs[0].cursor, 7..7);
+        frame(&ctx, &mut app, vec![text("d"), text("w")]);
+        assert_eq!(app.tabs[0].sql, "SELECT FROM t");
+        assert!(app.tabs[0].dirty);
+        frame(&ctx, &mut app, vec![text("u")]);
+        assert_eq!(app.tabs[0].sql, "SELECT a FROM t");
+        assert!(!app.tabs[0].dirty);
+        frame(
+            &ctx,
+            &mut app,
+            vec![key(egui::Key::R, egui::Modifiers::CTRL)],
+        );
+        assert_eq!(app.tabs[0].sql, "SELECT FROM t");
+        assert!(app.tabs[0].dirty);
+    }
+
+    #[test]
+    fn insert_mode_types_and_escape_keeps_focus() {
+        let (ctx, mut app) = editor(true, "SELECT 1");
+        frame(&ctx, &mut app, vec![text("A"), text(", 2")]);
+        assert_eq!(app.tabs[0].vim.mode, Mode::Insert);
+        assert_eq!(app.tabs[0].sql, "SELECT 1, 2");
+        frame(&ctx, &mut app, vec![escape()]);
+        assert_eq!(app.tabs[0].vim.mode, Mode::Normal);
+        assert!(focused(&ctx));
+        // Normal mode keeps working without clicking back into the editor.
+        frame(&ctx, &mut app, vec![text("0"), text("x")]);
+        assert_eq!(app.tabs[0].sql, "ELECT 1, 2");
+        // Undo restores the insert, matching Command+Z history.
+        frame(&ctx, &mut app, vec![text("u")]);
+        assert_eq!(app.tabs[0].sql, "SELECT 1, 2");
+    }
+
+    #[test]
+    fn next_match_moves_the_normal_mode_caret() {
+        let (ctx, mut app) = editor(true, "select a, b from t where b = 1");
+        app.tabs[0].search.needle = "b".into();
+        frame(&ctx, &mut app, vec![text("0n")]);
+        for _ in 0..3 {
+            frame(&ctx, &mut app, vec![]);
+        }
+        assert_eq!(app.tabs[0].vim.mode, Mode::Normal);
+        assert_eq!(app.tabs[0].cursor, 10..10);
+        frame(&ctx, &mut app, vec![text("x")]);
+        assert_eq!(app.tabs[0].sql, "select a,  from t where b = 1");
+    }
+
+    #[test]
+    fn same_frame_typing_is_applied_before_later_normal_keys() {
+        let (ctx, mut app) = editor(true, "ab");
+        frame(
+            &ctx,
+            &mut app,
+            vec![text("i"), text("x"), escape(), text("x")],
+        );
+        frame(&ctx, &mut app, vec![]);
+        // `ix<Esc>` inserts x, then normal-mode `x` deletes it again.
+        assert_eq!(app.tabs[0].sql, "ab");
+        assert_eq!(app.tabs[0].vim.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn command_shortcuts_and_plain_typing_without_vim() {
+        let (ctx, mut app) = editor(true, "select 1");
+        frame(
+            &ctx,
+            &mut app,
+            vec![key(egui::Key::Slash, egui::Modifiers::COMMAND)],
+        );
+        assert!(app.tabs[0].sql.starts_with("--"), "{}", app.tabs[0].sql);
+        frame(&ctx, &mut app, vec![text("/")]);
+        assert!(app.tabs[0].search.open);
+
+        // Insert-mode Escape leaves insert mode instead of closing the find bar.
+        frame(&ctx, &mut app, vec![]);
+        app.tabs[0].focus_editor = true;
+        frame(&ctx, &mut app, vec![]);
+        frame(&ctx, &mut app, vec![text("i")]);
+        // Global shortcuts run before the editor, as in the real frame.
+        let _ = ctx.run(
+            egui::RawInput {
+                events: vec![escape()],
+                ..Default::default()
+            },
+            |ctx| {
+                app.workspace_shortcuts(ctx);
+                egui::CentralPanel::default().show(ctx, |ui| app.query_editor(ui));
+            },
+        );
+        assert_eq!(app.tabs[0].vim.mode, Mode::Normal);
+        assert!(app.tabs[0].search.open);
+
+        let (ctx, mut app) = editor(false, "");
+        frame(&ctx, &mut app, vec![text("dw")]);
+        assert_eq!(app.tabs[0].sql, "dw");
+        assert_eq!(app.tabs[0].vim.mode, Mode::Normal);
     }
 }
 

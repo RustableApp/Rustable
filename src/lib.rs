@@ -170,6 +170,7 @@ mod ssh_prompt;
 mod ssh_tunnel;
 pub use ssh_prompt::helper as ssh_askpass_helper;
 mod updates;
+mod vim;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn application_icon() -> eframe::egui::IconData {

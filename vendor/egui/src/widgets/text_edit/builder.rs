@@ -351,6 +351,14 @@ impl<'t> TextEdit<'t> {
         self
     }
 
+    /// When `true`, Escape is delivered to the focused editor instead of
+    /// releasing keyboard focus. Modal editors use it to leave insert mode.
+    #[inline]
+    pub fn keep_focus_on_escape(mut self, keep: bool) -> Self {
+        self.event_filter.escape = keep;
+        self
+    }
+
     /// Extra caret height above and below its text row, in points (default 1.5).
     /// Set to zero for compact fields whose caret should match the row height.
     pub fn cursor_vertical_padding(mut self, padding: f32) -> Self {
