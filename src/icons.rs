@@ -208,6 +208,7 @@ pub fn button(ui: &mut egui::Ui, name: &str, size: egui::Vec2, selected: bool) -
         "circle-x" => "Discard changes",
         "eye" => "Preview changes",
         "list-upload" => "Save changes",
+        "pencil" => "Replace",
         _ => name,
     };
     response.widget_info(|| {

@@ -52,6 +52,7 @@ impl Rustable {
             (sql && idle && self.view == View::Query) || document_ready,
         );
         state.allow(RunAll, sql && idle && self.view == View::Query);
+        state.allow(SelectStatement, sql && self.view == View::Query);
         state.allow(
             Cancel,
             (sql && self.pending.is_some())
@@ -191,6 +192,7 @@ impl Rustable {
                     }
                 }
                 RunAll => self.run_query(true),
+                SelectStatement => self.tabs[self.tab].select_statement = true,
                 Cancel => {
                     if let Some(workspace) = &mut self.document_workspace {
                         workspace.native_cancel();

@@ -27,6 +27,7 @@ pub enum Command {
     RefreshCatalog,
     ReviewChanges,
     DiscardChanges,
+    SelectStatement,
 }
 impl Command {
     pub fn bit(self) -> u64 {
@@ -83,6 +84,7 @@ pub static GROUPS: &[(&str, &[Item])] = &[
             item(Copy, "Copy", "c", false),
             item(Paste, "Paste", "v", false),
             item(SelectAll, "Select All", "a", false),
+            item(SelectStatement, "Select Current Query", "a", true),
         ],
     ),
     (

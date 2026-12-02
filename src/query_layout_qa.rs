@@ -60,6 +60,8 @@ impl Rustable {
             native_count: u32,
             frame: usize,
             assist: bool,
+            /// Vim capture scene: `normal`, `visual` or `settings`.
+            vim: Option<String>,
             menu_capture: Option<egui::Pos2>,
             transaction: Option<db::TransactionState>,
             path: std::path::PathBuf,
@@ -87,6 +89,17 @@ impl Rustable {
                         pressed: self.frame == 1,
                         modifiers: egui::Modifiers::NONE,
                     });
+                }
+                if let Some(scene) = &self.vim
+                    && self.frame == 3
+                {
+                    // Move to line 2; leave `2d` pending in normal mode.
+                    let keys = if scene == "visual" {
+                        "ggjwv3e"
+                    } else {
+                        "ggjw2d"
+                    };
+                    input.events.push(egui::Event::Text(keys.into()));
                 }
                 if self.assist {
                     match self.frame {
@@ -151,7 +164,7 @@ impl Rustable {
                             || std::env::var_os("RUSTABLE_PROTECTION_CAPTURE").is_some()
                         {
                             20
-                        } else if self.assist {
+                        } else if self.assist || self.vim.is_some() {
                             8
                         } else {
                             3
@@ -350,14 +363,36 @@ impl Rustable {
                     });
                 }
                 app.prepare_protection_preview();
+                let vim = std::env::var("RUSTABLE_VIM_CAPTURE").ok();
+                if let Some(scene) = &vim {
+                    app.prefs.vim_mode = true;
+                    app.settings_open = scene == "settings";
+                }
+                if let Ok(scene) = std::env::var("RUSTABLE_FIND_CAPTURE") {
+                    let search = &mut app.tabs[0].search;
+                    search.open = true;
+                    search.focus = true;
+                    search.needle = if scene == "empty" {
+                        String::new()
+                    } else {
+                        "customers".into()
+                    };
+                    search.replacement_visible = scene == "replace";
+                }
                 Ok(Box::new(Preview {
                     app,
                     interactive: std::env::var_os("RUSTABLE_CLICK_INTERACTIVE").is_some(),
                     native_count: 0,
                     frame: 0,
                     assist,
+                    vim,
                     menu_capture: std::env::var_os("RUSTABLE_CONTEXT_CAPTURE")
                         .map(|_| egui::pos2(width * 0.5, 20.0))
+                        .or_else(|| {
+                            // Run options chevron in the editor footer (1280 wide, 1 result).
+                            std::env::var_os("RUSTABLE_RUN_MENU_CAPTURE")
+                                .map(|_| egui::pos2(width - 11.0, 322.0))
+                        })
                         .or_else(|| {
                             std::env::var_os("RUSTABLE_QUERY_MENU_CAPTURE").map(|_| {
                                 if width < 720.0 {

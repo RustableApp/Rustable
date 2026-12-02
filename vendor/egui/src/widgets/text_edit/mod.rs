@@ -5,5 +5,5 @@ mod text_buffer;
 
 pub use {
     crate::text_selection::TextCursorState, builder::TextEdit, output::TextEditOutput,
-    state::TextEditState, text_buffer::TextBuffer,
+    state::TextEditState, state::TextEditUndoer, text_buffer::TextBuffer,
 };

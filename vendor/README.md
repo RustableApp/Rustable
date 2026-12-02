@@ -339,6 +339,29 @@ and below the text row. Its default preserves upstream behavior. The inspector
 field editor opts into zero extra height; hover and focused carets use the same
 geometry. Text layout, selection and other editors are unchanged.
 
+### Modal editor hooks
+
+`egui::TextEdit::keep_focus_on_escape` sets the existing `EventFilter::escape`
+flag, so a focused editor keeps focus when Escape is pressed instead of the
+focus manager clearing it at the start of the pass. Disabled by default; the SQL
+editor enables it only while Vim key bindings are on. `TextEditUndoer` is
+re-exported from `egui::text_edit` so Vim commands can checkpoint and restore
+the editor's own history. Neither change alters layout or event handling for
+other editors.
+
+### Drag-selection edge scrolling
+
+Upstream scrolls to the caret only on frames where the selection changes, and
+schedules no frames while the pointer is held still, so a drag selection could
+not extend past the visible part of a multiline editor inside a `ScrollArea`.
+While a multiline `TextEdit` is being dragged with the pointer above or below its
+clip rect, it now scrolls the enclosing area by 240–3000 points per second
+(proportional to the overshoot, using `stable_dt`) and requests a repaint. The
+selection then follows the pointer on each frame. Nothing runs when the pointer is
+inside the clip rect or the button is released, so idle repaint is unchanged.
+Outside a scroll area the delta has no target; repaints continue only while that
+drag is held outside the widget.
+
 - `egui/src/style.rs` and `text_selection/visuals.rs`: opt-in
   `Selection::preserve_text_color` skips recoloring selected glyphs, retaining SQL
   syntax colors over the selection background. Disabled by default; Rustable
