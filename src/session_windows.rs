@@ -543,12 +543,20 @@ impl eframe::App for SessionWindows {
                         } else {
                             let target = Box::new(self.root.new_window(child_ctx, request));
                             #[allow(unused_mut)]
-                            if let Some(mut previous) = window.app.replace(target) {
-                                #[cfg(unix)]
-                                previous.pause_matrix(false);
-                                window.parked.insert(window.active_slot, previous);
+                            match window.app.replace(target) {
+                                // The first pick from a blank-database connection switches
+                                // databases; the temporary connection is not kept open.
+                                Some(previous) if previous.replaced_on_database_pick() => {
+                                    self.root.archive_window(*previous);
+                                }
+                                Some(mut previous) => {
+                                    #[cfg(unix)]
+                                    previous.pause_matrix(false);
+                                    window.parked.insert(window.active_slot, previous);
+                                    window.active_slot = window.parked.len();
+                                }
+                                None => window.active_slot = window.parked.len(),
                             }
-                            window.active_slot = window.parked.len();
                         }
                     }
                     {

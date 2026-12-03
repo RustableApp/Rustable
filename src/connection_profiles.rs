@@ -262,7 +262,6 @@ impl ConnectionKind {
             }
             Self::Postgres(config) => {
                 required(&config.host, "Database host")?;
-                required(&config.database, "Database name")?;
                 required(&config.user, "Database user")?;
                 if config.port == 0 {
                     return Err("Database port must be between 1 and 65535.".into());

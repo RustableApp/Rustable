@@ -850,6 +850,10 @@ impl Rustable {
     ) {
         self.document_workspace = Some(workspace);
     }
+    /// A blank-database connection is replaced, not kept, when a database is picked.
+    pub(crate) fn replaced_on_database_pick(&self) -> bool {
+        self.navigator.temporary && !self.close_blocked()
+    }
     pub(crate) fn close_blocked(&self) -> bool {
         self.close_work_blocked() || self.has_pending_edits()
     }
@@ -2155,7 +2159,11 @@ impl Rustable {
                     }
                     self.status = "Connected".into();
                     self.connections = false;
-                    if let Some(object) = self.objects.first() {
+                    if std::mem::take(&mut self.navigator.pick_on_connect) {
+                        // No database was chosen in the profile: ask first.
+                        self.navigator.temporary = true;
+                        self.open_navigator(true);
+                    } else if let Some(object) = self.objects.first() {
                         self.open_table(object.name.clone());
                     }
                     if std::mem::take(&mut self.show_recovered_on_connect) {

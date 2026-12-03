@@ -115,12 +115,26 @@ impl Default for PostgresConfig {
         }
     }
 }
+/// Maintenance database used when a PostgreSQL profile leaves Database
+/// empty. The database picker opens after connecting so the user can choose.
+pub const POSTGRES_DEFAULT_DATABASE: &str = "postgres";
 impl PostgresConfig {
     pub fn label(&self) -> String {
         format!(
             "{}@{}:{}/{}",
-            self.user, self.host, self.port, self.database
+            self.user,
+            self.host,
+            self.port,
+            self.connect_database()
         )
+    }
+    /// The database to open: the configured one, or the maintenance database.
+    pub fn connect_database(&self) -> &str {
+        if self.database.trim().is_empty() {
+            POSTGRES_DEFAULT_DATABASE
+        } else {
+            &self.database
+        }
     }
 }
 
@@ -136,6 +150,20 @@ mod tests {
         assert_eq!(config.tls, PostgresTlsMode::VerifyFull);
         assert_eq!(config.label(), "postgres@localhost:5432/postgres");
         assert!(!config.label().contains(&config.password));
+    }
+    #[test]
+    fn blank_postgres_database_opens_the_maintenance_database() {
+        let config = PostgresConfig {
+            database: "  ".into(),
+            ..Default::default()
+        };
+        assert_eq!(config.connect_database(), POSTGRES_DEFAULT_DATABASE);
+        assert!(config.label().ends_with("/postgres"));
+        let named = PostgresConfig {
+            database: "app".into(),
+            ..Default::default()
+        };
+        assert_eq!(named.connect_database(), "app");
     }
 }
 

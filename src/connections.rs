@@ -561,6 +561,20 @@ fn form_text(
     password: bool,
     field: Option<ProbeField>,
 ) -> bool {
+    form_text_hint(ui, label, text, password, field, "")
+}
+
+/// Database fields that may stay empty explain what happens instead.
+const PICK_DATABASE_HINT: &str = "Optional · leave empty to choose after connecting";
+
+fn form_text_hint(
+    ui: &mut egui::Ui,
+    label: &str,
+    text: &mut String,
+    password: bool,
+    field: Option<ProbeField>,
+    hint: &str,
+) -> bool {
     let mut changed = false;
     status_row(ui, label, field, |ui| {
         let field = egui::Frame::new()
@@ -574,6 +588,7 @@ fn form_text(
                     TextEdit::singleline(text)
                         .desired_width(ui.available_width())
                         .password(password)
+                        .hint_text(hint)
                         .frame(false)
                         .margin(egui::Margin::ZERO),
                 )
@@ -1438,6 +1453,7 @@ impl Rustable {
                     let form_height = (ui.available_height() - 86.0).max(120.0);
                     let form = egui::ScrollArea::vertical().id_salt("connection-form").max_height(form_height).auto_shrink([false, true]).show(ui, |ui| {
                         let single_store = matches!(draft.connection, ConnectionKind::SingleStore(_));
+                        let native_postgres = matches!(draft.connection, ConnectionKind::Postgres(_));
                         let title = format!("{} Connection", draft.connection.engine_name());
                         ui.horizontal(|ui| {
                             let engine = crate::connector_catalog::Connector::for_connection(&draft.connection);
@@ -1667,7 +1683,7 @@ impl Rustable {
                                 ui.weak(if single_store { "Experimental · SQL and read-only table browsing. Safe mode permits known read-only functions; use a read-only database account for server enforcement." } else { "Experimental · SQL, browsing, exports, CSV import and reviewed table editing available." });
                                 form_text(ui, "Host", &mut config.host, false, Some(ProbeField::Host));
                                 ports_valid &= form_port(ui, &mut config.port, ProbeField::Port, self.connection_manager.generation);
-                                form_text(ui, "Database", &mut config.database, false, Some(ProbeField::Database));
+                                form_text_hint(ui, "Database", &mut config.database, false, Some(ProbeField::Database), PICK_DATABASE_HINT);
                                 form_text(ui, "User", &mut config.user, false, Some(ProbeField::User));
                                 if form_text(ui, "Password", &mut self.connection_manager.password, true, Some(ProbeField::Password)) { self.connection_manager.password_revision = self.connection_manager.password_revision.wrapping_add(1); }
                                 status_row(ui, "TLS", Some(ProbeField::Tls), |ui| {
@@ -1700,7 +1716,7 @@ impl Rustable {
                                     form_text(ui, "Host", &mut config.host, false, Some(ProbeField::Host));
                                     ports_valid &= form_port(ui, &mut config.port, ProbeField::Port, self.connection_manager.generation);
                                 }
-                                form_text(ui, "Database", &mut config.database, false, Some(ProbeField::Database));
+                                form_text_hint(ui, "Database", &mut config.database, false, Some(ProbeField::Database), if native_postgres { PICK_DATABASE_HINT } else { "" });
                                 form_text(ui, "User", &mut config.user, false, Some(ProbeField::User));
                                 if form_text(ui, "Password", &mut self.connection_manager.password, true, Some(ProbeField::Password)) { self.connection_manager.password_revision = self.connection_manager.password_revision.wrapping_add(1); }
                                 form_section(ui, "Security");

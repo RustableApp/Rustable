@@ -35,6 +35,10 @@ pub(super) struct Navigator {
     focus: bool,
     databases_only: bool,
     requested: bool,
+    /// The window opened without a database; show the picker once connected.
+    pub(crate) pick_on_connect: bool,
+    /// Connected only to list databases; the first pick replaces this workspace.
+    pub(crate) temporary: bool,
 }
 impl Navigator {
     pub fn new(command: Option<&Command>) -> Self {
@@ -46,6 +50,13 @@ impl Navigator {
                 }
                 Some(Command::OpenMysql(config)) => Some(ServerConfig::Mysql(config.clone())),
                 _ => None,
+            },
+            pick_on_connect: match command {
+                Some(Command::OpenPostgres(config)) => config.database.trim().is_empty(),
+                Some(Command::OpenMysql(config) | Command::OpenSingleStore(config)) => {
+                    config.database.trim().is_empty()
+                }
+                _ => false,
             },
             ..Default::default()
         }
@@ -84,10 +95,17 @@ impl Rustable {
         } else {
             self.connected_database.as_deref()
         };
-        if current == Some(&name) || self.navigator.config.is_none() {
+        if current == Some(&name) {
+            // Choosing the database already open keeps this workspace.
+            self.navigator.temporary = false;
+            return;
+        }
+        if self.navigator.config.is_none() {
             return;
         }
         if current.is_none() && matches!(self.navigator.config, Some(ServerConfig::Mysql(_))) {
+            // MySQL selects the schema on this connection; nothing is replaced.
+            self.navigator.temporary = false;
             self.dispatch(Command::SelectSchema(name), Pending::Export);
         } else if let Some(config) = self.navigator.config.clone() {
             self.window_requests
@@ -814,5 +832,47 @@ mod mysql_navigation_tests {
         assert_eq!(next.password, config.password);
         assert_eq!(next.root_certificate, config.root_certificate);
         assert_eq!(next.tls, config.tls);
+    }
+
+    #[test]
+    fn blank_database_requests_the_picker_after_connecting() {
+        let blank = crate::connection::PostgresConfig {
+            database: String::new(),
+            ..Default::default()
+        };
+        assert!(Navigator::new(Some(&Command::OpenPostgres(blank))).pick_on_connect);
+        let named = crate::connection::PostgresConfig::default();
+        assert!(!Navigator::new(Some(&Command::OpenPostgres(named))).pick_on_connect);
+        let mysql = crate::connection::MysqlConfig {
+            database: String::new(),
+            ..Default::default()
+        };
+        assert!(Navigator::new(Some(&Command::OpenMysql(mysql))).pick_on_connect);
+    }
+
+    #[test]
+    fn first_pick_after_blank_postgres_connect_replaces_the_workspace() {
+        let ctx = egui::Context::default();
+        let mut app = Rustable::with_launcher_preferences(&ctx, Preferences::default());
+        let blank = crate::connection::PostgresConfig {
+            database: String::new(),
+            ..Default::default()
+        };
+        app.navigator = Navigator::new(Some(&Command::OpenPostgres(blank)));
+        app.connected_database = Some("postgres".into());
+        app.navigator.temporary = true;
+        assert!(app.replaced_on_database_pick());
+        app.open_database_workspace("app".into());
+        let request = app.take_window_requests().pop().unwrap();
+        let crate::session_windows::WindowConnection::Postgres(config) = request.connection else {
+            panic!("wrong driver");
+        };
+        assert_eq!(config.database, "app");
+        // The window archives this workspace instead of parking it.
+        assert!(app.replaced_on_database_pick());
+        // Keeping the maintenance database makes it an ordinary workspace.
+        app.open_database_workspace("postgres".into());
+        assert!(app.take_window_requests().is_empty());
+        assert!(!app.replaced_on_database_pick());
     }
 }

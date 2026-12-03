@@ -1108,7 +1108,7 @@ fn handle(
             dialect,
             engine,
             label,
-            database: Some(config.database.clone()),
+            database: Some(config.connect_database().to_owned()),
             objects,
             schemas,
         });

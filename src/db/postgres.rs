@@ -580,7 +580,7 @@ pub(crate) fn async_client_config(
         .ssl_mode(config.tls.ssl_mode())
         .host(&config.host)
         .port(forwarded_port.unwrap_or(config.port))
-        .dbname(&config.database)
+        .dbname(config.connect_database())
         .user(&config.user)
         .password(&config.password)
         .application_name("Rustable")
