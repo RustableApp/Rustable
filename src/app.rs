@@ -81,6 +81,8 @@ mod result_share;
 mod row_copy;
 #[path = "row_selection.rs"]
 mod row_selection;
+#[path = "transpose.rs"]
+mod transpose;
 use crate::db::{self, Browse, Column, Command, Grid, Object, Payload, Worker};
 use crate::db::{Change, ChangePlan, Value};
 use eframe::egui::{self, Color32, RichText, Stroke, TextEdit};
@@ -641,6 +643,7 @@ pub struct Rustable {
     error: Option<String>,
     selected: Option<usize>,
     row_selection: row_selection::RowSelection,
+    transposed: Option<transpose::Transposed>,
     saved_selection: Option<(String, Vec<(String, Value)>)>,
     selected_column: Option<usize>,
     structure_search: String,
@@ -1745,6 +1748,7 @@ impl Rustable {
             error: None,
             selected: None,
             row_selection: Default::default(),
+            transposed: None,
             saved_selection: None,
             selected_column: None,
             structure_search: String::new(),
@@ -6709,6 +6713,9 @@ Right-click to inspect or remove individual changes",
             {
                 grid_focus.request_focus();
             }
+        }
+        if self.transposed_grid_body(ui, &grid, &grid_focus) {
+            return;
         }
         let stored = self.view == View::Query && grid.is_stored();
         let row_offset = if stored {
