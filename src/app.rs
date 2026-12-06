@@ -10961,6 +10961,7 @@ fn arrow_button(ui: &mut egui::Ui, descending: bool, label: &str) -> egui::Respo
 mod interaction_tests {
     include!("connection_activity_benchmark.rs");
     include!("grid_selection_benchmark.rs");
+    include!("transpose_benchmark.rs");
     use super::*;
     fn key(key: egui::Key) -> egui::Event {
         egui::Event::Key {
