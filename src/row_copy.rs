@@ -86,7 +86,7 @@ pub(super) fn format_rows<'a>(
     Ok(output)
 }
 
-fn check_size(size: usize) -> Result<(), String> {
+pub(super) fn check_size(size: usize) -> Result<(), String> {
     if size > 32 * 1024 * 1024 {
         Err("Selection exceeds the 32 MiB clipboard limit. Export the data instead.".into())
     } else {

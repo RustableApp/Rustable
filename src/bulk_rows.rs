@@ -1323,6 +1323,21 @@ mod tests {
             Some(0),
             "click-away staging restores vertical arrows"
         );
+        // Comparing rows is a menu action: Tab keeps moving the cell cursor
+        // with several rows selected.
+        app.row_selection.rows.extend([0, 1]);
+        let column = app.row_selection.cell_column;
+        app.row_selection.cell_column = 0;
+        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &ctx, vec![key(egui::Key::Tab, false)]);
+        assert!(app.transposed.is_none(), "Tab never opens the comparison");
+        assert_eq!(
+            app.row_selection.cell_column, 1,
+            "Tab moves the cell cursor"
+        );
+        app.row_selection.cell_column = column;
+        app.row_selection.rows.clear();
+        app.row_selection.rows.insert(0);
         frame(&mut app, &ctx, vec![key(egui::Key::ArrowLeft, false)]);
         assert_eq!(app.row_selection.cell_column, 0);
         frame(&mut app, &ctx, vec![key(egui::Key::ArrowRight, false)]);

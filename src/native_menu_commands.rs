@@ -28,6 +28,7 @@ pub enum Command {
     ReviewChanges,
     DiscardChanges,
     SelectStatement,
+    CompareRows,
 }
 impl Command {
     pub fn bit(self) -> u64 {
@@ -93,6 +94,7 @@ pub static GROUPS: &[(&str, &[Item])] = &[
             item(Sidebar, "Show Sidebar", "", false),
             item(QueryEditor, "Query Editor", "", false),
             item(Navigator, "Navigate to Table…", "p", false),
+            item(CompareRows, "Compare Selected Rows", "", false),
         ],
     ),
     (
