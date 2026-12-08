@@ -51,8 +51,8 @@ fn transposed_view_frame_benchmark() {
     }];
     app.row_selection.rows.extend(0..SELECTED);
     frame(&mut app, vec![], false);
-    let (mut normal, mut transposed, mut scrolled, mut enter, mut idle) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut normal, mut transposed, mut scrolled, mut enter, mut idle, mut selected) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for iteration in 0..180 {
         let measured = iteration >= 20;
         let ms = frame(&mut app, vec![], false);
@@ -71,6 +71,12 @@ fn transposed_view_frame_benchmark() {
         if measured { scrolled.push(ms); }
         let ms = frame(&mut app, vec![], iteration == 100);
         if measured { idle.push(ms); }
+        // Fields and a cell range selected, as after a drag; painted every frame.
+        app.select_transposed(&(0..40).collect::<Vec<_>>(), Some((2, 9)));
+        for _ in 0..2 {
+            let ms = frame(&mut app, vec![], false);
+            if measured { selected.push(ms); }
+        }
         app.toggle_transpose();
         assert!(app.transposed.is_none());
         frame(&mut app, vec![], false);
@@ -81,6 +87,7 @@ fn transposed_view_frame_benchmark() {
         ("transposed-steady", transposed),
         ("transposed-scroll", scrolled),
         ("transposed-after-idle", idle),
+        ("transposed-selected", selected),
     ] {
         samples.sort_by(f64::total_cmp);
         crate::ui_benchmark::report(&format!("grid/transposed/{name}"), &samples);

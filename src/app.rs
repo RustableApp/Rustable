@@ -6751,6 +6751,7 @@ Right-click to inspect or remove individual changes",
             })
             .collect();
         let menu_can_insert = self.can_insert();
+        let can_compare_rows = self.can_compare_rows();
         #[cfg(not(target_arch = "wasm32"))]
         let menu_can_import = self.supports_csv_import() && self.pending.is_none();
         let selected_deleted = self.selected_rows_deleted();
@@ -7313,6 +7314,10 @@ Right-click to inspect or remove individual changes",
                                         }
                                         let writable = editable && !deleting && !edit_columns.as_slice().get(column).is_some_and(|c| c.generated) && !matches!(value, Value::Blob(_));
                                         if ui.button("Quick Look Editor").clicked() { menu_action = Some(("inspect", column, index)); ui.close(); }
+                                        if ui.add_enabled(can_compare_rows, egui::Button::new("Compare Selected Rows"))
+                                            .on_hover_text("Show the selected rows side by side, one column per row")
+                                            .on_disabled_hover_text("Select two or more loaded rows to compare them")
+                                            .clicked() { menu_action = Some(("compare", column, index)); ui.close(); }
                                         let json_typed = edit_columns.get(column).is_some_and(|c| crate::json_editor::is_json_type(&c.data_type));
                                         if json_typed || matches!(value, Value::Text(text) if crate::json_editor::looks_like_json(text)) {
                                             let label = if writable && matches!(value, Value::Text(_) | Value::Null) { "Edit JSON…" } else { "View JSON…" };
@@ -7553,6 +7558,10 @@ Right-click to inspect or remove individual changes",
         if let Some((action, column, index)) = menu_action {
             match action {
                 "refresh" => self.refresh_current_view(),
+                "compare" => {
+                    self.toggle_transpose();
+                    grid_focus.request_focus();
+                }
                 "json" => self.open_json_editor(index, column),
                 "date" => self.open_date_picker(index, column),
                 "add" => self.add_insert(),

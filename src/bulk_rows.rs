@@ -145,17 +145,6 @@ impl Rustable {
                 },
             )
         });
-        // Tab flips multiple selected rows into a column-per-row view; with one
-        // row selected it keeps moving the cell cursor.
-        if self.row_selection.rows.len() > 1
-            && response.ctx.input_mut(|input| {
-                input.consume_key(egui::Modifiers::NONE, egui::Key::Tab)
-            })
-        {
-            self.toggle_transpose();
-            response.ctx.request_repaint();
-            return;
-        }
         let grid = self.grid();
         let loaded = grid.rows.len();
         let count = loaded + pending_rows;
@@ -1334,14 +1323,19 @@ mod tests {
             Some(0),
             "click-away staging restores vertical arrows"
         );
-        // Tab with several rows selected transposes the grid; Tab again restores it.
+        // Comparing rows is a menu action: Tab keeps moving the cell cursor
+        // with several rows selected.
         app.row_selection.rows.extend([0, 1]);
+        let column = app.row_selection.cell_column;
+        app.row_selection.cell_column = 0;
         frame(&mut app, &ctx, vec![]);
         frame(&mut app, &ctx, vec![key(egui::Key::Tab, false)]);
-        assert!(app.transposed.is_some(), "Tab transposes multiple rows");
-        frame(&mut app, &ctx, vec![]);
-        frame(&mut app, &ctx, vec![key(egui::Key::Tab, false)]);
-        assert!(app.transposed.is_none(), "Tab restores the normal grid");
+        assert!(app.transposed.is_none(), "Tab never opens the comparison");
+        assert_eq!(
+            app.row_selection.cell_column, 1,
+            "Tab moves the cell cursor"
+        );
+        app.row_selection.cell_column = column;
         app.row_selection.rows.clear();
         app.row_selection.rows.insert(0);
         frame(&mut app, &ctx, vec![key(egui::Key::ArrowLeft, false)]);

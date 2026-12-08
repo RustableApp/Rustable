@@ -63,6 +63,8 @@ impl Rustable {
             /// Vim capture scene: `normal`, `visual` or `settings`.
             vim: Option<String>,
             menu_capture: Option<egui::Pos2>,
+            /// Right-click at `menu_capture` instead of a primary click.
+            secondary: bool,
             transaction: Option<db::TransactionState>,
             path: std::path::PathBuf,
             saved: Option<std::sync::mpsc::Receiver<()>>,
@@ -81,7 +83,39 @@ impl Rustable {
                 if self.menu_capture.is_some() {
                     input.time = Some(self.frame as f64 / 60.0);
                 }
-                if let Some(pos) = self.menu_capture.filter(|_| matches!(self.frame, 1 | 2)) {
+                if let Some(pos) = self
+                    .menu_capture
+                    .filter(|_| self.secondary && self.frame == 4)
+                {
+                    // Hold the pointer still over the target, then click without
+                    // native pointer moves interleaving between press and release.
+                    input.events.retain(|event| {
+                        !matches!(
+                            event,
+                            egui::Event::PointerMoved(_) | egui::Event::PointerGone
+                        )
+                    });
+                    input.events.push(egui::Event::PointerMoved(pos));
+                    for pressed in [true, false] {
+                        input.events.push(egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Secondary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        });
+                    }
+                } else if self.secondary {
+                    if let Some(pos) = self.menu_capture.filter(|_| self.frame > 4) {
+                        input.events.retain(|event| {
+                            !matches!(
+                                event,
+                                egui::Event::PointerMoved(_) | egui::Event::PointerGone
+                            )
+                        });
+                        input.events.push(egui::Event::PointerMoved(pos));
+                    }
+                } else if let Some(pos) = self.menu_capture.filter(|_| matches!(self.frame, 1 | 2))
+                {
                     input.events.push(egui::Event::PointerMoved(pos));
                     input.events.push(egui::Event::PointerButton {
                         pos,
@@ -144,6 +178,15 @@ impl Rustable {
                         std::fs::write(path, data).expect("write native query screenshot");
                         let _ = tx.send(());
                     });
+                }
+                // The first frames settle result selection; select the
+                // comparison scene's rows again before its right-click.
+                if self.frame == 3
+                    && self.app.transposed.is_none()
+                    && std::env::var_os("RUSTABLE_TRANSPOSE_CAPTURE").is_some()
+                {
+                    self.app.row_selection.rows = [3, 4, 6].into_iter().collect();
+                    self.app.row_selection.focused = Some(3);
                 }
                 if let Some(transaction) = self.transaction {
                     self.app.toolbar_with_transaction(ctx, transaction);
@@ -286,6 +329,59 @@ impl Rustable {
                     }
                     app.tabs[0].result_view = ResultView::Message;
                 }
+                if let Ok(scene) = std::env::var("RUSTABLE_TRANSPOSE_CAPTURE") {
+                    // `grid` shows the selection in the normal grid; anything else transposes it.
+                    let columns = [
+                        "id",
+                        "address",
+                        "available",
+                        "reward",
+                        "unbonding",
+                        "delegated",
+                        "lastSeen",
+                        "lastUpdated",
+                        "label",
+                    ];
+                    let grid = Arc::new(Grid {
+                        columns: columns.iter().map(|name| (*name).into()).collect(),
+                        rows: (1..=8i64)
+                            .map(|id| {
+                                vec![
+                                    Value::Integer(id),
+                                    Value::Text(format!(
+                                        "cosmos1{:x}haf884wkyl5n8nxgqh7v3j9yq2wq0d4f6mzu",
+                                        id * 977_331
+                                    )),
+                                    Value::Integer(id * 1_250),
+                                    Value::Real(id as f64 * 0.75),
+                                    Value::Integer(0),
+                                    Value::Integer(if id % 2 == 0 { 42_000 } else { 0 }),
+                                    Value::Text(format!("2019-12-{:02} 18:01:51", 20 + id)),
+                                    Value::Text(format!("2022-06-05 17:39:06.{:03}", 720 + id)),
+                                    if id == 4 {
+                                        Value::Text("Validator".into())
+                                    } else {
+                                        Value::Null
+                                    },
+                                ]
+                            })
+                            .collect(),
+                        ..Default::default()
+                    });
+                    app.tabs[0].results = vec![grid.clone()];
+                    app.tabs[0].grid = grid;
+                    app.tabs[0].result_view = ResultView::Data;
+                    app.row_selection.rows.extend([3, 4, 6]);
+                    app.selected = Some(3);
+                    if scene != "grid" {
+                        app.toggle_transpose();
+                    }
+                    if scene == "rows" {
+                        app.select_transposed(&[1, 2], None);
+                    } else if scene == "cells" {
+                        app.select_transposed(&[5, 6, 7], Some((0, 1)));
+                    }
+                }
                 if std::env::var_os("RUSTABLE_SCHEMA_CAPTURE").is_some() {
                     app.prefs.sidebar_hidden = false;
                     app.objects = ["customers", "orders", "events"]
@@ -386,8 +482,17 @@ impl Rustable {
                     frame: 0,
                     assist,
                     vim,
-                    menu_capture: std::env::var_os("RUSTABLE_CONTEXT_CAPTURE")
-                        .map(|_| egui::pos2(width * 0.5, 20.0))
+                    secondary: std::env::var_os("RUSTABLE_SECONDARY_CLICK").is_some(),
+                    menu_capture: std::env::var("RUSTABLE_SECONDARY_CLICK")
+                        .ok()
+                        .and_then(|pos| {
+                            let (x, y) = pos.split_once(',')?;
+                            Some(egui::pos2(x.parse().ok()?, y.parse().ok()?))
+                        })
+                        .or_else(|| {
+                            std::env::var_os("RUSTABLE_CONTEXT_CAPTURE")
+                                .map(|_| egui::pos2(width * 0.5, 20.0))
+                        })
                         .or_else(|| {
                             // Run options chevron in the editor footer (1280 wide, 1 result).
                             std::env::var_os("RUSTABLE_RUN_MENU_CAPTURE")

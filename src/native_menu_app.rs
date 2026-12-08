@@ -97,8 +97,12 @@ impl Rustable {
             sql && idle
                 && (!self.changes.is_empty() || self.edit.is_some() || self.add_column.is_some()),
         );
+        state.allow(CompareRows, sql && self.can_compare_rows());
         if !self.prefs.sidebar_hidden {
             state.checked |= Sidebar.bit();
+        }
+        if self.transposed.is_some() {
+            state.checked |= CompareRows.bit();
         }
         state
     }
@@ -193,6 +197,7 @@ impl Rustable {
                 }
                 RunAll => self.run_query(true),
                 SelectStatement => self.tabs[self.tab].select_statement = true,
+                CompareRows => self.toggle_transpose(),
                 Cancel => {
                     if let Some(workspace) = &mut self.document_workspace {
                         workspace.native_cancel();
