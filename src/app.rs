@@ -5896,6 +5896,10 @@ Right-click to inspect or remove individual changes",
                                 .lock_focus(true)
                                 .keep_focus_on_escape(vim)
                                 .show(ui);
+                            if vim && ui.is_enabled() && ui.memory(|m| m.has_focus(editor_id)) {
+                                tab.vim.sync(ui.ctx(), editor_id, &mut output, &tab.sql);
+                            }
+                            let block_cursor = vim && tab.vim.mode != crate::vim::Mode::Insert;
                             if block_cursor && tab.vim.mode == crate::vim::Mode::Normal {
                                 crate::vim::paint_cursor(ui, &output);
                             }
@@ -14994,6 +14998,129 @@ mod vim_editor_tests {
         frame(&ctx, &mut app, vec![text("dw")]);
         assert_eq!(app.tabs[0].sql, "dw");
         assert_eq!(app.tabs[0].vim.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn select_all_and_command_history_work_outside_insert_mode() {
+        let sql = "SELECT '日本';\nSELECT 2;\n";
+        let char_len = sql.chars().count();
+        let (ctx, mut app) = editor(true, sql);
+        // Cancel pending normal-mode input and enter VISUAL on the same frame,
+        // keeping the trailing newline selected.
+        frame(&ctx, &mut app, vec![text("2d")]);
+        assert_eq!(app.tabs[0].vim.pending(), "2d");
+        frame(
+            &ctx,
+            &mut app,
+            vec![key(egui::Key::A, egui::Modifiers::COMMAND)],
+        );
+        assert_eq!(app.tabs[0].vim.mode, Mode::Visual);
+        assert_eq!(app.tabs[0].vim.pending(), "");
+        assert_eq!(app.tabs[0].cursor, 0..char_len);
+
+        // Escape exits the Cmd+A selection rather than closing an open find bar.
+        app.tabs[0].search.open = true;
+        let _ = ctx.run(
+            egui::RawInput {
+                events: vec![escape()],
+                ..Default::default()
+            },
+            |ctx| {
+                app.workspace_shortcuts(ctx);
+                egui::CentralPanel::default().show(ctx, |ui| app.query_editor(ui));
+            },
+        );
+        assert_eq!(app.tabs[0].vim.mode, Mode::Normal);
+        assert!(app.tabs[0].search.open);
+
+        // From VISUAL LINE on a single line, Cmd+A expands to the full buffer,
+        // and Vim `d` deletes everything (including the trailing newline).
+        frame(&ctx, &mut app, vec![text("ggV")]);
+        assert_eq!(app.tabs[0].vim.mode, Mode::VisualLine);
+        frame(
+            &ctx,
+            &mut app,
+            vec![key(egui::Key::A, egui::Modifiers::COMMAND)],
+        );
+        assert_eq!(app.tabs[0].vim.mode, Mode::Visual);
+        assert_eq!(app.tabs[0].cursor, 0..char_len);
+        frame(&ctx, &mut app, vec![text("d")]);
+        assert_eq!(app.tabs[0].sql, "");
+        assert_eq!(app.tabs[0].vim.mode, Mode::Normal);
+
+        // Native menu / Command+Z and Shift+Command+Z work in Normal mode too.
+        frame(
+            &ctx,
+            &mut app,
+            vec![key(egui::Key::Z, egui::Modifiers::COMMAND)],
+        );
+        assert_eq!(app.tabs[0].sql, sql);
+        assert_eq!(app.tabs[0].vim.mode, Mode::Normal);
+        frame(
+            &ctx,
+            &mut app,
+            vec![key(
+                egui::Key::Z,
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+            )],
+        );
+        assert_eq!(app.tabs[0].sql, "");
+        frame(&ctx, &mut app, vec![text("u")]);
+        assert_eq!(app.tabs[0].sql, sql);
+
+        // Cmd+A followed by Paste replaces the entire query and returns to NORMAL
+        // on the same frame; Insert-mode Cmd+A stays in INSERT mode.
+        frame(
+            &ctx,
+            &mut app,
+            vec![
+                key(egui::Key::A, egui::Modifiers::COMMAND),
+                egui::Event::Paste("SELECT 3".into()),
+            ],
+        );
+        assert_eq!(app.tabs[0].sql, "SELECT 3");
+        assert_eq!(app.tabs[0].vim.mode, Mode::Normal);
+        assert_eq!(app.tabs[0].cursor, 7..7);
+
+        frame(
+            &ctx,
+            &mut app,
+            vec![text("i"), key(egui::Key::A, egui::Modifiers::COMMAND)],
+        );
+        assert_eq!(app.tabs[0].vim.mode, Mode::Insert);
+        assert_eq!(app.tabs[0].cursor, 0..8);
+        frame(&ctx, &mut app, vec![text("SELECT 4")]);
+        assert_eq!(app.tabs[0].sql, "SELECT 4");
+
+        // First interaction after idle enters VISUAL cleanly and settles at idle
+        // without requesting perpetual repaints.
+        frame(&ctx, &mut app, vec![escape()]);
+        let _ = ctx.run(
+            egui::RawInput {
+                time: Some(30.0),
+                events: vec![key(egui::Key::A, egui::Modifiers::COMMAND)],
+                ..Default::default()
+            },
+            |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.query_editor(ui));
+            },
+        );
+        assert_eq!(app.tabs[0].vim.mode, Mode::Visual);
+        assert_eq!(app.tabs[0].cursor, 0..8);
+        let mut delay = std::time::Duration::ZERO;
+        for step in 1..=3 {
+            let settled = ctx.run(
+                egui::RawInput {
+                    time: Some(30.0 + step as f64 * 0.1),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.query_editor(ui));
+                },
+            );
+            delay = settled.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        }
+        assert_eq!(delay, std::time::Duration::MAX);
     }
 }
 

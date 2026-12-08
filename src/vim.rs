@@ -53,6 +53,7 @@ pub enum Key {
     Up,
     Down,
     Redo,
+    SelectAll,
 }
 
 /// Search request for the editor's find bar.
@@ -277,6 +278,20 @@ impl Vim {
             }
             return;
         }
+        if key == Key::SelectAll {
+            self.pending.clear();
+            self.column = None;
+            if buf.text.is_empty() {
+                self.mode = Mode::Normal;
+                buf.anchor = 0;
+                buf.cursor = 0;
+            } else {
+                self.mode = Mode::Visual;
+                buf.anchor = 0;
+                buf.cursor = prev(buf.text, buf.text.len());
+            }
+            return;
+        }
         self.pending.push(key);
         match parse(&self.pending, self.mode.visual()) {
             Step::Incomplete => {}
@@ -300,7 +315,7 @@ impl Vim {
         match cmd {
             Cmd::Move(motion) => {
                 if let Some((target, _)) = self.motion(buf, motion, count, false) {
-                    buf.cursor = target;
+                    buf.cursor = clamp(buf.text, target);
                 }
                 if motion == Motion::LineEnd {
                     self.column = Some(usize::MAX);
@@ -415,8 +430,8 @@ impl Vim {
         if self.mode == Mode::Normal {
             buf.cursor = clamp(buf.text, buf.cursor);
         } else if self.mode.visual() {
-            buf.cursor = clamp(buf.text, buf.cursor);
-            buf.anchor = clamp(buf.text, buf.anchor.min(buf.text.len()));
+            buf.cursor = floor_boundary(buf.text, buf.cursor);
+            buf.anchor = floor_boundary(buf.text, buf.anchor);
         }
     }
 
@@ -859,28 +874,9 @@ impl Vim {
         let primary_byte = byte_index(text, primary);
         let mut buf = Buffer::new(text, primary_byte, &mut history);
         if reconcile {
-            let secondary = byte_index(buf.text, secondary);
-            let forward_cursor = |buf: &Buffer| {
-                if primary_byte > secondary {
-                    prev(buf.text, primary_byte)
-                } else {
-                    primary_byte
-                }
-            };
-            if self.collapse_selection > 0 {
-                self.collapse_selection = 0;
-                self.mode = Mode::Normal;
-                buf.cursor = secondary.min(primary_byte);
-            } else if primary != secondary {
-                if !self.mode.visual() {
-                    self.mode = Mode::Visual;
-                }
-                buf.anchor = secondary;
-                buf.cursor = forward_cursor(&buf);
-            } else if self.mode.visual() {
-                self.mode = Mode::Normal;
-            }
-            buf.cursor = clamp(buf.text, buf.cursor);
+            let (anchor, cursor) = self.reconcile_external(buf.text, secondary, primary);
+            buf.anchor = anchor;
+            buf.cursor = cursor;
         } else if self.mode.visual() {
             buf.anchor = byte_index(buf.text, self.visual.0);
             buf.cursor = byte_index(buf.text, self.visual.1);
@@ -951,7 +947,89 @@ impl Vim {
             ));
         }
         state.set_undoer(undoer);
-        let range = if self.mode.visual() {
+        let range = self.shown_range(text, anchor, cursor);
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(range.0),
+                egui::text::CCursor::new(range.1),
+            )));
+        state.store(ctx, id);
+        self.shown = (self.mode != Mode::Insert).then_some(range);
+        ctx.input_mut(|i| i.events = keep);
+        out
+    }
+
+    /// Reconcile Vim mode and selection when `TextEdit` changed the cursor or
+    /// text directly (such as `Command+V`, `Command+Z`, or pointer selection)
+    /// so the mode badge and block cursor update on the same frame.
+    pub fn sync(
+        &mut self,
+        ctx: &egui::Context,
+        id: egui::Id,
+        output: &mut egui::text_edit::TextEditOutput,
+        text: &str,
+    ) {
+        if self.mode == Mode::Insert {
+            return;
+        }
+        let selection = output
+            .cursor_range
+            .map(|r| (r.secondary.index, r.primary.index));
+        let Some((secondary, primary)) = selection else {
+            return;
+        };
+        if selection == self.shown && !output.response.changed() {
+            return;
+        }
+        let (anchor, cursor) = self.reconcile_external(text, secondary, primary);
+        let range = self.shown_range(text, anchor, cursor);
+        let ccursor = egui::text::CCursorRange::two(
+            egui::text::CCursor::new(range.0),
+            egui::text::CCursor::new(range.1),
+        );
+        if output.cursor_range != Some(ccursor) {
+            output.cursor_range = Some(ccursor);
+            output.state.cursor.set_char_range(Some(ccursor));
+            output.state.clone().store(ctx, id);
+        }
+        self.shown = Some(range);
+    }
+
+    fn reconcile_external(
+        &mut self,
+        text: &str,
+        secondary: usize,
+        primary: usize,
+    ) -> (usize, usize) {
+        self.pending.clear();
+        let secondary_byte = byte_index(text, secondary);
+        let primary_byte = byte_index(text, primary);
+        if self.collapse_selection > 0 {
+            self.collapse_selection = 0;
+            self.mode = Mode::Normal;
+            let cursor = clamp(text, secondary_byte.min(primary_byte));
+            (cursor, cursor)
+        } else if primary != secondary {
+            self.mode = Mode::Visual;
+            let cursor = if primary_byte > secondary_byte {
+                prev(text, primary_byte)
+            } else {
+                primary_byte
+            };
+            (secondary_byte, cursor)
+        } else {
+            if self.mode.visual() {
+                self.mode = Mode::Normal;
+            }
+            let cursor = clamp(text, primary_byte);
+            (cursor, cursor)
+        }
+    }
+
+    fn shown_range(&mut self, text: &str, anchor: usize, cursor: usize) -> (usize, usize) {
+        let cursor_char = char_index(text, cursor);
+        if self.mode.visual() {
             let anchor_char = char_index(text, anchor);
             self.visual = (anchor_char, cursor_char);
             let (a, b) = sorted(anchor, cursor);
@@ -968,17 +1046,7 @@ impl Vim {
             }
         } else {
             (cursor_char, cursor_char)
-        };
-        state
-            .cursor
-            .set_char_range(Some(egui::text::CCursorRange::two(
-                egui::text::CCursor::new(range.0),
-                egui::text::CCursor::new(range.1),
-            )));
-        state.store(ctx, id);
-        self.shown = (self.mode != Mode::Insert).then_some(range);
-        ctx.input_mut(|i| i.events = keep);
-        out
+        }
     }
 
     fn wants(&self, event: &egui::Event) -> bool {
@@ -1009,7 +1077,10 @@ enum Mapping {
 
 fn normal_key(key: egui::Key, modifiers: egui::Modifiers) -> Mapping {
     use egui::Key as K;
-    if modifiers.alt || modifiers.mac_cmd {
+    if key == K::A && modifiers.command && !modifiers.shift && !modifiers.alt {
+        return Mapping::Key(Key::SelectAll);
+    }
+    if modifiers.alt || modifiers.mac_cmd || (modifiers.command && !modifiers.ctrl) {
         return Mapping::Pass;
     }
     if modifiers.ctrl {
@@ -1038,7 +1109,7 @@ fn is_escape(event: &egui::Event) -> bool {
     matches!(
         event,
         egui::Event::Key { key: egui::Key::Escape, pressed: true, modifiers, .. }
-            if !modifiers.alt && !modifiers.mac_cmd && !modifiers.ctrl
+            if !modifiers.alt && !modifiers.mac_cmd && !modifiers.ctrl && !modifiers.command
     ) || matches!(
         event,
         egui::Event::Key { key: egui::Key::OpenBracket, pressed: true, modifiers, .. }
@@ -2023,5 +2094,50 @@ mod tests {
             s.keys(keys);
             assert!(s.cursor <= s.text.len(), "{keys}");
         }
+        let mut s = session("|");
+        let mut buf = Buffer::new(&mut s.text, s.cursor, &mut s.history);
+        s.vim.key(&mut buf, Key::SelectAll);
+        assert_eq!(s.vim.mode, Mode::Normal);
+        assert_eq!((buf.anchor, buf.cursor), (0, 0));
+    }
+
+    #[test]
+    fn normal_key_maps_select_all_and_passes_command_shortcuts() {
+        use egui::{Key as K, Modifiers as M};
+        // Native macOS menu synthesis (`Modifiers::COMMAND`), hardware macOS
+        // `⌘A`, and Windows/Linux `Ctrl+A` all map to `Key::SelectAll`.
+        assert!(matches!(
+            normal_key(K::A, M::COMMAND),
+            Mapping::Key(Key::SelectAll)
+        ));
+        assert!(matches!(
+            normal_key(K::A, M::MAC_CMD | M::COMMAND),
+            Mapping::Key(Key::SelectAll)
+        ));
+        assert!(matches!(
+            normal_key(K::A, M::CTRL | M::COMMAND),
+            Mapping::Key(Key::SelectAll)
+        ));
+        // macOS physical `Ctrl+A` (`command: false`) and `Cmd+Shift+A` still pass through.
+        assert!(matches!(normal_key(K::A, M::CTRL), Mapping::Pass));
+        assert!(matches!(
+            normal_key(K::A, M::COMMAND | M::SHIFT),
+            Mapping::Pass
+        ));
+        // Native macOS menu `Undo` / `Redo` (`Modifiers::COMMAND`) pass through,
+        // while `Ctrl+R` and `Ctrl+[` remain Vim Redo and Escape on every OS.
+        assert!(matches!(normal_key(K::Z, M::COMMAND), Mapping::Pass));
+        assert!(matches!(
+            normal_key(K::Z, M::COMMAND | M::SHIFT),
+            Mapping::Pass
+        ));
+        assert!(matches!(
+            normal_key(K::R, M::CTRL | M::COMMAND),
+            Mapping::Key(Key::Redo)
+        ));
+        assert!(matches!(
+            normal_key(K::OpenBracket, M::CTRL | M::COMMAND),
+            Mapping::Key(Key::Escape)
+        ));
     }
 }
