@@ -529,6 +529,24 @@ mod tests {
         }]
     }
     #[test]
+    fn rtl_tree_shows_joined_labels_but_copies_original_json() {
+        let ctx = egui::Context::default();
+        let source: Arc<str> = Arc::from(r#"{"نام":"سلام 👩‍💻"}"#);
+        let mut inspector = prepared(source.clone());
+        frame(&ctx, &mut inspector, &source, vec![]);
+        let output = frame(&ctx, &mut inspector, &source, vec![]);
+        let label = crate::bidi_text::display(r#""نام""#);
+        let field = find_text(&output.shapes, &label).expect("joined field");
+        frame(&ctx, &mut inspector, &source, click(field));
+        let output = frame(&ctx, &mut inspector, &source, vec![]);
+        let copy = find_text(&output.shapes, "Copy value").unwrap();
+        let output = frame(&ctx, &mut inspector, &source, click(copy));
+        assert!(output.platform_output.commands.iter().any(|command|
+            matches!(command, egui::OutputCommand::CopyText(text) if text == r#""سلام 👩‍💻""#)));
+        assert_eq!(inspector.path.as_ref().unwrap().as_ref().unwrap(), "/نام");
+    }
+
+    #[test]
     fn tree_selection_keyboard_and_copy_preserve_exact_value() {
         let ctx = egui::Context::default();
         crate::fonts::install(&ctx);

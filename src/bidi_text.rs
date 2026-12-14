@@ -6,7 +6,8 @@ use eframe::egui::{self, FontId};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
-use unicode_bidi::BidiInfo;
+use unicode_bidi::{Direction, Level, ParagraphBidiInfo, get_base_direction};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// Returns `text` in the order, and with the letter forms, it should be drawn in.
 pub(crate) fn display(text: &str) -> Cow<'_, str> {
@@ -18,7 +19,7 @@ pub(crate) fn display(text: &str) -> Cow<'_, str> {
         if index > 0 {
             shown.push('\n');
         }
-        reorder_into(&shape(line), &mut shown);
+        reorder_into(&shape(line), None, &mut shown);
     }
     Cow::Owned(shown)
 }
@@ -32,21 +33,27 @@ pub(crate) fn fit<'a>(ui: &egui::Ui, text: &'a str, font: &FontId, max_width: f3
             Some((line, _)) => (line, true),
             None => (text, false),
         };
-        let whole = display(line);
-        if !more && width(&whole) <= max_width {
-            return whole.into_owned();
-        }
-        let shortened = |end: usize| {
-            let cut = format!("{}…", line[..end].trim_end());
+        let shortened = |part: &str| {
+            let cut = format!("{}…", part.trim_end());
             display(&cut).into_owned()
         };
-        shortened(longest_prefix(line, |end| {
-            width(&shortened(end)) <= max_width
-        }))
+        let end = fitting_prefix(line, max_width, font, |part| {
+            if !more && part.len() == line.len() {
+                width(&display(part))
+            } else {
+                width(&shortened(part))
+            }
+        });
+        if !more && end == line.len() {
+            display(line).into_owned()
+        } else {
+            shortened(&line[..end])
+        }
     })
 }
 
-/// [`display`] with line breaks chosen before reordering, so lines read downwards.
+/// Choose line breaks in logical order. Keep the base direction even on
+/// continuation lines containing only Latin letters, numbers or punctuation.
 pub(crate) fn wrap<'a>(
     ui: &egui::Ui,
     text: &'a str,
@@ -54,49 +61,62 @@ pub(crate) fn wrap<'a>(
     max_width: f32,
 ) -> Cow<'a, str> {
     cached(ui, text, font, max_width, true, |width| {
-        let mut lines = Vec::new();
-        for paragraph in text.split('\n') {
-            // Every wrapped line keeps the direction of its whole paragraph.
-            let rtl = BidiInfo::new(paragraph, None)
-                .paragraphs
-                .first()
-                .is_some_and(|p| p.level.is_rtl());
-            let mark = if rtl { "\u{200F}" } else { "" };
-            let drawn = |line: &str| display(&format!("{mark}{}", line.trim_end())).into_owned();
-            let fits = |line: &str| width(&drawn(line)) <= max_width;
-            let mut line = String::new();
-            for mut word in paragraph.split_inclusive(' ') {
-                if !line.is_empty() && !fits(&format!("{line}{word}")) {
-                    lines.push(drawn(&line));
-                    line.clear();
-                }
-                // A word wider than a whole line is split between letters.
-                while line.is_empty() && !fits(word) {
-                    let mut end = longest_prefix(word, |end| fits(&word[..end]));
-                    if end == 0 {
-                        end = word.chars().next().map_or(word.len(), char::len_utf8);
-                    }
-                    lines.push(drawn(&word[..end]));
-                    word = &word[end..];
-                }
-                line.push_str(word);
+        let mut output = String::with_capacity(text.len());
+        for (index, paragraph) in text.split('\n').enumerate() {
+            if index != 0 {
+                output.push('\n');
             }
-            lines.push(drawn(&line));
+            let level = match get_base_direction(paragraph) {
+                Direction::Rtl => Level::rtl(),
+                _ => Level::ltr(),
+            };
+            let draw = |part: &str| {
+                let mut line = String::new();
+                reorder_into(&shape(part.trim_end()), Some(level), &mut line);
+                line
+            };
+            let mut rest = paragraph;
+            while !rest.is_empty() {
+                let end = fitting_prefix(rest, max_width, font, |part| width(&draw(part)));
+                let split = if end == 0 {
+                    // An indivisible cluster can be wider than the viewport.
+                    rest.graphemes(true).next().unwrap().len()
+                } else if end == rest.len() {
+                    end
+                } else {
+                    rest[..end].rfind(' ').map_or(end, |space| space + 1)
+                };
+                output.push_str(&draw(&rest[..split]));
+                rest = &rest[split..];
+                if !rest.is_empty() {
+                    output.push('\n');
+                }
+            }
         }
-        lines.join("\n")
+        output
     })
 }
 
-/// End of the longest prefix accepted by `fits`, never separating a mark.
-fn longest_prefix(text: &str, fits: impl Fn(usize) -> bool) -> usize {
-    let ends: Vec<usize> = text
-        .char_indices()
-        .filter(|&(_, c)| !is_mark(c))
-        .map(|(start, _)| start)
-        .chain([text.len()])
-        .collect();
-    let count = ends.partition_point(|&end| fits(end));
-    ends[..count].last().copied().unwrap_or(0)
+/// Probe roughly one line, then double until we bracket the break. Never
+/// segment or lay out the whole remaining suffix for each line of a long word.
+fn fitting_prefix(text: &str, width: f32, font: &FontId, measure: impl Fn(&str) -> f32) -> usize {
+    let mut clusters = text.grapheme_indices(true);
+    let mut ends = Vec::new();
+    let mut count = (width / (font.size * 0.5)).clamp(1.0, 128.0) as usize;
+    loop {
+        let start = ends.len();
+        ends.extend(clusters.by_ref().take(count).map(|(i, g)| i + g.len()));
+        let Some(&end) = ends.last() else { return 0 };
+        if measure(&text[..end]) > width {
+            let good =
+                ends[start..ends.len() - 1].partition_point(|&i| measure(&text[..i]) <= width);
+            return ends[..start + good].last().copied().unwrap_or(0);
+        }
+        if end == text.len() {
+            return end;
+        }
+        count = ends.len();
+    }
 }
 
 /// Results for the last two frames, so scrolled-away text is forgotten.
@@ -120,7 +140,19 @@ fn cached<'a>(
     }
     let ctx = ui.ctx();
     let scale = ctx.pixels_per_point().to_bits();
-    let key = egui::util::hash((text, font, max_width.to_bits(), scale, wrapped));
+    // Fallback fonts are installed asynchronously. Key on the active faces,
+    // not just the requested family and size, so cached breaks get remeasured.
+    let faces = ui.fonts(|fonts| {
+        let defs = fonts.definitions();
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        for name in defs.families.get(&font.family).into_iter().flatten() {
+            if let Some(face) = defs.font_data.get(name) {
+                std::ptr::hash(Arc::as_ptr(face), &mut hasher);
+            }
+        }
+        std::hash::Hasher::finish(&hasher)
+    });
+    let key = egui::util::hash((text, font, faces, max_width.to_bits(), scale, wrapped));
     let pass = ctx.cumulative_pass_nr();
     let id = egui::Id::new("bidi-text-cache");
     let hit = ctx.data_mut(|data| {
@@ -291,36 +323,32 @@ fn mirrored(c: char) -> char {
     }
 }
 
-/// Appends one line in left-to-right drawing order (UAX #9 rules L1–L4).
-fn reorder_into(line: &str, shown: &mut String) {
-    let info = BidiInfo::new(line, None);
-    let Some(paragraph) = info.paragraphs.first() else {
+/// Apply bidi reordering to extended grapheme clusters. A joined emoji,
+/// a flag or a letter with combining marks must travel as one unit.
+fn reorder_into(line: &str, base: Option<Level>, shown: &mut String) {
+    if line.is_empty() {
         return;
-    };
-    let levels = info.reordered_levels_per_char(paragraph, paragraph.range.clone());
-    // A letter and its marks move together, so marks still follow their letter.
-    let mut clusters: Vec<(u8, usize, usize)> = Vec::new();
-    for ((start, c), level) in line.char_indices().zip(levels) {
-        match clusters.last_mut() {
-            Some(cluster) if is_mark(c) => cluster.2 = start + c.len_utf8(),
-            _ => clusters.push((level.number(), start, start + c.len_utf8())),
-        }
     }
-    let highest = clusters.iter().map(|c| c.0).max().unwrap_or(0);
-    for level in (1..=highest).rev() {
-        for run in clusters.chunk_by_mut(|a, b| (a.0 >= level) == (b.0 >= level)) {
-            if run[0].0 >= level {
-                run.reverse();
+    let info = ParagraphBidiInfo::new(line, base);
+    let levels = info.reordered_levels(0..line.len());
+    let (cluster_levels, clusters): (Vec<_>, Vec<_>) = line
+        .grapheme_indices(true)
+        .map(|(i, cluster)| (levels[i], cluster))
+        .unzip();
+    for i in ParagraphBidiInfo::reorder_visual(&cluster_levels) {
+        let cluster = clusters[i];
+        for (offset, c) in cluster.char_indices() {
+            // Arabic joining controls have already been applied. A ZWJ
+            // inside an emoji sequence is part of the displayed cluster.
+            let internal_joiner = c == '\u{200D}' && offset + c.len_utf8() < cluster.len();
+            if internal_joiner || !is_control(c) {
+                shown.push(if cluster_levels[i].is_rtl() {
+                    mirrored(c)
+                } else {
+                    c
+                });
             }
         }
-    }
-    for (level, start, end) in clusters {
-        shown.extend(
-            line[start..end]
-                .chars()
-                .filter(|&c| !is_control(c))
-                .map(|c| if level % 2 == 1 { mirrored(c) } else { c }),
-        );
     }
 }
 
@@ -543,6 +571,72 @@ mod tests {
             );
             assert!(lines.iter().all(|line| width(line) <= 90.0), "{lines:?}");
         });
+    }
+
+    #[test]
+    fn emoji_and_marks_are_indivisible_during_reordering_and_line_breaks() {
+        for cluster in ["👩‍💻", "👨‍👩‍👧‍👦", "👍🏿", "🇵🇰", "بَ"]
+        {
+            let mixed = format!("سلام {cluster}");
+            let expected = display(cluster);
+            assert!(display(&mixed).starts_with(expected.as_ref()));
+            with_ui(|ui, font, _| {
+                let shown = wrap(ui, &mixed, font, 1.0);
+                assert!(shown.lines().any(|s| s == expected.as_ref()), "{shown:?}");
+            });
+        }
+    }
+
+    #[test]
+    fn wrapped_numbers_keep_paragraph_direction_without_synthetic_marks() {
+        with_ui(|ui, font, _| {
+            let shown = wrap(ui, "مرحبا 123456789", font, 45.0);
+            assert!(!shown.contains('\u{200f}'));
+            assert!(shown.replace('\n', "").ends_with("123456789"));
+        });
+    }
+
+    #[test]
+    fn long_words_only_measure_prefixes_near_the_visible_break() {
+        let text = "ب".repeat(4096);
+        let mut rest = text.as_str();
+        let measured = std::cell::Cell::new(0);
+        while !rest.is_empty() {
+            let end = fitting_prefix(rest, 320., &FontId::monospace(13.), |s| {
+                measured.set(measured.get() + s.len());
+                s.chars().count() as f32 * 8.0
+            });
+            assert_eq!(end, rest.len().min(80));
+            rest = &rest[end..];
+        }
+        assert!(measured.get() < 10 * text.len());
+    }
+
+    #[test]
+    fn cached_breaks_expire_when_the_active_font_changes() {
+        let ctx = egui::Context::default();
+        let calls = std::cell::Cell::new(0);
+        let frame = || {
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let _ = cached(ui, "سلام", &FontId::monospace(13.), 70., false, |_| {
+                        calls.set(calls.get() + 1);
+                        "result".to_owned()
+                    });
+                });
+            });
+        };
+        frame();
+        frame();
+        assert_eq!(calls.get(), 1);
+        let mut defs = egui::FontDefinitions::default();
+        defs.families
+            .get_mut(&egui::FontFamily::Monospace)
+            .unwrap()
+            .reverse();
+        ctx.set_fonts(defs);
+        frame();
+        assert_eq!(calls.get(), 2);
     }
 
     /// Screenful of Urdu cells: first frame (shape and shorten), then repeats.

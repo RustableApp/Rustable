@@ -4741,8 +4741,7 @@ Right-click to inspect or remove individual changes",
                                         if self.edit.as_ref().is_some_and(|e| e.inspector && e.table == edit_table.as_str() && e.column == *name && e.row == *row) {
                                             finish |= inline_value(ui, &mut self.edit);
                                         } else if writable {
-                                            // Render the real input before focus, using the same ID as
-                                            // the retained draft so the first click places the caret.
+                                            // The idle field and the retained editor share a focus ID.
                                             let mut draft = Some(CellEdit { bulk_rows: Vec::new(), bulk_changed: false, undo_initialized: false, insert_id: None, advance: 0, table: edit_table.clone(), row: row.clone(), original_value: original_value.clone(), column: name.clone(), text: if matches!(value, Value::Null) { String::new() } else { db::display(value) }, kind: match value { Value::Null => 0, Value::Integer(_) => 1, Value::Real(_) => 2, _ => 3 }, focus: false, inspector: true });
                                             let id = cell_edit_id(ui, draft.as_ref().unwrap());
                                             inline_value(ui, &mut draft);
@@ -10786,13 +10785,43 @@ fn inline_value(ui: &mut egui::Ui, edit: &mut Option<CellEdit>) -> bool {
     };
     let id = cell_edit_id(ui, draft);
     if !draft.undo_initialized {
+        // A reordered preview can have fewer glyphs than source characters.
+        // Keep it out of TextEdit's hit testing, selection and undo history.
+        let preview =
+            draft.inspector && !draft.focus && crate::bidi_text::needs_display_order(&draft.text);
+        if preview && !ui.memory(|m| m.has_focus(id)) {
+            let font = egui::TextStyle::Monospace.resolve(ui.style());
+            let width = ui.available_width();
+            let shown = crate::bidi_text::fit(ui, &draft.text, &font, width);
+            let color = ui
+                .visuals()
+                .override_text_color
+                .unwrap_or_else(|| ui.visuals().widgets.inactive.text_color());
+            let galley =
+                ui.fonts_mut(|fonts| fonts.layout_no_wrap(shown.into_owned(), font, color));
+            let (_, rect) = ui.allocate_space(egui::vec2(width, galley.size().y));
+            let response = ui
+                .interact(rect, id, egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::Text);
+            ui.painter_at(rect).galley(rect.min, galley, color);
+            if response.clicked() {
+                response.request_focus();
+                let key = egui::Id::new((ui.ctx().viewport_id(), "active-cell-editor"));
+                ui.ctx().data_mut(|data| data.insert_temp(key, id));
+                ui.ctx().request_repaint();
+            }
+            return false;
+        }
         draft.undo_initialized = true;
-        // Each cell editing session starts its own typing history.
+        // The first click opens the logical buffer at the end. All subsequent
+        // clicks use its real glyph positions, including after a ligature.
         let mut state = egui::text_edit::TextEditState::default();
-        let cursor = egui::text::CCursorRange::two(
-            egui::text::CCursor::new(0),
-            egui::text::CCursor::new(draft.text.chars().count()),
-        );
+        let end = egui::text::CCursor::new(draft.text.chars().count());
+        let cursor = if preview {
+            egui::text::CCursorRange::one(end)
+        } else {
+            egui::text::CCursorRange::two(egui::text::CCursor::new(0), end)
+        };
         state.cursor.set_char_range(Some(cursor));
         let mut undoer = state.undoer();
         undoer.add_undo(&(cursor, draft.text.clone()));
@@ -10817,27 +10846,8 @@ fn inline_value(ui: &mut egui::Ui, edit: &mut Option<CellEdit>) -> bool {
     if draft.focus {
         ui.memory_mut(|memory| memory.request_focus(id));
     }
-    // An idle inspector field reads like the grid; once focused it holds the
-    // stored characters, so the caret and selection match what is edited.
-    let shape = draft.inspector
-        && !draft.focus
-        && !ui.memory(|m| m.has_focus(id))
-        && crate::bidi_text::needs_display_order(&draft.text);
-    let mut shaped = |ui: &egui::Ui, text: &dyn egui::TextBuffer, width: f32| {
-        let font = egui::TextStyle::Monospace.resolve(ui.style());
-        let shown = crate::bidi_text::fit(ui, text.as_str(), &font, width).into_owned();
-        let color = ui
-            .visuals()
-            .override_text_color
-            .unwrap_or_else(|| ui.visuals().widgets.inactive.text_color());
-        ui.fonts_mut(|fonts| fonts.layout_no_wrap(shown, font, color))
-    };
-    let mut input = TextEdit::singleline(&mut draft.text);
-    if shape {
-        input = input.layouter(&mut shaped);
-    }
     let response = ui.add(
-        input
+        TextEdit::singleline(&mut draft.text)
             .hint_text(
                 RichText::new(if draft.kind == 5 {
                     "DEFAULT"
@@ -10945,6 +10955,60 @@ mod inline_edit_tests {
             inspector: false,
         }
     }
+    #[test]
+    fn rtl_inspector_activation_never_uses_display_offsets_for_typing() {
+        for source in ["سلام", "کو", "السلام عليكم ورحمة الله وبركاته", "👩‍💻 שלום"]
+        {
+            let ctx = egui::Context::default();
+            let mut field = draft(3, source);
+            field.inspector = true;
+            let mut edit = Some(field);
+            let frame = |edit: &mut Option<CellEdit>, events| {
+                let _ = ctx.run(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            ui.set_width(65.0);
+                            inline_value(ui, edit);
+                        });
+                    },
+                );
+            };
+            frame(&mut edit, vec![]);
+            let pos = egui::pos2(69.0, 14.0);
+            for pressed in [true, false] {
+                frame(
+                    &mut edit,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: Default::default(),
+                        },
+                    ],
+                );
+            }
+            frame(&mut edit, vec![egui::Event::Text("X".into())]);
+            assert_eq!(edit.as_ref().unwrap().text, format!("{source}X"));
+            frame(
+                &mut edit,
+                vec![egui::Event::Key {
+                    key: egui::Key::Z,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::COMMAND,
+                }],
+            );
+            assert_eq!(edit.as_ref().unwrap().text, source);
+        }
+    }
+
     #[test]
     fn typed_inline_values_preserve_null_and_text_distinction() {
         assert_eq!(parse_cell_value(&draft(0, "")), Ok(Value::Null));

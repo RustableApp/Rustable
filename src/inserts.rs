@@ -697,6 +697,30 @@ mod tests {
         app
     }
     #[test]
+    fn rtl_pending_preview_preserves_the_original_edit_buffer() {
+        let mut app = app();
+        app.add_insert();
+        let id = app.selected_insert().unwrap();
+        app.finish_cell_edit();
+        let text = "سلام کو";
+        app.set_insert_value(id, "name", Some(Value::Text(text.into())));
+        let ctx = egui::Context::default();
+        let output = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                app.insert_field(ui, id, "name", false);
+            });
+        });
+        let display = crate::bidi_text::display(text);
+        assert!(
+            output
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == display))
+        );
+        app.start_insert_edit(id, "name", false);
+        assert_eq!(app.edit.as_ref().unwrap().text, text);
+    }
+    #[test]
     #[ignore = "manual empty-space insertion CPU benchmark"]
     fn empty_rows_double_click_frame_benchmark() {
         let ctx = egui::Context::default();
