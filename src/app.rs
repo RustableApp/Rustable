@@ -1360,6 +1360,7 @@ impl Rustable {
                     | "Greenplum"
                     | "DuckDB"
                     | "Oracle"
+                    | "Dameng DM8"
                     | "Vertica"
             )
     }

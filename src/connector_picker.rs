@@ -103,7 +103,7 @@ impl Picker {
                             ui.add_space(8.0);
                             ui.weak(family.label());
                             ui.add_space(4.0);
-                            // Fixed catalog of 24 products: bounded rendering, no IO or live catalog scan.
+                            // Fixed product catalog: bounded rendering, no IO or live catalog scan.
                             let columns =
                                 ((ui.available_width() + 8.0) / 220.0).floor().max(1.0) as usize;
                             let width = ((ui.available_width() - 8.0 * (columns - 1) as f32)

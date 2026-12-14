@@ -112,6 +112,12 @@ fn fixture(ctx: &egui::Context) -> Rustable {
                 },
             )),
             "athena" => Some(ConnectionKind::Athena(Default::default())),
+            "dameng" => {
+                let mut settings =
+                    crate::jdbc_connection::Settings::new(crate::jdbc_connection::Engine::Dameng);
+                settings.username = "analyst".into();
+                Some(ConnectionKind::Jdbc(settings))
+            }
             "oracle" | "vertica" => {
                 let mut settings = crate::jdbc_connection::Settings::new(if engine == "oracle" {
                     crate::jdbc_connection::Engine::Oracle

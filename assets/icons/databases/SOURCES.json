@@ -144,6 +144,14 @@
     "modifications": "Retained original first two emblem paths; removed wordmark and CSS, explicit original green fill, square emblem viewBox."
   },
   {
+    "file": "dameng.svg",
+    "repository": "dromara/mayfly-go",
+    "revision": "58acff45354db00b6a6361c38a728df8366ec7c6",
+    "path": "frontend/src/assets/icon/db/dm.svg",
+    "url": "https://raw.githubusercontent.com/dromara/mayfly-go/58acff45354db00b6a6361c38a728df8366ec7c6/frontend/src/assets/icon/db/dm.svg",
+    "modifications": "None."
+  },
+  {
     "file": "vertica.png",
     "repository": "vertica/vertica-kubernetes",
     "revision": "91b2c258d44e4cfaecfd6ef6dca8cbce643e60be",

@@ -104,21 +104,19 @@ pub(super) fn run_with_sentinel(
         }
 
         ConnectionKind::Jdbc(settings) => {
-            emit(Event::Running(vec![
-                Host, Port, Database, User, Password, Tls,
-            ]));
+            let fields = if settings.engine == crate::jdbc_connection::Engine::Dameng {
+                vec![Host, Port, User, Password]
+            } else {
+                vec![Host, Port, Database, User, Password, Tls]
+            };
+            emit(Event::Running(fields.clone()));
             let result = crate::db::probe_new_sql(
                 crate::db::Command::OpenJdbc(settings.with_password(password)),
                 cancel,
             );
             match result {
-                Ok(()) => emit(Event::Success(vec![
-                    Host, Port, Database, User, Password, Tls,
-                ])),
-                Err(error) => emit(Event::Failed(
-                    vec![Host, Port, Database, User, Password, Tls],
-                    error,
-                )),
+                Ok(()) => emit(Event::Success(fields)),
+                Err(error) => emit(Event::Failed(fields, error)),
             }
         }
         ConnectionKind::SqlServer(settings) => {

@@ -43,7 +43,7 @@ Built with Rust and egui. You already have a browser; your database client doesn
 
 ## Connection types
 
-- **SQL databases:** PostgreSQL, MySQL, MariaDB, SingleStore, SQL Server, SQLite, DuckDB, libSQL, CockroachDB, Oracle, and Cloudflare D1.
+- **SQL databases:** PostgreSQL, MySQL, MariaDB, SingleStore, SQL Server, SQLite, DuckDB, libSQL, CockroachDB, Oracle, Cloudflare D1, and [Dameng DM8](tools/jdbc/README.md#dameng-dm8-preview) (local preview).
 - **Analytics and warehouses:** ClickHouse, Amazon Redshift, BigQuery, Amazon Athena, Snowflake, Greenplum, and Vertica.
 - **Specialized workspaces:** MongoDB and Elasticsearch documents, Redis keys, DynamoDB items, Cassandra partitions, and InfluxDB time series.
 

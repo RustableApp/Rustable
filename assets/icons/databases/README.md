@@ -15,10 +15,11 @@ The original SVGs are unmodified. See `LICENSE`.
 ## Added connector artwork
 
 Exact immutable download URLs, commit IDs, filenames and modifications for every
-added asset are recorded in `SOURCES.json`. Downloaded 2026-11-29.
+added asset are recorded in `SOURCES.json`. Original set downloaded 2026-11-29. Dameng added 2026-12-13.
 
 | Files | Upstream / distribution license |
 | --- | --- |
+| dameng | [Mayfly Go](https://github.com/dromara/mayfly-go), Apache 2.0 (`LICENSE-MAYFLY`) |
 | sqlserver, cassandra, clickhouse, dynamodb, influxdb, elasticsearch, mongodb, duckdb, oracle | [Devicon](https://github.com/devicons/devicon), same pinned commit as above, MIT (`LICENSE`) |
 | singlestore, snowflake, athena, redshift | [SVG Logos](https://github.com/gilbarbara/logos), CC0 (`LICENSE-LOGOS.txt`) |
 | bigquery, cockroachdb | [Simple Icons](https://github.com/simple-icons/simple-icons), CC0 (`LICENSE-SIMPLE-ICONS.md`); upstream brand metadata supplies the explicit fills |

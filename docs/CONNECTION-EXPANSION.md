@@ -4,7 +4,10 @@ This is an implementation ledger, not a claim that every listed service is suppo
 The target is the full TablePlus screenshot supplied on 2026-11-29. MariaDB and
 SingleStore are separate product identities despite their shared tile in that screenshot.
 
-All 24 identities now have a native connection factory, saved profile, probe and
+[Dameng DM8](../tools/jdbc/README.md#dameng-dm8-preview) is an additional local
+JDBC preview outside the original 24-product audit. Its live database checks are pending.
+
+All 24 original identities now have a native connection factory, saved profile, probe and
 workspace route. This means implemented access paths, not equivalent feature
 coverage or live certification for every product. Several new SQL adapters expose
 read-only grids and require explicit editor SQL for writes. AWS adapters now support manual credentials, named profiles and the default
@@ -172,7 +175,7 @@ Local ad-hoc hardened signing and private runtime execution were verified in the
 
 ## Architecture
 
-`connector_catalog::Connector` identifies 24 products independently of wire protocols.
+`connector_catalog::Connector` identifies 25 products independently of wire protocols.
 `connector_picker::Picker` takes availability from the actual connection factory:
 unsupported products can be inspected, but Create stays disabled with a specific reason.
 Search recognizes familiar aliases (Turso, Atlas, Azure SQL, MemSQL). Product identities

@@ -59,7 +59,7 @@ impl WindowRequest {
             WindowConnection::Warehouse(config) => config.settings.database.clone(),
             WindowConnection::PgCompatible(config) => config.connection.database.clone(),
             WindowConnection::DuckDb(config) => config.path.to_string_lossy().into_owned(),
-            WindowConnection::Jdbc(config) => config.settings.database.clone(),
+            WindowConnection::Jdbc(config) => config.settings.scope().into_owned(),
             WindowConnection::SqlServer(config) => config.settings.database.clone(),
             WindowConnection::Athena(config) => config.settings.database.clone(),
             WindowConnection::Document { settings, .. } => settings.database.clone(),

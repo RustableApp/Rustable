@@ -49,8 +49,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix='jdbc-build-', dir=OUTPUT.parent) as directory:
         stage = Path(directory) / 'jdbc'
         stage.mkdir()
+        # DM8 initializes EUC-KR even for UTF-8 sessions. jdeps cannot infer this provider.
         subprocess.run([str(jlink), '--add-modules',
-                        'java.se,jdk.crypto.ec,jdk.unsupported,jdk.security.auth,jdk.naming.dns,jdk.zipfs,jdk.net,jdk.security.jgss',
+                        'java.se,jdk.charsets,jdk.crypto.ec,jdk.unsupported,jdk.security.auth,jdk.naming.dns,jdk.zipfs,jdk.net,jdk.security.jgss',
                         '--strip-debug', '--no-header-files', '--no-man-pages',
                         '--output', str(stage / 'runtime')], check=True)
         built = ROOT / 'tools/jdbc/target'
@@ -58,7 +59,8 @@ def main():
         shutil.copytree(built / 'drivers', stage / 'drivers')
         notices = stage / 'licenses'
         shutil.copytree(ROOT / 'tools/jdbc/licenses', notices)
-        for name, jar in [('Oracle', stage / 'drivers/oracle.jar'), ('Bridge', stage / 'rustable-jdbc.jar')]:
+        for name, jar in [('Oracle', stage / 'drivers/oracle.jar'),
+                          ('Dameng', stage / 'drivers/dameng.jar'), ('Bridge', stage / 'rustable-jdbc.jar')]:
             with zipfile.ZipFile(jar) as archive:
                 for entry in archive.namelist():
                     leaf = Path(entry).name
