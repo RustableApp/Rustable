@@ -27,7 +27,7 @@ run = "cargo build --release"
 run = "cargo run --locked --manifest-path tools/package/Cargo.toml -- build-lsps"
 
 [tasks.build-jdbc]
-description = "Build Oracle/Dameng/Vertica bridge, drivers, and private Java runtime"
+description = "Build Oracle/Vertica bridge, drivers, and private Java runtime"
 run = "python scripts/build-jdbc.py"
 
 [tasks.licenses]
