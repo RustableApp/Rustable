@@ -1556,12 +1556,20 @@ impl Rustable {
                                 ui.weak("SQL editor and table browser · JDBC connection");
                                 form_text(ui, "Host", &mut config.host, false, Some(ProbeField::Host));
                                 ports_valid &= form_port(ui, &mut config.port, ProbeField::Port, self.connection_manager.generation);
-                                form_text(ui, if config.engine == Engine::Oracle { "Service name" } else { "Database" }, &mut config.database, false, Some(ProbeField::Database));
-                                form_text(ui, "Schema", &mut config.schema, false, None);
+                                if config.engine == Engine::Dameng {
+                                    form_text_hint(ui, "Schema", &mut config.schema, false, None, "Defaults to uppercase username");
+                                } else {
+                                    form_text(ui, if config.engine == Engine::Oracle { "Service name" } else { "Database" }, &mut config.database, false, Some(ProbeField::Database));
+                                    form_text(ui, "Schema", &mut config.schema, false, None);
+                                }
                                 form_text(ui, "User", &mut config.username, false, Some(ProbeField::User));
                                 if form_text(ui, "Password", &mut self.connection_manager.password, true, Some(ProbeField::Password)) { self.connection_manager.password_revision = self.connection_manager.password_revision.wrapping_add(1); }
-                                ui.checkbox(&mut config.tls, "Verify server TLS identity");
-                                ui.weak("TLS is required for remote servers. Plaintext is limited to local test databases.");
+                                if config.engine == Engine::Dameng {
+                                    ui.weak("No JDBC TLS. Use 127.0.0.1 for a local database or a verified SSH tunnel.");
+                                } else {
+                                    ui.checkbox(&mut config.tls, "Verify server TLS identity");
+                                    ui.weak("TLS is required for remote servers. Plaintext is limited to local test databases.");
+                                }
                                 ui.collapsing("JDBC runtime", |ui| {
                                     ui.weak("Bundled Java and drivers are used when available. Set absolute paths to use your own Java 21 runtime or JDBC drivers.");
                                     jdbc_runtime_path(ui, "Java executable", &mut config.java_path, ProfileFile::JavaExecutable, &mut pick);
@@ -2692,6 +2700,11 @@ fn connection_preview_note(connection: &ConnectionKind) -> Option<&'static str> 
             _ => return None,
         },
         ConnectionKind::Jdbc(settings)
+            if settings.engine == crate::jdbc_connection::Engine::Dameng =>
+        {
+            C::Dameng
+        }
+        ConnectionKind::Jdbc(settings)
             if settings.engine == crate::jdbc_connection::Engine::Vertica =>
         {
             C::Vertica
@@ -2731,6 +2744,7 @@ pub(crate) fn connector_unavailable(
         | C::DuckDb
         | C::InfluxDb
         | C::Cassandra
+        | C::Dameng
         | C::Oracle
         | C::Vertica => None,
     }
@@ -2742,6 +2756,7 @@ fn connector_action(connector: crate::connector_catalog::Connector) -> Option<Ac
     Some(match connector {
         C::SingleStore => Action::NewSingleStore,
         C::SqlServer => Action::NewSqlServer,
+        C::Dameng => Action::NewJdbc(crate::jdbc_connection::Engine::Dameng),
         C::Oracle => Action::NewJdbc(crate::jdbc_connection::Engine::Oracle),
         C::Vertica => Action::NewJdbc(crate::jdbc_connection::Engine::Vertica),
         C::DynamoDb => Action::NewDynamoDb,
@@ -2811,10 +2826,10 @@ fn connection_row(ui: &mut egui::Ui, profile: &Profile, selected: bool) -> egui:
             format!("DynamoDB · {}", config.region),
         ),
         ConnectionKind::Jdbc(config) => (
-            if config.engine == crate::jdbc_connection::Engine::Oracle {
-                "Or"
-            } else {
-                "Ve"
+            match config.engine {
+                crate::jdbc_connection::Engine::Dameng => "DM",
+                crate::jdbc_connection::Engine::Oracle => "Or",
+                crate::jdbc_connection::Engine::Vertica => "Ve",
             },
             Color32::from_rgb(130, 115, 145),
             format!(
@@ -2822,7 +2837,7 @@ fn connection_row(ui: &mut egui::Ui, profile: &Profile, selected: bool) -> egui:
                 config.engine.label(),
                 config.host,
                 config.port,
-                config.database
+                config.scope()
             ),
         ),
         ConnectionKind::SqlServer(config) => {
@@ -3254,7 +3269,7 @@ mod tests {
                 "Distinct picker products must remain distinct profiles: {connector:?}"
             );
         }
-        assert_eq!(seen.len(), 24);
+        assert_eq!(seen.len(), 25);
     }
     #[test]
     fn successful_save_reports_exact_saved_draft_and_revision() {

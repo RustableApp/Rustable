@@ -1,4 +1,4 @@
-# Oracle and Vertica JDBC bridge
+# Oracle, Dameng and Vertica JDBC bridge
 
 Rustable uses one Java process per JDBC connection, owned by the database worker.
 It keeps the JDBC connection open, returns execution metadata with rows, and does
@@ -20,6 +20,7 @@ Outputs:
 
 - `tools/jdbc/target/rustable-jdbc.jar`: bridge plus Gson (shaded).
 - `tools/jdbc/target/drivers/oracle.jar`: Oracle JDBC Thin, no OCI client required.
+- `tools/jdbc/target/drivers/dameng.jar` (DmJdbcDriver11 8.1.5.45).
 - `tools/jdbc/target/drivers/vertica.jar`: Vertica JDBC.
 
 The `drivers` Maven profile downloads pinned official Maven artifacts; the bridge
@@ -32,14 +33,52 @@ Packaged builds look under `Contents/Resources/jdbc/`, including
 `runtime/bin/java`. Absolute Java/bridge/driver path overrides support user-managed
 runtimes. A missing runtime produces a setup error before sending credentials.
 
-`mise run build-jdbc` builds a private runtime and stages it with both drivers,
+`mise run build-jdbc` builds a private runtime and stages it with all three drivers,
 the bridge and notices under `target/jdbc`. `mise run bundle` and the cross-platform
 release packaging script include this directory (beside the executable on Windows
 and Linux). The runtime module list includes all modules reported by Java 21
-`jdeps --ignore-missing-deps --multi-release 21 --print-module-deps` on all three
-JARs, plus cryptography, DNS, authentication, ZIP and unsupported compatibility
+`jdeps --ignore-missing-deps --multi-release 21 --print-module-deps` on the original
+bridge, Oracle and Vertica JARs, plus extended character sets for DM8, cryptography, DNS, authentication, ZIP and unsupported compatibility
 providers. It is architecture-specific and must be built on the release target.
 This staging check does not replace live driver/TLS verification.
+
+## Dameng DM8 preview
+
+Choose **New → Dameng DM8** (search for `dm8` or `达梦`). The default endpoint
+is `127.0.0.1:5236`. Both `localhost` and `127.0.0.1` connect to that IPv4
+loopback address. Direct remote hosts and JDBC TLS are disabled until server
+identity verification can be established. For a remote DM8 instance use an
+independently verified SSH tunnel terminating on the database host, and enter
+the local forwarded port. The JDBC leg is plaintext.
+
+The [DM JDBC driver](https://eco.dameng.com/document/dm/zh-cn/app-dev/java-jdbc.html)
+connects by host and port. Schema selects the sidebar owner and defaults to the
+uppercase username. Enter the exact schema spelling for case-sensitive names.
+This setting does not change the session schema for unqualified editor SQL.
+The editor uses the Oracle-compatible parser and accepts a subset of DM SQL.
+Browsing uses ALL_OBJECTS, quoted identifiers and LIMIT/OFFSET. Safe mode uses
+[DM read-only transactions](https://eco.dameng.com/document/dm/zh-cn/pm/management-affairs.html).
+Live authentication, querying, cancellation and latency remain unverified.
+
+After `mise run build-jdbc`, check the packaged runtime against a temporary
+local listener with `mise exec -- cargo test --lib packaged_dameng_driver_starts_handshake -- --ignored`.
+This covers driver startup and a broken connection before authentication.
+The private runtime needs `jdk.charsets` because DM initializes EUC-KR even
+for UTF-8 connections.
+
+For the opt-in live test, use only a disposable DM8 instance bound to
+`127.0.0.1:45236`. Create a fixture account `RUSTABLE_FIXTURE` with password
+`RustableFixtureOnly1` and a matching schema. Run the following as that account.
+
+```sql
+CREATE TABLE EVENTS (ID INT PRIMARY KEY);
+INSERT INTO EVENTS VALUES (1);
+INSERT INTO EVENTS VALUES (2);
+COMMIT;
+```
+
+Run `RUSTABLE_DM8_QA=1 mise exec -- cargo test --lib dameng_catalog_and_browse -- --ignored`
+after building the bridge. Discard the instance after testing.
 
 ## Transport and safety
 
@@ -50,10 +89,10 @@ at 8 MiB, row counts at 5,000, and JVM heap at 192 MiB. Binary values use lossle
 hex across the bridge. Numeric strings preserve decimal precision. Newline logging
 cannot accidentally become a protocol frame. Driver stderr is not surfaced.
 
-Only Oracle/Vertica driver classes and constructed JDBC URL forms are accepted.
-TLS defaults to mandatory certificate/hostname verification: Oracle TCPS with
+Only Oracle/Dameng/Vertica driver classes and constructed JDBC URL forms are accepted.
+Oracle and Vertica default to certificate and hostname verification. Oracle TCPS with
 `oracle.net.ssl_server_dn_match=true`; Vertica `TLSmode=verify-full`. Plaintext is
-restricted to explicitly configured loopback test databases. Custom trust stores,
+restricted to loopback endpoints. Custom trust stores,
 wallets, SSH tunnels, client certificates and alternative authentication are not
 implemented in this initial adapter.
 
@@ -76,7 +115,7 @@ never retried automatically.
 The bridge itself uses one local IPC request/response per operation. Driver work
 is not equivalent to network exchanges: safe SELECT explicitly performs a read-only
 transaction setup, statement execution/result fetching, and rollback. Driver
-prepare/fetch/cleanup may add exchanges; the exact Oracle/Vertica wire counts have
+prepare/fetch/cleanup may add exchanges; the exact Oracle/Dameng/Vertica wire counts have
 not yet been measured against disposable servers. Fetch size is 500 to match a
 normal grid page, with bounded result/heap budgets. Unsafe autocommit statements
 omit the read-only setup/rollback, but retain normal JDBC commit semantics.

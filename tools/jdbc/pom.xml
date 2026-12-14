@@ -12,6 +12,7 @@
   </plugins></build>
   <profiles><profile><id>drivers</id><build><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-dependency-plugin</artifactId><version>3.8.1</version><executions><execution><id>drivers</id><phase>package</phase><goals><goal>copy</goal></goals><configuration><artifactItems>
     <artifactItem><groupId>com.oracle.database.jdbc</groupId><artifactId>ojdbc11</artifactId><version>23.26.4.0.0</version><outputDirectory>${project.build.directory}/drivers</outputDirectory><destFileName>oracle.jar</destFileName></artifactItem>
+    <artifactItem><groupId>com.dameng</groupId><artifactId>DmJdbcDriver11</artifactId><version>8.1.5.45</version><outputDirectory>${project.build.directory}/drivers</outputDirectory><destFileName>dameng.jar</destFileName></artifactItem>
     <artifactItem><groupId>com.vertica.jdbc</groupId><artifactId>vertica-jdbc</artifactId><version>25.3.0-0</version><outputDirectory>${project.build.directory}/drivers</outputDirectory><destFileName>vertica.jar</destFileName></artifactItem>
   </artifactItems></configuration></execution></executions></plugin></plugins></build></profile></profiles>
 </project>

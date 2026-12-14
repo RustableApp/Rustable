@@ -1,4 +1,4 @@
-//! Long-lived Java JDBC bridge for Oracle/Vertica. Process, socket, and pipe work
+//! Long-lived Java JDBC bridge for Oracle, Dameng and Vertica. Process, socket, and pipe work
 //! stay on the database owner thread. A broken/uncertain bridge is never replayed.
 use super::*;
 use crate::jdbc_connection::{Config, Engine};
@@ -243,13 +243,6 @@ impl JdbcDriver {
             ..Default::default()
         })
     }
-    fn schema(&self) -> String {
-        if self.config.settings.schema.is_empty() {
-            self.config.settings.username.to_uppercase()
-        } else {
-            self.config.settings.schema.clone()
-        }
-    }
 }
 impl Drop for JdbcDriver {
     fn drop(&mut self) {
@@ -262,10 +255,7 @@ impl Driver for JdbcDriver {
         self.config.settings.engine.label()
     }
     fn sql_dialect(&self) -> crate::sql::Dialect {
-        match self.config.settings.engine {
-            Engine::Oracle => crate::sql::Dialect::Oracle,
-            Engine::Vertica => crate::sql::Dialect::Postgres,
-        }
+        self.config.settings.engine.dialect()
     }
     fn set_cancellation(&mut self, cancel: Arc<AtomicBool>) {
         self.cancel = cancel;
@@ -278,18 +268,8 @@ impl Driver for JdbcDriver {
         }
     }
     fn objects(&mut self) -> Result<Vec<Object>, String> {
-        let schema = self.schema();
-        let sql = match self.config.settings.engine {
-            Engine::Oracle => format!(
-                "SELECT object_name, object_type FROM all_objects WHERE owner = {} AND object_type IN ('TABLE','VIEW') ORDER BY object_name FETCH FIRST 5001 ROWS ONLY",
-                literal(&schema)
-            ),
-            Engine::Vertica => format!(
-                "SELECT table_name, 'TABLE' FROM v_catalog.tables WHERE table_schema = {} UNION ALL SELECT table_name, 'VIEW' FROM v_catalog.views WHERE table_schema = {} ORDER BY 1 LIMIT 5001",
-                literal(&schema),
-                literal(&schema)
-            ),
-        };
+        let schema = self.config.settings.schema_name();
+        let sql = catalog_sql(self.config.settings.engine, &schema);
         let grid = self.query(&sql, true)?;
         if grid.truncated || grid.rows.len() > 5000 {
             return Err("JDBC catalog exceeds 5,000 objects; choose a smaller schema".into());
@@ -347,7 +327,7 @@ impl Driver for JdbcDriver {
         let predicate = browse_predicate(request, &known, self.config.settings.engine)?;
         let mut sql = format!(
             "SELECT * FROM {}.{}",
-            quote(&self.schema()),
+            quote(&self.config.settings.schema_name()),
             quote(&request.table)
         );
         if !predicate.is_empty() {
@@ -369,7 +349,7 @@ impl Driver for JdbcDriver {
                 request.offset,
                 request.page_size() + 1
             ),
-            Engine::Vertica => format!(
+            Engine::Dameng | Engine::Vertica => format!(
                 " LIMIT {} OFFSET {}",
                 request.page_size() + 1,
                 request.offset
@@ -494,6 +474,7 @@ fn runtime_paths(
     let driver = if settings.driver_jar.is_empty() {
         base.join("drivers").join(match settings.engine {
             Engine::Oracle => "oracle.jar",
+            Engine::Dameng => "dameng.jar",
             Engine::Vertica => "vertica.jar",
         })
     } else {
@@ -524,13 +505,13 @@ pub(super) fn validate(sql: &str, engine: Engine, safe: bool) -> Result<(), Stri
         return Err("JDBC SQL exceeds 256 KiB".into());
     }
     let dialect: &dyn Dialect = match engine {
-        Engine::Oracle => &OracleDialect {},
+        Engine::Oracle | Engine::Dameng => &OracleDialect {},
         Engine::Vertica => &PostgreSqlDialect {},
     };
     let statements = Parser::parse_sql(dialect, sql)
         .map_err(|error| format!("Could not validate JDBC SQL: {error}"))?;
     if statements.len() != 1 {
-        return Err("Run one Oracle/Vertica statement at a time".into());
+        return Err("Run one JDBC statement at a time".into());
     }
     let words: Vec<_> = Tokenizer::new(dialect, sql)
         .tokenize()
@@ -601,14 +582,25 @@ fn browse_predicate(request: &Browse, known: &[String], engine: Engine) -> Resul
             value: request.filter.clone(),
         });
     }
-    filters::predicate(
-        &filters,
-        known,
-        match engine {
-            Engine::Oracle => crate::sql::Dialect::Oracle,
-            Engine::Vertica => crate::sql::Dialect::Postgres,
-        },
-    )
+    filters::predicate(&filters, known, engine.dialect())
+}
+fn catalog_sql(engine: Engine, schema: &str) -> String {
+    let owner = literal(schema);
+    match engine {
+        Engine::Oracle | Engine::Dameng => {
+            let limit = if engine == Engine::Oracle {
+                "FETCH FIRST 5001 ROWS ONLY"
+            } else {
+                "LIMIT 5001"
+            };
+            format!(
+                "SELECT object_name, object_type FROM all_objects WHERE owner = {owner} AND object_type IN ('TABLE','VIEW') ORDER BY object_name {limit}"
+            )
+        }
+        Engine::Vertica => format!(
+            "SELECT table_name, 'TABLE' FROM v_catalog.tables WHERE table_schema = {owner} UNION ALL SELECT table_name, 'VIEW' FROM v_catalog.views WHERE table_schema = {owner} ORDER BY 1 LIMIT 5001"
+        ),
+    }
 }
 fn quote(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
@@ -620,13 +612,22 @@ fn literal(value: &str) -> String {
 mod tests {
     use super::*;
     #[test]
+    fn dameng_safe_mode_accepts_catalog_and_pagination() {
+        for sql in [
+            &catalog_sql(Engine::Dameng, "ANALYST'S"),
+            r#"SELECT * FROM "ANALYST"."EVENTS" ORDER BY "ID" ASC LIMIT 2 OFFSET 1"#,
+        ] {
+            validate(sql, Engine::Dameng, true).unwrap();
+        }
+    }
+    #[test]
     fn frames_are_bounded_before_allocation() {
         assert!(read_frame(&mut std::io::Cursor::new(u32::MAX.to_be_bytes())).is_err());
         assert_eq!(hex_bytes("00ff12").unwrap(), [0, 255, 18]);
     }
     #[test]
     fn safe_mode_rejects_write_sql_and_transactions() {
-        for engine in [Engine::Oracle, Engine::Vertica] {
+        for engine in [Engine::Oracle, Engine::Dameng, Engine::Vertica] {
             assert!(validate("SELECT 1 FROM dual", engine, true).is_ok());
             for sql in ["DELETE FROM events", "COMMIT", "SELECT 1 INTO other"] {
                 assert!(validate(sql, engine, true).is_err());
@@ -638,6 +639,91 @@ mod tests {
 #[cfg(test)]
 mod live_tests {
     use super::*;
+    #[test]
+    #[ignore = "requires mise run build-jdbc"]
+    fn packaged_dameng_driver_starts_handshake() {
+        use std::net::TcpListener;
+        let stage = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/jdbc");
+        let mut settings = crate::jdbc_connection::Settings::new(Engine::Dameng);
+        settings.username = "fixture".into();
+        settings.java_path = stage
+            .join(if cfg!(windows) {
+                "runtime/bin/java.exe"
+            } else {
+                "runtime/bin/java"
+            })
+            .display()
+            .to_string();
+        settings.bridge_jar = stage.join("rustable-jdbc.jar").display().to_string();
+        settings.driver_jar = stage.join("drivers/dameng.jar").display().to_string();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        settings.port = listener.local_addr().unwrap().port();
+        let client = std::thread::spawn(move || {
+            JdbcDriver::open(
+                settings.with_password("dummy-dm8".into()),
+                Arc::new(AtomicBool::new(false)),
+            )
+            .err()
+        });
+        listener.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            match listener.accept() {
+                Ok((mut socket, _)) => {
+                    socket.set_nonblocking(false).unwrap();
+                    socket
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .unwrap();
+                    socket.read_exact(&mut [0; 1]).unwrap();
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(
+                        Instant::now() < deadline && !client.is_finished(),
+                        "DM8 driver never reached loopback"
+                    );
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("{error}"),
+            }
+        }
+        drop(listener);
+        let error = client.join().unwrap().unwrap();
+        assert!(error.contains("08S01"), "{error}");
+        assert!(!error.contains("dummy-dm8"));
+    }
+    #[test]
+    #[ignore = "requires disposable DM8 on port 45236 and RUSTABLE_DM8_QA=1"]
+    fn dameng_catalog_and_browse() {
+        assert_eq!(std::env::var("RUSTABLE_DM8_QA").as_deref(), Ok("1"));
+        let mut settings = crate::jdbc_connection::Settings::new(Engine::Dameng);
+        settings.port = 45236;
+        settings.username = "RUSTABLE_FIXTURE".into();
+        let mut driver = JdbcDriver::open(
+            settings.with_password("RustableFixtureOnly1".into()),
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        assert!(driver.objects().unwrap().iter().any(|o| o.name == "EVENTS"));
+        let mut page = Browse {
+            table: "EVENTS".into(),
+            limit: 1,
+            ..Default::default()
+        };
+        assert!(driver.browse(&page).unwrap().grid.truncated);
+        page.offset = 1;
+        page.sort = Some(("ID".into(), false));
+        assert_eq!(
+            driver.browse(&page).unwrap().grid.rows[0][0],
+            Value::Text("2".into())
+        );
+        assert!(driver.query("DELETE FROM EVENTS", true).is_err());
+        let empty = driver
+            .query("SELECT ID FROM EVENTS WHERE 1=0", true)
+            .unwrap();
+        assert_eq!(empty.columns, ["ID"]);
+        assert!(empty.rows.is_empty());
+    }
     fn fixture_settings() -> crate::jdbc_connection::Settings {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let stage = root.join("target/jdbc");

@@ -29,7 +29,8 @@ impl Dialect {
             Self::Snowflake
         } else if engine.eq_ignore_ascii_case("ClickHouse") {
             Self::ClickHouse
-        } else if engine.eq_ignore_ascii_case("Oracle") {
+        } else if engine.eq_ignore_ascii_case("Oracle") || engine.eq_ignore_ascii_case("Dameng DM8")
+        {
             Self::Oracle
         } else if engine.eq_ignore_ascii_case("BigQuery") {
             Self::BigQuery

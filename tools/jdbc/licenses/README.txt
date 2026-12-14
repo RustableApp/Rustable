@@ -4,6 +4,11 @@ Oracle JDBC Thin 23.26.4.0.0 (ojdbc11)
 https://www.oracle.com/database/technologies/appdev/jdbc-downloads.html
 The build extracts META-INF/license.txt from the unmodified driver JAR.
 
+Dameng DmJdbcDriver11 8.1.5.45
+https://repo.maven.apache.org/maven2/com/dameng/DmJdbcDriver11/8.1.5.45/
+The build reproduces META-INF/license.txt from the unmodified driver JAR
+under Dameng/ alongside the distribution.
+
 Vertica JDBC 25.3.0-0
 https://www.vertica.com/download/vertica/client-drivers/
 Vertica Client License Agreement:

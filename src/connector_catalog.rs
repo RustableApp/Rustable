@@ -28,6 +28,7 @@ pub enum Connector {
     CockroachDb,
     Greenplum,
     Vertica,
+    Dameng,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +123,7 @@ impl Connector {
             | Self::CloudflareD1
             | Self::Redshift
             | Self::Vertica => Some("Preview · not yet verified with a live deployment."),
+            Self::Dameng => Some("Preview · local connections only. Live DM8 testing is pending."),
             Self::Greenplum => Some(
                 "Preview · tested with Greenplum 7.1; broader compatibility checks are ongoing.",
             ),
@@ -129,7 +131,7 @@ impl Connector {
         }
     }
 
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Postgres,
         Self::Redshift,
         Self::Mysql,
@@ -153,6 +155,7 @@ impl Connector {
         Self::Oracle,
         Self::CockroachDb,
         Self::Greenplum,
+        Self::Dameng,
         Self::Vertica,
     ];
 
@@ -370,6 +373,16 @@ impl Connector {
                 "Open a local DuckDB database for analytical SQL.",
                 "duckdb duck db parquet local file",
             ),
+            Self::Dameng => (
+                "Dameng DM8",
+                "DM",
+                F::Relational,
+                W::Sql,
+                A::UsernamePassword,
+                Some(5236),
+                "Query a local Dameng database or connect through a local tunnel.",
+                "dameng dm8 dm 达梦 达梦数据库",
+            ),
             Self::Oracle => (
                 "Oracle",
                 "Or",
@@ -449,7 +462,7 @@ mod tests {
     #[test]
     fn catalog_keeps_product_identity_separate_from_protocol() {
         let unique: std::collections::HashSet<_> = Connector::ALL.into_iter().collect();
-        assert_eq!(unique.len(), 24);
+        assert_eq!(unique.len(), 25);
         assert_ne!(Connector::MariaDb, Connector::SingleStore);
         assert_eq!(
             Connector::ALL
@@ -458,6 +471,7 @@ mod tests {
                 .count(),
             5
         );
+        assert!(Connector::Dameng.matches("达梦 dm8"));
         assert!(Connector::SqlServer.matches("azure sql"));
         assert!(Connector::LibSql.matches("turso"));
         assert!(Connector::CloudflareD1.matches("cloudflare d1"));

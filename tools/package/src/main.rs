@@ -457,6 +457,7 @@ fn bundle(root: &Path, binary: &Path, destination: &Path, plist: &Path) -> Resul
         "rustable-jdbc.jar",
         "drivers/oracle.jar",
         "drivers/vertica.jar",
+        "drivers/dameng.jar",
         "runtime/bin/java",
         "licenses/README.txt",
     ] {

@@ -43,7 +43,8 @@ public final class Bridge {
             if(operation.equals("connect")){connect(request);JsonObject response=new JsonObject();response.addProperty("connected",true);send(id,response);}
             else if(operation.equals("execute")){if(connection==null||broken)throw new SQLException("Reconnect before executing queries");send(id,execute(request));}
             else throw new SQLException("Unsupported JDBC operation");
-        }catch(Throwable error){boolean uncertain=broken||(cancelled.get()&&request.has("safe")&&!request.get("safe").getAsBoolean())||error instanceof SQLRecoverableException||error instanceof SQLTransientConnectionException||error instanceof IOException;
+        }catch(Throwable error){boolean uncertain=broken||(cancelled.get()&&request.has("safe")&&!request.get("safe").getAsBoolean())||error instanceof SQLRecoverableException||error instanceof SQLTransientConnectionException||error instanceof IOException
+                ||("Dameng".equals(engine) && error instanceof SQLException sql && sql.getSQLState()!=null && sql.getSQLState().startsWith("08"));
             if(uncertain)broken=true;
             String detail=error instanceof SQLException sql?"JDBC SQLState "+sql.getSQLState()+" / code "+sql.getErrorCode()+": "+safeMessage(sql.getMessage()):"JDBC operation failed: "+error.getClass().getSimpleName();
             sendError(id,detail,uncertain);
@@ -53,7 +54,7 @@ public final class Bridge {
     void connect(JsonObject request)throws Exception {
         if(connection!=null)throw new SQLException("Already connected");JsonObject settings=request.getAsJsonObject("settings");engine=settings.get("engine").getAsString();password=request.get("password").getAsString();
         String host=settings.get("host").getAsString();int port=settings.get("port").getAsInt();String database=settings.get("database").getAsString();boolean tls=settings.get("tls").getAsBoolean();
-        if(!Set.of("Oracle","Vertica").contains(engine))throw new SQLException("Unknown JDBC engine");
+        if(!Set.of("Oracle","Dameng","Vertica").contains(engine))throw new SQLException("Unknown JDBC engine");
         if(host.contains(":")&&!host.startsWith("["))host="["+host+"]";
         Properties props=new Properties();props.setProperty("user",settings.get("username").getAsString());props.setProperty("password",password);
         String url;
@@ -61,6 +62,12 @@ public final class Bridge {
             Class.forName("oracle.jdbc.OracleDriver");
             url="jdbc:oracle:thin:@"+(tls?"tcps":"tcp")+"://"+host+":"+port+"/"+database;
             props.setProperty("oracle.net.ssl_server_dn_match","true");props.setProperty("oracle.net.CONNECT_TIMEOUT","8000");props.setProperty("oracle.jdbc.ReadTimeout","30000");props.setProperty("oracle.jdbc.defaultRowPrefetch","500");
+        }else if(engine.equals("Dameng")){
+            url=damengUrl(host,port,database,tls);
+            Class.forName("dm.jdbc.driver.DmDriver");
+            props.setProperty("connectTimeout","8000");
+            props.setProperty("socketTimeout","30000");
+            props.setProperty("doSwitch","false");
         }else{
             Class.forName("com.vertica.jdbc.Driver");url="jdbc:vertica://"+host+":"+port+"/"+database;
             props.setProperty("TLSmode",tls?"verify-full":"disable");props.setProperty("LoginTimeout","8");props.setProperty("LoginNetworkTimeout","8");props.setProperty("NetworkTimeout","30000");props.setProperty("ResultBufferSize","16777216");
@@ -68,6 +75,12 @@ public final class Bridge {
         DriverManager.setLoginTimeout(8);connection=DriverManager.getConnection(url,props);props.remove("password");connection.setAutoCommit(true);
         configureSession();
         // Query timeout below is the primary deadline; vendor network deadlines also bound broken peers.
+    }
+    static String damengUrl(String host,int port,String database,boolean tls) throws SQLException {
+        // DM SSL negotiation alone does not establish verified server identity.
+        if(tls || !Set.of("localhost","127.0.0.1").contains(host) || port<1 || port>65535 || !database.isEmpty())
+            throw new SQLException("Dameng DM8 requires a local endpoint without TLS or database name");
+        return "jdbc:dm://127.0.0.1:"+port;
     }
     void configureSession() throws SQLException {
         // Pin once at connect to match Rust's statement scanner even if database defaults differ.

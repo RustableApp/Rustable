@@ -602,6 +602,7 @@ impl crate::connector_catalog::Connector {
             C::Oracle => egui::include_image!("../assets/icons/databases/oracle.svg"),
             C::CockroachDb => egui::include_image!("../assets/icons/databases/cockroachdb.svg"),
             C::Greenplum => egui::include_image!("../assets/icons/databases/greenplum.svg"),
+            C::Dameng => egui::include_image!("../assets/icons/databases/dameng.svg"),
             C::Vertica => egui::include_image!("../assets/icons/databases/vertica.png"),
             C::Postgres | C::Mysql | C::MariaDb | C::Redis | C::Sqlite => {
                 unreachable!("existing artwork handled above")
@@ -670,6 +671,7 @@ impl crate::connector_catalog::Connector {
             },
             K::Jdbc(settings) => match settings.engine {
                 crate::jdbc_connection::Engine::Oracle => Self::Oracle,
+                crate::jdbc_connection::Engine::Dameng => Self::Dameng,
                 crate::jdbc_connection::Engine::Vertica => Self::Vertica,
             },
         }
@@ -818,6 +820,6 @@ mod connector_logo_tests {
                 });
             });
         }
-        assert_eq!(uris.len(), 24);
+        assert_eq!(uris.len(), 25);
     }
 }

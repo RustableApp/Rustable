@@ -391,7 +391,7 @@ impl ConnectionProfiles {
                     ConnectionKind::Jdbc(config) => {
                         contains(config.engine.label())
                             || contains(&config.host)
-                            || contains(&config.database)
+                            || contains(&config.scope())
                     }
                     ConnectionKind::SqlServer(config) => {
                         contains("SQL Server")

@@ -196,7 +196,7 @@ mod tests {
     }
     #[test]
     fn nested_and_table_functions_cannot_bypass_safe_mode() {
-        for engine in [Engine::Oracle, Engine::Vertica] {
+        for engine in [Engine::Oracle, Engine::Dameng, Engine::Vertica] {
             for sql in [
                 "SELECT COUNT(*) FROM t",
                 "SELECT COALESCE(SUM(n),0) FROM t",

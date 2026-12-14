@@ -4,11 +4,20 @@ use serde::{Deserialize, Serialize};
 pub enum Engine {
     Oracle,
     Vertica,
+    Dameng,
 }
 impl Engine {
+    pub fn dialect(self) -> crate::sql::Dialect {
+        match self {
+            Self::Oracle | Self::Dameng => crate::sql::Dialect::Oracle,
+            Self::Vertica => crate::sql::Dialect::Postgres,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Oracle => "Oracle",
+            Self::Dameng => "Dameng DM8",
             Self::Vertica => "Vertica",
         }
     }
@@ -49,6 +58,14 @@ impl Settings {
     pub fn new(engine: Engine) -> Self {
         match engine {
             Engine::Oracle => Self::default(),
+            Engine::Dameng => Self {
+                engine,
+                host: "127.0.0.1".into(),
+                port: 5236,
+                database: String::new(),
+                tls: false,
+                ..Self::default()
+            },
             Engine::Vertica => Self {
                 engine,
                 port: 5433,
@@ -56,6 +73,20 @@ impl Settings {
                 schema: "public".into(),
                 ..Self::default()
             },
+        }
+    }
+    pub fn schema_name(&self) -> String {
+        if self.schema.is_empty() {
+            self.username.to_uppercase()
+        } else {
+            self.schema.clone()
+        }
+    }
+    pub fn scope(&self) -> std::borrow::Cow<'_, str> {
+        if self.engine == Engine::Dameng {
+            self.schema_name().into()
+        } else {
+            self.database.as_str().into()
         }
     }
     pub fn with_password(&self, password: String) -> Config {
@@ -75,6 +106,16 @@ impl Settings {
         {
             return Err("Enter a valid database host and port".into());
         }
+        if self.engine == Engine::Dameng {
+            if self.tls || !matches!(self.host.as_str(), "127.0.0.1" | "localhost") {
+                return Err(
+                    "Dameng DM8 preview requires a local endpoint on 127.0.0.1 without TLS".into(),
+                );
+            }
+            if !self.database.is_empty() {
+                return Err("Dameng DM8 uses a schema instead of a database name".into());
+            }
+        }
         if !self.tls
             && self.host != "localhost"
             && !self
@@ -85,12 +126,13 @@ impl Settings {
         {
             return Err("Oracle and Vertica require verified TLS; plaintext is only available for loopback test databases".into());
         }
-        if self.database.is_empty()
-            || self.database.len() > 256
-            || !self
-                .database
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_.-$".contains(&b))
+        if self.engine != Engine::Dameng
+            && (self.database.is_empty()
+                || self.database.len() > 256
+                || !self
+                    .database
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_.-$".contains(&b)))
         {
             return Err("Enter a valid Oracle service name or Vertica database name".into());
         }
@@ -126,5 +168,40 @@ pub struct Config {
 impl Drop for Config {
     fn drop(&mut self) {
         zeroize::Zeroize::zeroize(&mut self.password);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dameng_is_schema_scoped_and_loopback_only() {
+        let mut settings = Settings::new(Engine::Dameng);
+        settings.username = "analyst".into();
+        assert_eq!(settings.port, 5236);
+        assert_eq!(
+            settings.engine.dialect(),
+            crate::sql::Dialect::for_engine(settings.engine.label())
+        );
+        assert_eq!(settings.scope(), "ANALYST");
+        settings.validate().unwrap();
+        settings.schema = "MixedCase".into();
+        assert_eq!(settings.scope(), "MixedCase");
+        for host in [
+            "remote.test",
+            "127.0.0.1:5236",
+            "localhost?x=1",
+            "[127.0.0.1]",
+        ] {
+            settings.host = host.into();
+            assert!(settings.validate().is_err());
+        }
+        settings.host = "localhost".into();
+        settings.tls = true;
+        assert!(settings.validate().is_err());
+        settings.tls = false;
+        settings.database = "ignored".into();
+        assert!(settings.validate().is_err());
     }
 }
