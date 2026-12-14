@@ -11502,7 +11502,7 @@ mod interaction_tests {
             bulk_changed: false,
             undo_initialized: false,
         });
-        let mut paint = |draft: &mut Option<CellEdit>| {
+        let paint = |draft: &mut Option<CellEdit>| {
             let output = ctx.run(Default::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     inline_value(ui, draft);
