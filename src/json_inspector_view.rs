@@ -393,20 +393,31 @@ impl Inspector {
                             } else {
                                 ui.add_space(18.0);
                             }
-                            ui.add(
-                                egui::Label::new(egui::RichText::new(&node.label).monospace())
+                            let font = egui::TextStyle::Monospace.resolve(ui.style());
+                            let shown =
+                                crate::bidi_text::fit(ui, &node.label, &font, ui.available_width());
+                            let response = ui.add(
+                                egui::Label::new(egui::RichText::new(shown).monospace())
                                     .truncate()
                                     .selectable(false),
-                            )
-                            .on_hover_text(&node.label);
+                            );
+                            crate::bidi_text::hover(response, &node.label);
                         });
                         row.col(|ui| {
-                            ui.add(
-                                egui::Label::new(egui::RichText::new(&node.summary).monospace())
+                            let font = egui::TextStyle::Monospace.resolve(ui.style());
+                            let shown = crate::bidi_text::fit(
+                                ui,
+                                &node.summary,
+                                &font,
+                                ui.available_width(),
+                            );
+                            let response = ui.add(
+                                egui::Label::new(egui::RichText::new(shown).monospace())
                                     .truncate()
                                     .selectable(false),
-                            )
-                            .on_hover_text(format!("{:?} · {}", node.kind, node.summary));
+                            );
+                            let full = format!("{:?} · {}", node.kind, node.summary);
+                            crate::bidi_text::hover(response, &full);
                         });
                         if row.response().clicked() {
                             select = Some(id);
