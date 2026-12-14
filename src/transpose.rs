@@ -530,10 +530,16 @@ impl Rustable {
                                         response.on_hover_ui(|ui| {
                                             ui.set_max_width(480.0);
                                             if let Some((value, _)) = shown {
-                                                ui.label(
-                                                    RichText::new(db::preview(value, 2000))
-                                                        .monospace(),
+                                                let preview = db::preview(value, 2000);
+                                                let font =
+                                                    egui::TextStyle::Monospace.resolve(ui.style());
+                                                let shown = crate::bidi_text::wrap(
+                                                    ui,
+                                                    &preview,
+                                                    &font,
+                                                    ui.available_width(),
                                                 );
+                                                ui.label(RichText::new(shown).monospace());
                                             }
                                         });
                                     }
@@ -790,17 +796,18 @@ fn transposed_widths(ui: &egui::Ui, grid: &Grid, rows: &[usize]) -> Vec<f32> {
 /// without allocating a child layout. Returns whether it was truncated to fit.
 fn paint_transposed_text(ui: &mut egui::Ui, text: &str, color: Color32, inset: f32) -> bool {
     let rect = ui.max_rect();
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        text.to_owned(),
-        egui::FontId::monospace(12.0),
-        color,
-    );
+    let font = egui::FontId::monospace(12.0);
+    let width = (rect.width() - inset).max(0.0);
+    let shown = crate::bidi_text::fit(ui, text, &font, width);
+    // Right-to-left text is shortened here rather than by egui, at either end.
+    let shortened = shown.starts_with('…') || shown.ends_with('…');
+    let mut job = egui::text::LayoutJob::simple_singleline(shown.into_owned(), font, color);
     job.break_on_newline = true;
-    job.wrap.max_width = (rect.width() - inset).max(0.0);
+    job.wrap.max_width = width;
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
     let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
-    let elided = galley.elided || text.ends_with('…');
+    let elided = galley.elided || shortened;
     let pos = egui::pos2(rect.left() + inset, rect.center().y - galley.size().y * 0.5);
     ui.painter().galley(pos, galley, color);
     elided

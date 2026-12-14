@@ -19,6 +19,7 @@ mod aws_http;
 mod aws_identity;
 #[cfg(all(test, unix, not(target_arch = "wasm32")))]
 mod aws_process_tests;
+mod bidi_text;
 #[cfg(not(target_arch = "wasm32"))]
 mod cassandra_backend;
 mod cassandra_connection;
