@@ -360,6 +360,8 @@ impl Rustable {
                 .map(|v| db::preview(v, if inspector { 4096 } else { 180 }).into_owned())
                 .unwrap_or_else(|| "DEFAULT".into())
         };
+        let font = egui::TextStyle::Monospace.resolve(ui.style());
+        let text = crate::bidi_text::fit(ui, &text, &font, ui.available_width());
         let label = ui.add(
             egui::Label::new(RichText::new(text).monospace().color(if value.is_none() {
                 MUTED

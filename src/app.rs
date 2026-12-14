@@ -4749,7 +4749,8 @@ Right-click to inspect or remove individual changes",
                                                 start_edit = draft;
                                             }
                                         } else {
-                                            inspector_value_preview(ui, text.as_ref(), matches!(value, Value::Null)).on_hover_text(text.as_ref());
+                                            let response = inspector_value_preview(ui, text.as_ref(), matches!(value, Value::Null));
+                                            crate::bidi_text::hover(response, text.as_ref());
                                         }
                                 });
                                     });
@@ -10355,7 +10356,9 @@ pub(crate) fn inspector_value_preview(
             .monospace()
             .color(ui.visuals().weak_text_color())
     } else {
-        RichText::new(text).monospace()
+        let font = egui::TextStyle::Monospace.resolve(ui.style());
+        let shown = crate::bidi_text::fit(ui, text, &font, ui.available_width());
+        RichText::new(shown).monospace()
     };
     let size = egui::vec2(ui.available_width(), 22.0);
     ui.allocate_ui_with_layout(
@@ -10684,11 +10687,13 @@ fn paint_grid_text_aligned(
     fit: bool,
     numeric: bool,
 ) {
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        text.to_owned(),
-        egui::FontId::monospace(12.0),
-        color,
-    );
+    let font = egui::FontId::monospace(12.0);
+    let shown = if fit {
+        crate::bidi_text::display(text)
+    } else {
+        crate::bidi_text::fit(ui, text, &font, ui.available_width())
+    };
+    let mut job = egui::text::LayoutJob::simple_singleline(shown.into_owned(), font, color);
     job.break_on_newline = true;
     if !fit {
         job.wrap.max_width = ui.available_width();
@@ -10811,8 +10816,27 @@ fn inline_value(ui: &mut egui::Ui, edit: &mut Option<CellEdit>) -> bool {
     if draft.focus {
         ui.memory_mut(|memory| memory.request_focus(id));
     }
+    // An idle inspector field reads like the grid; once focused it holds the
+    // stored characters, so the caret and selection match what is edited.
+    let shape = draft.inspector
+        && !draft.focus
+        && !ui.memory(|m| m.has_focus(id))
+        && crate::bidi_text::needs_display_order(&draft.text);
+    let mut shaped = |ui: &egui::Ui, text: &dyn egui::TextBuffer, width: f32| {
+        let font = egui::TextStyle::Monospace.resolve(ui.style());
+        let shown = crate::bidi_text::fit(ui, text.as_str(), &font, width).into_owned();
+        let color = ui
+            .visuals()
+            .override_text_color
+            .unwrap_or_else(|| ui.visuals().widgets.inactive.text_color());
+        ui.fonts_mut(|fonts| fonts.layout_no_wrap(shown, font, color))
+    };
+    let mut input = TextEdit::singleline(&mut draft.text);
+    if shape {
+        input = input.layouter(&mut shaped);
+    }
     let response = ui.add(
-        TextEdit::singleline(&mut draft.text)
+        input
             .hint_text(
                 RichText::new(if draft.kind == 5 {
                     "DEFAULT"
@@ -11434,6 +11458,71 @@ mod interaction_tests {
                 assert!(text.contains("known_column"));
             }
         }
+    }
+
+    #[test]
+    fn grid_and_inspector_paint_urdu_joined_and_right_to_left() {
+        let ctx = egui::Context::default();
+        let output = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                paint_grid_text(ui, "کو", Color32::WHITE, false);
+                paint_grid_text(ui, "ہے", Color32::WHITE, true);
+                inspector_value_preview(ui, "اس", false);
+            });
+        });
+        let painted: Vec<&str> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            painted,
+            ["\u{FEEE}\u{FB90}", "\u{FBAF}\u{FBA8}", "\u{FEB1}\u{FE8D}"]
+        );
+    }
+
+    #[test]
+    fn unfocused_inspector_input_is_shaped_without_changing_its_value() {
+        let ctx = egui::Context::default();
+        let mut draft = Some(CellEdit {
+            insert_id: None,
+            advance: 0,
+            table: "t".into(),
+            row: Vec::new(),
+            column: "name".into(),
+            original_value: Value::Text("کو".into()),
+            text: "کو".into(),
+            kind: 3,
+            focus: false,
+            inspector: true,
+            bulk_rows: Vec::new(),
+            bulk_changed: false,
+            undo_initialized: false,
+        });
+        let mut paint = |draft: &mut Option<CellEdit>| {
+            let output = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    inline_value(ui, draft);
+                });
+            });
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect::<String>()
+        };
+        assert_eq!(paint(&mut draft), "\u{FEEE}\u{FB90}");
+        assert_eq!(draft.as_ref().unwrap().text, "کو");
+        // Editing shows the stored characters, so the caret matches them.
+        draft.as_mut().unwrap().focus = true;
+        paint(&mut draft);
+        assert_eq!(paint(&mut draft), "کو");
     }
 
     #[test]

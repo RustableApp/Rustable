@@ -5074,6 +5074,7 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "tokio-util",
+ "unicode-bidi",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
