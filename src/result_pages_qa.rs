@@ -134,7 +134,39 @@ impl Rustable {
                     Appearance::Dark
                 };
                 apply_theme(&cc.egui_ctx, app.prefs.appearance);
-                if std::env::var_os("RUSTABLE_RESULT_PROGRESSIVE").is_some() {
+                if let Ok(mode) = std::env::var("RUSTABLE_RESULT_RTL") {
+                    let grid = Arc::new(Grid {
+                        columns: vec!["id".into(), "name".into(), "plan".into()],
+                        rows: [
+                            ("سارة أحمد", "اشتراك شهري"),
+                            ("علی خان", "اکاؤنٹ نمبر ۱۱۲۱"),
+                            ("Bank بینک 1121", "Standard"),
+                            ("خدمة العملاء والدعم الفني", "Premium 👩‍💻"),
+                            ("السَّلَامُ عَلَيْكُمْ", "سلام"),
+                            ("東京 · کراچی", "Basic"),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, (name, plan))| {
+                            vec![
+                                Value::Integer(i as i64 + 1),
+                                Value::Text(name.into()),
+                                Value::Text(plan.into()),
+                            ]
+                        })
+                        .collect(),
+                        ..Default::default()
+                    });
+                    app.tabs[0].grid = grid.clone();
+                    app.tabs[0].results = vec![grid];
+                    app.inspector = true;
+                    app.selected = app
+                        .row_selection
+                        .select_all(if mode == "transpose" { 2 } else { 1 }, 0);
+                    if mode == "transpose" {
+                        app.toggle_transpose();
+                    }
+                } else if std::env::var_os("RUSTABLE_RESULT_PROGRESSIVE").is_some() {
                     let mut grid = (*app.tabs[0].grid).clone();
                     grid.fetching = true;
                     grid.stream_id = 42;

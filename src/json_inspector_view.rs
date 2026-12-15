@@ -393,20 +393,31 @@ impl Inspector {
                             } else {
                                 ui.add_space(18.0);
                             }
-                            ui.add(
-                                egui::Label::new(egui::RichText::new(&node.label).monospace())
+                            let font = egui::TextStyle::Monospace.resolve(ui.style());
+                            let shown =
+                                crate::bidi_text::fit(ui, &node.label, &font, ui.available_width());
+                            let response = ui.add(
+                                egui::Label::new(egui::RichText::new(shown).monospace())
                                     .truncate()
                                     .selectable(false),
-                            )
-                            .on_hover_text(&node.label);
+                            );
+                            crate::bidi_text::hover(response, &node.label);
                         });
                         row.col(|ui| {
-                            ui.add(
-                                egui::Label::new(egui::RichText::new(&node.summary).monospace())
+                            let font = egui::TextStyle::Monospace.resolve(ui.style());
+                            let shown = crate::bidi_text::fit(
+                                ui,
+                                &node.summary,
+                                &font,
+                                ui.available_width(),
+                            );
+                            let response = ui.add(
+                                egui::Label::new(egui::RichText::new(shown).monospace())
                                     .truncate()
                                     .selectable(false),
-                            )
-                            .on_hover_text(format!("{:?} · {}", node.kind, node.summary));
+                            );
+                            let full = format!("{:?} · {}", node.kind, node.summary);
+                            crate::bidi_text::hover(response, &full);
                         });
                         if row.response().clicked() {
                             select = Some(id);
@@ -517,6 +528,24 @@ mod tests {
             modifiers: egui::Modifiers::NONE,
         }]
     }
+    #[test]
+    fn rtl_tree_shows_joined_labels_but_copies_original_json() {
+        let ctx = egui::Context::default();
+        let source: Arc<str> = Arc::from(r#"{"نام":"سلام 👩‍💻"}"#);
+        let mut inspector = prepared(source.clone());
+        frame(&ctx, &mut inspector, &source, vec![]);
+        let output = frame(&ctx, &mut inspector, &source, vec![]);
+        let label = crate::bidi_text::display(r#""نام""#);
+        let field = find_text(&output.shapes, &label).expect("joined field");
+        frame(&ctx, &mut inspector, &source, click(field));
+        let output = frame(&ctx, &mut inspector, &source, vec![]);
+        let copy = find_text(&output.shapes, "Copy value").unwrap();
+        let output = frame(&ctx, &mut inspector, &source, click(copy));
+        assert!(output.platform_output.commands.iter().any(|command|
+            matches!(command, egui::OutputCommand::CopyText(text) if text == r#""سلام 👩‍💻""#)));
+        assert_eq!(inspector.path.as_ref().unwrap().as_ref().unwrap(), "/نام");
+    }
+
     #[test]
     fn tree_selection_keyboard_and_copy_preserve_exact_value() {
         let ctx = egui::Context::default();

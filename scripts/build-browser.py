@@ -40,6 +40,10 @@ with tempfile.TemporaryDirectory(prefix='.rustable-demo-', dir=destination.paren
     licenses.mkdir(exist_ok=True)
     shutil.copytree(root/'assets/redis', licenses/'redis-command-metadata', dirs_exist_ok=True)
     metadata=json.loads(subprocess.check_output(['mise','exec','--','cargo','metadata','--locked','--format-version','1','--filter-platform','wasm32-unknown-unknown','--manifest-path',str(package/'Cargo.toml')]))
+    arabic_notices=licenses/'NotoSansArabic'
+    arabic_notices.mkdir()
+    for name in ['NotoSansArabic-OFL.txt', 'README.md']:
+        shutil.copy2(root/'assets/fonts'/name,arabic_notices/name)
     font_notices=licenses/'NotoEmoji'
     font_notices.mkdir()
     for name in ['NotoEmoji-OFL.txt', 'README.md']:
@@ -58,6 +62,7 @@ with tempfile.TemporaryDirectory(prefix='.rustable-demo-', dir=destination.paren
         shutil.copy2(root/'assets/icons/databases'/name, database_notices/name)
     index=['Inter: OFL-1.1 (see Inter/Inter-OFL.txt)',
            'Devicon database icons: MIT (see Devicon/LICENSE)',
+           'Noto Sans Arabic: OFL-1.1 (see NotoSansArabic/NotoSansArabic-OFL.txt)',
            'Noto Emoji: OFL-1.1 (see NotoEmoji/NotoEmoji-OFL.txt)',
            'Lucide: ISC and MIT (see Lucide/LICENSE)']
     (out/'fonts').mkdir()

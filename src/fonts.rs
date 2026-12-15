@@ -62,6 +62,13 @@ fn definitions(font: Option<Arc<FontData>>) -> FontDefinitions {
         .get_mut(&FontFamily::Proportional)
         .unwrap()
         .insert(0, "Inter-Regular".into());
+    let arabic = "noto-sans-arabic";
+    definitions.font_data.insert(
+        arabic.into(),
+        Arc::new(FontData::from_static(include_bytes!(
+            "../assets/fonts/NotoSansArabic-Regular.ttf"
+        ))),
+    );
     let emoji = "noto-emoji-fallback";
     definitions.font_data.insert(
         emoji.into(),
@@ -75,6 +82,7 @@ fn definitions(font: Option<Arc<FontData>>) -> FontDefinitions {
     for family in [FontFamily::Proportional, FontFamily::Monospace] {
         let fonts = definitions.families.entry(family).or_default();
         fonts.push(emoji.into());
+        fonts.push(arabic.into());
         if font.is_some() {
             fonts.push(FALLBACK.into());
         }
@@ -170,6 +178,24 @@ mod tests {
                 .is_empty()
         );
         assert!(!output.textures_delta.set.is_empty());
+    }
+
+    #[test]
+    fn arabic_and_urdu_render_before_system_fallback_loads() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(definitions(None));
+        let _ = ctx.run(Default::default(), |ctx| {
+            ctx.fonts_mut(|fonts| {
+                for font in [
+                    egui::FontId::monospace(12.0),
+                    egui::FontId::proportional(13.0),
+                ] {
+                    let text = "السَّلَامُ عَلَيْكُمْ کو ہے اس بینک ٹھنڈے ۱۲۳";
+                    assert!(fonts.has_glyphs(&font, text));
+                    assert!(fonts.has_glyphs(&font, &crate::bidi_text::display(text)));
+                }
+            });
+        });
     }
 
     #[test]

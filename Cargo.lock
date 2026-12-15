@@ -5023,7 +5023,7 @@ dependencies = [
 
 [[package]]
 name = "rustable"
-version = "0.5.5"
+version = "0.5.6"
 dependencies = [
  "aes",
  "aws-config",
@@ -5074,6 +5074,8 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "tokio-util",
+ "unicode-bidi",
+ "unicode-segmentation",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

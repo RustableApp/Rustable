@@ -311,6 +311,11 @@ fn source_notice_files(package: &Value) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 fn font_notices(root: &Path, destination: &Path) -> Result<()> {
+    let arabic = destination.join("NotoSansArabic");
+    fs::create_dir_all(&arabic)?;
+    for name in ["NotoSansArabic-OFL.txt", "README.md"] {
+        fs::copy(root.join("assets/fonts").join(name), arabic.join(name))?;
+    }
     let target = destination.join("NotoEmoji");
     fs::create_dir_all(&target)?;
     for name in ["NotoEmoji-OFL.txt", "README.md"] {
@@ -650,6 +655,10 @@ mod tests {
             );
         }
         assert!(!destination.join("NotoEmoji/NotoEmoji.ttf").exists());
+        assert_eq!(
+            fs::read(destination.join("NotoSansArabic/NotoSansArabic-OFL.txt")).unwrap(),
+            fs::read(root.join("assets/fonts/NotoSansArabic-OFL.txt")).unwrap()
+        );
         assert_eq!(
             fs::read(destination.join("Inter/Inter-OFL.txt")).unwrap(),
             fs::read(root.join("assets/fonts/Inter-OFL.txt")).unwrap()

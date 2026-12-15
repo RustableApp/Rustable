@@ -4741,8 +4741,7 @@ Right-click to inspect or remove individual changes",
                                         if self.edit.as_ref().is_some_and(|e| e.inspector && e.table == edit_table.as_str() && e.column == *name && e.row == *row) {
                                             finish |= inline_value(ui, &mut self.edit);
                                         } else if writable {
-                                            // Render the real input before focus, using the same ID as
-                                            // the retained draft so the first click places the caret.
+                                            // The idle field and the retained editor share a focus ID.
                                             let mut draft = Some(CellEdit { bulk_rows: Vec::new(), bulk_changed: false, undo_initialized: false, insert_id: None, advance: 0, table: edit_table.clone(), row: row.clone(), original_value: original_value.clone(), column: name.clone(), text: if matches!(value, Value::Null) { String::new() } else { db::display(value) }, kind: match value { Value::Null => 0, Value::Integer(_) => 1, Value::Real(_) => 2, _ => 3 }, focus: false, inspector: true });
                                             let id = cell_edit_id(ui, draft.as_ref().unwrap());
                                             inline_value(ui, &mut draft);
@@ -4750,7 +4749,8 @@ Right-click to inspect or remove individual changes",
                                                 start_edit = draft;
                                             }
                                         } else {
-                                            inspector_value_preview(ui, text.as_ref(), matches!(value, Value::Null)).on_hover_text(text.as_ref());
+                                            let response = inspector_value_preview(ui, text.as_ref(), matches!(value, Value::Null));
+                                            crate::bidi_text::hover(response, text.as_ref());
                                         }
                                 });
                                     });
@@ -10356,7 +10356,9 @@ pub(crate) fn inspector_value_preview(
             .monospace()
             .color(ui.visuals().weak_text_color())
     } else {
-        RichText::new(text).monospace()
+        let font = egui::TextStyle::Monospace.resolve(ui.style());
+        let shown = crate::bidi_text::fit(ui, text, &font, ui.available_width());
+        RichText::new(shown).monospace()
     };
     let size = egui::vec2(ui.available_width(), 22.0);
     ui.allocate_ui_with_layout(
@@ -10685,11 +10687,13 @@ fn paint_grid_text_aligned(
     fit: bool,
     numeric: bool,
 ) {
-    let mut job = egui::text::LayoutJob::simple_singleline(
-        text.to_owned(),
-        egui::FontId::monospace(12.0),
-        color,
-    );
+    let font = egui::FontId::monospace(12.0);
+    let shown = if fit {
+        crate::bidi_text::display(text)
+    } else {
+        crate::bidi_text::fit(ui, text, &font, ui.available_width())
+    };
+    let mut job = egui::text::LayoutJob::simple_singleline(shown.into_owned(), font, color);
     job.break_on_newline = true;
     if !fit {
         job.wrap.max_width = ui.available_width();
@@ -10781,13 +10785,43 @@ fn inline_value(ui: &mut egui::Ui, edit: &mut Option<CellEdit>) -> bool {
     };
     let id = cell_edit_id(ui, draft);
     if !draft.undo_initialized {
+        // A reordered preview can have fewer glyphs than source characters.
+        // Keep it out of TextEdit's hit testing, selection and undo history.
+        let preview =
+            draft.inspector && !draft.focus && crate::bidi_text::needs_display_order(&draft.text);
+        if preview && !ui.memory(|m| m.has_focus(id)) {
+            let font = egui::TextStyle::Monospace.resolve(ui.style());
+            let width = ui.available_width();
+            let shown = crate::bidi_text::fit(ui, &draft.text, &font, width);
+            let color = ui
+                .visuals()
+                .override_text_color
+                .unwrap_or_else(|| ui.visuals().widgets.inactive.text_color());
+            let galley =
+                ui.fonts_mut(|fonts| fonts.layout_no_wrap(shown.into_owned(), font, color));
+            let (_, rect) = ui.allocate_space(egui::vec2(width, galley.size().y));
+            let response = ui
+                .interact(rect, id, egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::Text);
+            ui.painter_at(rect).galley(rect.min, galley, color);
+            if response.clicked() {
+                response.request_focus();
+                let key = egui::Id::new((ui.ctx().viewport_id(), "active-cell-editor"));
+                ui.ctx().data_mut(|data| data.insert_temp(key, id));
+                ui.ctx().request_repaint();
+            }
+            return false;
+        }
         draft.undo_initialized = true;
-        // Each cell editing session starts its own typing history.
+        // The first click opens the logical buffer at the end. All subsequent
+        // clicks use its real glyph positions, including after a ligature.
         let mut state = egui::text_edit::TextEditState::default();
-        let cursor = egui::text::CCursorRange::two(
-            egui::text::CCursor::new(0),
-            egui::text::CCursor::new(draft.text.chars().count()),
-        );
+        let end = egui::text::CCursor::new(draft.text.chars().count());
+        let cursor = if preview {
+            egui::text::CCursorRange::one(end)
+        } else {
+            egui::text::CCursorRange::two(egui::text::CCursor::new(0), end)
+        };
         state.cursor.set_char_range(Some(cursor));
         let mut undoer = state.undoer();
         undoer.add_undo(&(cursor, draft.text.clone()));
@@ -10921,6 +10955,60 @@ mod inline_edit_tests {
             inspector: false,
         }
     }
+    #[test]
+    fn rtl_inspector_activation_never_uses_display_offsets_for_typing() {
+        for source in ["سلام", "کو", "السلام عليكم ورحمة الله وبركاته", "👩‍💻 שלום"]
+        {
+            let ctx = egui::Context::default();
+            let mut field = draft(3, source);
+            field.inspector = true;
+            let mut edit = Some(field);
+            let frame = |edit: &mut Option<CellEdit>, events| {
+                let _ = ctx.run(
+                    egui::RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        egui::CentralPanel::default().show(ctx, |ui| {
+                            ui.set_width(65.0);
+                            inline_value(ui, edit);
+                        });
+                    },
+                );
+            };
+            frame(&mut edit, vec![]);
+            let pos = egui::pos2(69.0, 14.0);
+            for pressed in [true, false] {
+                frame(
+                    &mut edit,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: Default::default(),
+                        },
+                    ],
+                );
+            }
+            frame(&mut edit, vec![egui::Event::Text("X".into())]);
+            assert_eq!(edit.as_ref().unwrap().text, format!("{source}X"));
+            frame(
+                &mut edit,
+                vec![egui::Event::Key {
+                    key: egui::Key::Z,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::COMMAND,
+                }],
+            );
+            assert_eq!(edit.as_ref().unwrap().text, source);
+        }
+    }
+
     #[test]
     fn typed_inline_values_preserve_null_and_text_distinction() {
         assert_eq!(parse_cell_value(&draft(0, "")), Ok(Value::Null));
@@ -11435,6 +11523,71 @@ mod interaction_tests {
                 assert!(text.contains("known_column"));
             }
         }
+    }
+
+    #[test]
+    fn grid_and_inspector_paint_urdu_joined_and_right_to_left() {
+        let ctx = egui::Context::default();
+        let output = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                paint_grid_text(ui, "کو", Color32::WHITE, false);
+                paint_grid_text(ui, "ہے", Color32::WHITE, true);
+                inspector_value_preview(ui, "اس", false);
+            });
+        });
+        let painted: Vec<&str> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            painted,
+            ["\u{FEEE}\u{FB90}", "\u{FBAF}\u{FBA8}", "\u{FEB1}\u{FE8D}"]
+        );
+    }
+
+    #[test]
+    fn unfocused_inspector_input_is_shaped_without_changing_its_value() {
+        let ctx = egui::Context::default();
+        let mut draft = Some(CellEdit {
+            insert_id: None,
+            advance: 0,
+            table: "t".into(),
+            row: Vec::new(),
+            column: "name".into(),
+            original_value: Value::Text("کو".into()),
+            text: "کو".into(),
+            kind: 3,
+            focus: false,
+            inspector: true,
+            bulk_rows: Vec::new(),
+            bulk_changed: false,
+            undo_initialized: false,
+        });
+        let paint = |draft: &mut Option<CellEdit>| {
+            let output = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    inline_value(ui, draft);
+                });
+            });
+            output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect::<String>()
+        };
+        assert_eq!(paint(&mut draft), "\u{FEEE}\u{FB90}");
+        assert_eq!(draft.as_ref().unwrap().text, "کو");
+        // Editing shows the stored characters, so the caret matches them.
+        draft.as_mut().unwrap().focus = true;
+        paint(&mut draft);
+        assert_eq!(paint(&mut draft), "کو");
     }
 
     #[test]

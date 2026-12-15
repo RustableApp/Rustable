@@ -20,3 +20,9 @@ release https://github.com/rsms/inter/releases/tag/v4.1 (extras/ttf).
 Licensed under SIL OFL 1.1 (Inter-OFL.txt). Regular is the UI default, Medium is
 used for controls/connection names/active tabs, and SemiBold for headings.
 Monospace fonts are unchanged. All three weights retain emoji and Unicode fallbacks.
+
+Noto Sans Arabic Regular provides Arabic and Urdu letters and contextual
+presentation forms for native and browser views, including before other
+fallback fonts load. Unmodified hinted TrueType font from
+https://github.com/notofonts/noto-fonts/tree/ffebf8c1ee449e544955a7e813c54f9b73848eac/hinted/ttf/NotoSansArabic
+under the SIL Open Font License 1.1 (NotoSansArabic-OFL.txt).
