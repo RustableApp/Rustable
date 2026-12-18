@@ -32,7 +32,9 @@ jobs:
     # Cold-cache runs after large dependency or cache-key changes need headroom:
     # a timed-out job skips its cache save, so a too-tight limit keeps every run
     # cold. A cold Windows run took 74 minutes.
-    timeout-minutes: 90
+    # Windows also reached 90 minutes during cache upload.
+    # Cold Intel builds exceeded 90 minutes after tests and language servers.
+    timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 180 || matrix.os == 'windows-latest' && 120 || 90 }}
     env:
       # Line tables keep panic backtraces readable while shrinking test binaries,
       # link time and the dependency cache. Keep this identical in release.yml:

@@ -25,7 +25,8 @@ jobs:
       matrix:
         os: ${{ startsWith(inputs.platform, 'macos-') && fromJSON(format('["{0}"]', inputs.platform)) || fromJSON('["macos-15", "macos-15-intel", "windows-latest", "ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    # Cold Intel builds exceeded 90 minutes after tests and language servers.
+    timeout-minutes: ${{ matrix.os == 'macos-15-intel' && 180 || 120 }}
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
       # Matches ci.yml so both workflows share one rust-cache key. It only
