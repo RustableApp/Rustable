@@ -9,6 +9,7 @@ A native database client with **24 connection types**: SQL databases and warehou
 ## Download
 
 - [macOS · Apple Silicon](https://github.com/RustableApp/Rustable/releases/latest/download/Rustable-macos-arm64.dmg)
+- [macOS · Intel](https://github.com/RustableApp/Rustable/releases/latest/download/Rustable-macos-x86_64.dmg)
 - [Windows · x64](https://github.com/RustableApp/Rustable/releases/latest/download/Rustable-windows-x86_64.zip)
 - [Linux · x64](https://github.com/RustableApp/Rustable/releases/latest/download/Rustable-linux-x86_64.tar.gz)
 
