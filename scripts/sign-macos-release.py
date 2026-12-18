@@ -81,7 +81,11 @@ with tempfile.TemporaryDirectory(prefix='rustable-signing-') as temporary:
                 kind = run('file', '-b', str(path), capture_output=True, text=True).stdout
                 if 'Mach-O' in kind:
                     run('lipo', str(path), '-verify_arch', arch)
-                    sign(path)
+                    # codesign treats the main executable as the entire bundle.
+                    # Intel helpers may have no linker signature, so finish them
+                    # before signing the main executable via sign(app) below.
+                    if path != app / 'Contents/MacOS/rustable':
+                        sign(path)
             elif path.suffix in ('.app', '.xpc', '.framework'):
                 sign(path)
         sign(app)

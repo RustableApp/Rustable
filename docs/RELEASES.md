@@ -6,7 +6,7 @@ GitHub Actions has three separate workflows:
 - Package candidates: manually requested complete app/LSP/license bundles, retained as CI artifacts. macOS candidates are explicitly unsigned.
 - Signed release: an existing vX.Y.Z tag matching Cargo.toml. Builds every platform, signs and notarizes macOS, generates its signed Sparkle feed, and creates a GitHub draft only after all platform jobs succeed and Build and test has passed on main for the tagged commit. It does not repeat the test suite itself: Build and test runs lint, tests and packaging tests for that commit in parallel. If that run fails or is missing, fix or re-run it, then re-run only the failed draft job.
 
-The [latest stable release](https://github.com/RustableApp/Rustable/releases/latest) includes separate macOS packages for Apple Silicon (`arm64`) and Intel (`x86_64`) starting with v0.5.8. Verify the DMG, ZIP and matching Sparkle feed for each architecture before publishing.
+The [latest stable release](https://github.com/RustableApp/Rustable/releases/latest) includes separate macOS packages for Apple Silicon (`arm64`) and Intel (`x86_64`) starting with v0.5.9. Verify the DMG, ZIP and matching Sparkle feed for each architecture before publishing.
 
 The first release, v0.1.0, is published. See [its verification record](RELEASE-0.1.0-VERIFICATION.md) for build provenance and validation limits. Windows SSH transport uses Unix control sockets and needs a Windows implementation before parity can be claimed. Intel macOS, native Windows/Linux acceptance, and end-to-end Sparkle old-to-new installation remain followup verification gates for full platform parity. Windows ZIP and Linux tar.gz are portable packages, not OS installers or automatic-update implementations.
 

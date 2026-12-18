@@ -15046,12 +15046,16 @@ mod vim_editor_tests {
     }
     fn editor(vim: bool, sql: &str) -> (egui::Context, Rustable) {
         let ctx = egui::Context::default();
-        let mut app = Rustable::with_preferences(
+        // Opening a database would request a worker repaint at an arbitrary
+        // frame during the editor's idle repaint assertion.
+        let mut app = Rustable::with_optional_connection(
             &ctx,
             Preferences {
                 vim_mode: vim,
                 ..Default::default()
             },
+            None,
+            None,
         );
         app.tabs[0].sql = sql.into();
         // Focus is requested on the first frame and its event filter applies after.
