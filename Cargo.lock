@@ -5023,7 +5023,7 @@ dependencies = [
 
 [[package]]
 name = "rustable"
-version = "0.5.7"
+version = "0.5.8"
 dependencies = [
  "aes",
  "aws-config",
