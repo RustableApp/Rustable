@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-latest, ubuntu-24.04]
+        os: [macos-15, macos-15-intel, windows-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     # Cold-cache runs after large dependency or cache-key changes need headroom:
     # a timed-out job skips its cache save, so a too-tight limit keeps every run

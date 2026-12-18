@@ -80,6 +80,7 @@ with tempfile.TemporaryDirectory(prefix='rustable-signing-') as temporary:
             if path.is_file():
                 kind = run('file', '-b', str(path), capture_output=True, text=True).stdout
                 if 'Mach-O' in kind:
+                    run('lipo', str(path), '-verify_arch', arch)
                     sign(path)
             elif path.suffix in ('.app', '.xpc', '.framework'):
                 sign(path)

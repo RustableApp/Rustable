@@ -12,7 +12,7 @@ on:
         description: Build all packages or recover only macOS without repeating other jobs
         type: choice
         default: all
-        options: [all, macos-15, macos-26]
+        options: [all, macos-15, macos-15-intel, macos-26]
 permissions:
   contents: read
 concurrency:
@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ startsWith(inputs.platform, 'macos-') && fromJSON(format('["{0}"]', inputs.platform)) || fromJSON('["macos-15", "windows-latest", "ubuntu-24.04"]') }}
+        os: ${{ startsWith(inputs.platform, 'macos-') && fromJSON(format('["{0}"]', inputs.platform)) || fromJSON('["macos-15", "macos-15-intel", "windows-latest", "ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     env:
@@ -187,9 +187,11 @@ jobs:
       - name: Verify complete asset set and checksum
         run: |
           test -s dist/Rustable-wasm-demo.tar.gz
-          test -s dist/Rustable-macos-arm64.dmg
-          test -s dist/Rustable-macos-arm64.zip
-          test -s dist/appcast-macos-arm64.xml
+          for arch in arm64 x86_64; do
+            test -s "dist/Rustable-macos-$arch.dmg"
+            test -s "dist/Rustable-macos-$arch.zip"
+            test -s "dist/appcast-macos-$arch.xml"
+          done
           test -s dist/Rustable-windows-x86_64.zip
           test -s dist/Rustable-linux-x86_64.tar.gz
           cd dist

@@ -9,7 +9,7 @@ on:
         description: Platform to package
         type: choice
         default: all
-        options: [all, windows-latest, macos-15, ubuntu-24.04]
+        options: [all, windows-latest, macos-15, macos-15-intel, ubuntu-24.04]
 permissions:
   contents: read
 jobs:
@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ inputs.platform == 'all' && fromJSON('["macos-15", "windows-latest", "ubuntu-24.04"]') || fromJSON(format('["{0}"]', inputs.platform)) }}
+        os: ${{ inputs.platform == 'all' && fromJSON('["macos-15", "macos-15-intel", "windows-latest", "ubuntu-24.04"]') || fromJSON(format('["{0}"]', inputs.platform)) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
@@ -63,7 +63,9 @@ jobs:
       - run: python scripts/package-release.py
       - name: Archive unsigned macOS candidate
         if: runner.os == 'macOS'
-        run: ditto -c -k --sequesterRsrc --keepParent target/packages/Rustable-darwin-arm64/Rustable.app dist/Rustable-macos-arm64-unsigned.zip
+        run: |
+          arch=$(uname -m)
+          ditto -c -k --sequesterRsrc --keepParent "target/packages/Rustable-darwin-$arch/Rustable.app" "dist/Rustable-macos-$arch-unsigned.zip"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: candidate-${{ runner.os }}-${{ runner.arch }}
