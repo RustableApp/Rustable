@@ -4445,6 +4445,20 @@ mod foreign_key_navigation_tests {
         assert_eq!(child.columns.len(), 2);
         assert_eq!(child.foreign_keys.len(), 1);
         assert_eq!(child.foreign_keys[0].columns, ["a", "b"]);
+        let sql = "SELECT c.b AS id, p.tenant AS a, c.a, p.id, c.b+1 AS b FROM fk_nav_child c JOIN fk_nav_parent p ON c.b=p.id WHERE p.tenant='b'";
+        let report = driver.execute(sql, true, &AtomicBool::new(false));
+        assert!(report.error.is_none(), "{:?}", report.error);
+        let grid = &report.grids[0];
+        let links = crate::result_links::joined(sql, driver.sql_dialect(), &catalog, grid).unwrap();
+        let link = links[0].as_ref().unwrap();
+        assert_eq!(link.slots, [2, 0]);
+        assert!(links[1].is_none() && links[3].is_none() && links[4].is_none());
+        let filters = link
+            .key
+            .filters_at(&grid.rows[0], |i| link.slots.get(i).copied())
+            .unwrap();
+        assert_eq!(filters[0].value, "a");
+        assert_eq!(filters[1].value, "3");
         let source = driver
             .browse(&Browse {
                 table: "fk_nav_child".into(),

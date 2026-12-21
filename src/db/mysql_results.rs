@@ -101,13 +101,22 @@ fn collect_inner<T: Protocol>(
             affected: usize::try_from(set.affected_rows()).unwrap_or(usize::MAX),
             ..Default::default()
         };
-        let header_bytes = grid
-            .columns
-            .iter()
-            .fold(std::mem::size_of::<Grid>(), |sum, name| {
-                sum.saturating_add(std::mem::size_of::<String>())
-                    .saturating_add(name.len())
+        let complete = row_limit == usize::MAX;
+        let mut header_bytes =
+            grid.columns
+                .iter()
+                .fold(std::mem::size_of::<Grid>(), |sum, name| {
+                    sum.saturating_add(std::mem::size_of::<String>())
+                        .saturating_add(name.len())
+                });
+        if complete {
+            header_bytes = columns.iter().fold(header_bytes, |sum, c| {
+                sum.saturating_add(std::mem::size_of::<Option<super::ColumnOrigin>>())
+                    .saturating_add(
+                        c.schema_ref().len() + c.org_table_ref().len() + c.org_name_ref().len(),
+                    )
             });
+        }
         if header_bytes > remaining {
             report.error.get_or_insert_with(|| {
                 "Result headers exceed the retained-result memory limit.".into()
@@ -121,7 +130,6 @@ fn collect_inner<T: Protocol>(
             continue;
         }
         remaining -= header_bytes;
-        let complete = row_limit == usize::MAX;
         let mut collector = super::result_store::Collector::new(remaining);
         let mut stream = if complete {
             collector.start_stream(&mut grid);
@@ -199,6 +207,21 @@ fn collect_inner<T: Protocol>(
                     .map(|row| super::result_store::row_bytes(row))
                     .sum::<usize>(),
             );
+        }
+        if complete {
+            grid.column_origins = columns
+                .iter()
+                .map(|c| {
+                    if c.org_table_ref().is_empty() || c.org_name_ref().is_empty() {
+                        return None;
+                    }
+                    Some(super::ColumnOrigin {
+                        schema: std::str::from_utf8(c.schema_ref()).ok()?.into(),
+                        table: std::str::from_utf8(c.org_table_ref()).ok()?.into(),
+                        column: std::str::from_utf8(c.org_name_ref()).ok()?.into(),
+                    })
+                })
+                .collect();
         }
         grid.elapsed = set_started.elapsed();
         report.grids.push(Arc::new(grid));

@@ -57,6 +57,14 @@ fn retained_bytes(grid: &Grid) -> usize {
     let mut bytes = std::mem::size_of::<Grid>()
         + grid.columns.capacity() * std::mem::size_of::<String>()
         + grid.rows.capacity() * std::mem::size_of::<Vec<Value>>();
+    bytes = bytes.saturating_add(
+        grid.column_origins.capacity() * std::mem::size_of::<Option<crate::db::ColumnOrigin>>(),
+    );
+    for origin in grid.column_origins.iter().flatten() {
+        bytes = bytes.saturating_add(
+            origin.schema.capacity() + origin.table.capacity() + origin.column.capacity(),
+        );
+    }
     if let Some(source) = &grid.query_source {
         bytes = bytes
             .saturating_add(source.sql.capacity())

@@ -29,6 +29,7 @@ impl Rustable {
         } else {
             Default::default()
         };
+        let mut invalidate_joins = true;
         if refresh {
             // Completed query SQL is intentionally not retained for replay. Keep
             // editing enabled only when its source metadata is unchanged.
@@ -50,6 +51,7 @@ impl Rustable {
                 })
                 .map(|object| object.name.as_str())
                 .collect();
+            invalidate_joins = unchanged.len() != self.objects.len();
             for tab in &mut self.tabs {
                 if tab
                     .edit_target
@@ -58,6 +60,13 @@ impl Rustable {
                 {
                     tab.edit_target = None;
                 }
+            }
+        }
+        // A join may depend on several objects. Keep its mapping only while
+        // every previous source is unchanged within the same schema.
+        if invalidate_joins || self.schemas.selected != schemas.selected {
+            for tab in &mut self.tabs {
+                tab.joined_links = None;
             }
         }
         self.navigator.loaded = false;

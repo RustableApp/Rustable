@@ -31,6 +31,13 @@ use ::postgres::{
 use postgres_native_tls::MakeTlsConnector;
 use std::{error::Error, time::Instant};
 
+struct RelationOrigin {
+    schema: String,
+    table: String,
+    // Attribute numbers can have gaps after DROP COLUMN.
+    columns: std::collections::HashMap<i16, String>,
+}
+
 pub(super) struct PostgresDriver {
     client: Client,
     config: crate::connection::PostgresConfig,
@@ -41,7 +48,7 @@ pub(super) struct PostgresDriver {
     browse_catalog: Vec<(String, Row)>,
     edit_catalog: Option<std::collections::BTreeMap<String, changes::Table>>,
     browse_hints: Vec<Object>,
-    result_origins: std::collections::HashMap<u32, (String, String)>,
+    result_origins: std::collections::HashMap<u32, RelationOrigin>,
 }
 
 impl PostgresDriver {
@@ -150,7 +157,7 @@ impl PostgresDriver {
              COALESCE(pg_catalog.pg_get_expr(d.adbin,d.adrelid),''), \
              EXISTS(SELECT 1 FROM pg_catalog.pg_index i WHERE i.indrelid=r.oid AND i.indisprimary AND a.attnum=ANY(i.indkey)), \
              (a.attgenerated <> '' OR a.attidentity <> ''), r.oid, \
-             CASE WHEN row_number() OVER (PARTITION BY r.relname ORDER BY a.attnum)=1 THEN ", relation_foreign_keys!(), " END \
+             CASE WHEN row_number() OVER (PARTITION BY r.relname ORDER BY a.attnum)=1 THEN ", relation_foreign_keys!(), " END, a.attnum \
              FROM pg_catalog.pg_class r JOIN pg_catalog.pg_namespace n ON n.oid=r.relnamespace \
              LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid=r.oid AND a.attnum>0 AND NOT a.attisdropped \
              LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum \
@@ -164,7 +171,13 @@ impl PostgresDriver {
                 return Err("Cancelled".into());
             }
             let relation: &str = row.get(0);
-            origins.insert(row.get::<_, u32>(8), (schema.clone(), relation.to_owned()));
+            let origin = origins
+                .entry(row.get::<_, u32>(8))
+                .or_insert_with(|| RelationOrigin {
+                    schema: schema.clone(),
+                    table: relation.to_owned(),
+                    columns: Default::default(),
+                });
             if objects
                 .last()
                 .is_none_or(|object| object.display_name() != relation)
@@ -188,6 +201,7 @@ impl PostgresDriver {
                 });
             }
             if let Some(name) = row.get::<_, Option<String>>(2) {
+                origin.columns.insert(row.get(10), name.clone());
                 objects.last_mut().unwrap().columns.push(Column {
                     name,
                     data_type: row.get(3),
@@ -385,6 +399,7 @@ impl Driver for PostgresDriver {
             return report;
         }
         let mut budget = BYTE_LIMIT;
+        let single_result = statements.len() == 1;
         for (index, statement) in statements.into_iter().enumerate() {
             if cancel.load(Ordering::Relaxed) {
                 report.error = Some(format!(
@@ -448,10 +463,27 @@ impl Driver for PostgresDriver {
                         .all(|column| {
                             column.table_oid() == Some(oid) && column.column_id().is_some()
                         })
-                        .then(|| self.result_origins.get(&oid).cloned())
+                        .then(|| self.result_origins.get(&oid))
                         .flatten()
+                        .map(|r| (r.schema.clone(), r.table.clone()))
                 });
+                let column_origins = if single_result {
+                    rows.columns()
+                        .iter()
+                        .map(|column| {
+                            let relation = self.result_origins.get(&column.table_oid()?)?;
+                            Some(ColumnOrigin {
+                                schema: relation.schema.clone(),
+                                table: relation.table.clone(),
+                                column: relation.columns.get(&column.column_id()?)?.clone(),
+                            })
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
                 let mut grid = collect_complete(rows, columns, budget, cancel)?;
+                grid.column_origins = column_origins;
                 grid.source = source;
                 grid.query_source = Some(super::QuerySource::statement(statement));
                 grid.elapsed = timer.elapsed();
@@ -2292,6 +2324,20 @@ mod foreign_key_navigation_tests {
         assert_eq!(child.columns.len(), 2);
         assert_eq!(child.foreign_keys.len(), 1);
         assert_eq!(child.foreign_keys[0].columns, ["a", "b"]);
+        let sql = "SELECT c.b AS id, p.tenant AS a, c.a, p.id, c.b+1 AS b FROM fk_nav_child c JOIN fk_nav_parent p ON c.b=p.id WHERE p.tenant='b'";
+        let report = driver.execute(sql, true, &AtomicBool::new(false));
+        assert!(report.error.is_none(), "{:?}", report.error);
+        let grid = &report.grids[0];
+        let links = crate::result_links::joined(sql, driver.sql_dialect(), &catalog, grid).unwrap();
+        let link = links[0].as_ref().unwrap();
+        assert_eq!(link.slots, [2, 0]);
+        assert!(links[1].is_none() && links[3].is_none() && links[4].is_none());
+        let filters = link
+            .key
+            .filters_at(&grid.rows[0], |i| link.slots.get(i).copied())
+            .unwrap();
+        assert_eq!(filters[0].value, "a");
+        assert_eq!(filters[1].value, "3");
         for _ in 0..2 {
             let source = driver
                 .browse(&Browse {

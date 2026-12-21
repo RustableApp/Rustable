@@ -279,6 +279,48 @@ impl Rustable {
                         .into(),
                     });
                 }
+                if std::env::var_os("RUSTABLE_JOIN_CAPTURE").is_some() {
+                    let tab = &mut app.tabs[0];
+                    tab.sql = "SELECT o.customer_id AS id, c.name, c.plan, c.id\nFROM orders o JOIN customers c ON c.id = o.customer_id LIMIT 5;".into();
+                    let grid = Arc::make_mut(&mut tab.grid);
+                    grid.columns.push("id".into());
+                    for row in &mut grid.rows {
+                        row.push(row[0].clone());
+                    }
+                    grid.column_origins = [
+                        ("orders", "customer_id"),
+                        ("customers", "name"),
+                        ("customers", "plan"),
+                        ("customers", "id"),
+                    ]
+                    .map(|(table, column)| {
+                        Some(db::ColumnOrigin {
+                            schema: "main".into(),
+                            table: table.into(),
+                            column: column.into(),
+                        })
+                    })
+                    .into();
+                    tab.results = vec![tab.grid.clone()];
+                    tab.executed_sql = Some(tab.sql.clone());
+                    app.objects = vec![Object {
+                        name: "orders".into(),
+                        kind: "table".into(),
+                        display_name: None,
+                        schema: None,
+                        metadata_error: None,
+                        ddl: String::new(),
+                        columns: vec![],
+                        foreign_keys: vec![db::foreign_keys::ForeignKey {
+                            name: "customer".into(),
+                            table: "customers".into(),
+                            schema: None,
+                            columns: vec!["customer_id".into()],
+                            referenced_columns: vec!["id".into()],
+                        }],
+                    }];
+                    app.update_query_edit_target(0);
+                }
                 if let Ok(engine) = std::env::var("RUSTABLE_QUERY_ENGINE") {
                     assert!(
                         matches!(

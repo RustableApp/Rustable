@@ -487,6 +487,9 @@ fn script(conn: &Connection, sql: &str, safe: bool, cancel: &AtomicBool) -> Scri
         }
         match query_with_budget(conn, &sql[range.clone()], safe, budget) {
             Ok(mut grid) => {
+                if statements.len() != 1 {
+                    grid.column_origins = vec![];
+                }
                 grid.query_source = Some(super::QuerySource::statement(&sql[range.clone()]));
                 let used = grid
                     .rows
@@ -577,6 +580,23 @@ fn query_into(
             })
             .then(|| (schema.to_owned(), table.to_owned()))
     });
+    // SQLite permits very long identifiers. Bound repeated names from wide
+    // joins separately from the row storage budget.
+    let mut origin_budget = BYTE_LIMIT;
+    let column_origins = metadata
+        .iter()
+        .map(|column| {
+            let schema = column.database_name()?;
+            let table = column.table_name()?;
+            let column = column.origin_name()?;
+            origin_budget = origin_budget.checked_sub(schema.len() + table.len() + column.len())?;
+            Some(ColumnOrigin {
+                schema: schema.into(),
+                table: table.into(),
+                column: column.into(),
+            })
+        })
+        .collect();
     let mut rows = statement.query([])?;
     let mut grid = Grid {
         columns: names,
@@ -630,6 +650,7 @@ fn query_into(
     }
     drop(rows);
     grid.source = source;
+    grid.column_origins = column_origins;
     grid.affected = (conn.total_changes() - changes_before) as usize;
     grid.elapsed = start.elapsed();
     Ok(grid)

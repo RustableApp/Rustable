@@ -2758,3 +2758,25 @@ Raw data is local in `target/fk-sizing-ui/` and `target/fk-sizing-hover.log`.
 Native dark 1280×760 and light 760×760 screenshots were inspected at 2×.
 Input-to-present latency, refresh rates, GPU, multi-window and multi-monitor
 behavior were not measured.
+
+### Relationship links in joins (2026-12-21)
+
+Compared with v0.5.10 (`f9deb31`) on Apple M4 Max, macOS 27.3 arm64,
+Rust 1.100.1, release profile. All 26 CPU comparisons passed in five alternating
+pairs. The query fixture used 760-point height, 1× scale, 20 warmups, 160 samples
+and a synthetic 30-second idle interval. Median per-run milliseconds follow.
+
+| Results / width | p50 | p95 | p99 | Maximum |
+| --- | --- | --- | --- | --- |
+| 0 / 1280 | 0.03242 → 0.03250 | 0.03458 → 0.03408 | 0.05838 → 0.05829 | 0.16267 → 0.15704 |
+| 4 / 1280 | 0.03913 → 0.03896 | 0.05475 → 0.05433 | 0.05846 → 0.06037 | 0.09413 → 0.09321 |
+| 128 / 760 | 0.04150 → 0.04133 | 0.05800 → 0.05679 | 0.06117 → 0.05879 | 0.09500 → 0.09283 |
+| 4 / 500 | 0.03933 → 0.03921 | 0.05558 → 0.05517 | 0.05875 → 0.05858 | 0.09212 → 0.09104 |
+
+With `RUSTABLE_JOIN_BENCH=1`, the candidate-only relationship hover benchmark
+uses a two-row SQLite left join with duplicate headings at 1200×800, the same
+warmup, sample count and idle interval. CPU p50/p95/p99/max were
+0.03383/0.03421/0.03446/0.03463 ms. Raw samples are local in `target/join-ui/`
+and `target/join-hover.log`. Native 2× captures with duplicate ID headings
+were inspected at 1280×760 dark and 760×760 light. Input-to-present latency,
+refresh rates, GPU, multi-window and multi-monitor behavior were not measured.

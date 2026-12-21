@@ -144,6 +144,7 @@ mod redis_vectors;
 mod redis_workspace;
 mod result_chart;
 mod result_edit;
+mod result_links;
 #[cfg(not(target_arch = "wasm32"))]
 mod result_navigation;
 mod result_pages;

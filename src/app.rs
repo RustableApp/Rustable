@@ -328,6 +328,7 @@ struct QueryTab {
     executed_sql: Option<String>,
     /// Base table whose rows the single current result exactly reproduces.
     edit_target: Option<crate::result_edit::Target>,
+    joined_links: Option<crate::result_links::Links>,
     pins: crate::result_pins::Pins,
     selected_pin: Option<usize>,
     cursor: std::ops::Range<usize>,
@@ -402,6 +403,7 @@ impl QueryTab {
             result_grid_focus: None,
             executed_sql: None,
             edit_target: None,
+            joined_links: None,
             pins: Default::default(),
             selected_pin: None,
             cursor: 0..0,
@@ -1389,18 +1391,17 @@ impl Rustable {
     /// Single, unpinned query results that reproduce one base table's rows can
     /// be edited like the Data view. Detection is catalog-only (no round trip).
     fn query_edit_target(&self) -> Option<&crate::result_edit::Target> {
-        let tab = self.tabs.get(self.tab)?;
-        self.query_source_target().filter(|_| !tab.grid.is_stored())
+        let tab = self.single_query_result()?;
+        tab.edit_target.as_ref().filter(|_| !tab.grid.is_stored())
     }
 
-    fn query_source_target(&self) -> Option<&crate::result_edit::Target> {
+    fn single_query_result(&self) -> Option<&QueryTab> {
         let tab = self.tabs.get(self.tab)?;
         (self.view == View::Query
             && tab.selected_pin.is_none()
             && tab.results.len() == 1
             && tab.result_index == 0)
-            .then_some(tab.edit_target.as_ref())
-            .flatten()
+            .then_some(tab)
     }
 
     /// Recognize a query result as editable using only the loaded catalog.
@@ -1412,9 +1413,10 @@ impl Rustable {
             return;
         };
         let sql = tab.executed_sql.take();
+        tab.joined_links = None;
         tab.edit_target = match (sql, tab.results.as_slice()) {
             (Some(sql), [grid]) if tab.result_error.is_none() && !grid.columns.is_empty() => {
-                crate::result_edit::target(
+                let target = crate::result_edit::target(
                     &sql,
                     dialect,
                     &self.objects,
@@ -1440,7 +1442,12 @@ impl Rustable {
                         })
                     }
                     _ => true,
-                })
+                });
+                if target.is_none() {
+                    tab.joined_links =
+                        crate::result_links::joined(&sql, dialect, &self.objects, grid);
+                }
+                target
             }
             _ => None,
         };
@@ -1487,6 +1494,7 @@ impl Rustable {
                         tab.grid = Arc::default();
                     }
                     tab.edit_target = None;
+                    tab.joined_links = None;
                     tab.result_error = Some(format!(
                         "Changes saved, but results could not be refreshed: {error}. Run the query again to reload the results."
                     ));
@@ -1917,6 +1925,7 @@ impl Rustable {
                     tab.result_pages = Default::default();
                     tab.selected_pin = None;
                     tab.edit_target = None;
+                    tab.joined_links = None;
                     tab.result_error = None;
                     tab.results.clear();
                     tab.result_index = 0;
@@ -2159,6 +2168,7 @@ impl Rustable {
                         tab.result_pages = Default::default();
                         tab.results.clear();
                         tab.edit_target = None;
+                        tab.joined_links = None;
                         tab.executed_sql = None;
                         tab.chart = Default::default();
                         tab.result_search.cancel();
@@ -2615,12 +2625,19 @@ impl Rustable {
         columns: &[String],
         row: &[Value],
     ) {
+        if let Some(filters) = key.filters(columns, row) {
+            self.open_relationship(key, filters);
+        }
+    }
+
+    fn open_relationship(
+        &mut self,
+        key: &db::foreign_keys::ForeignKey,
+        filters: Vec<db::filters::Filter>,
+    ) {
         if self.pending.is_some() || !self.finish_cell_edit() {
             return;
         }
-        let Some(filters) = key.filters(columns, row) else {
-            return;
-        };
         let dialect = crate::sql::Dialect::for_engine(&self.engine);
         if matches!(dialect, crate::sql::Dialect::Mysql(_))
             && key.schema.as_ref() != self.schemas.selected.as_ref()
@@ -6749,8 +6766,11 @@ Right-click to inspect or remove individual changes",
         let mut menu_action = None;
         let mut quick_filter = None;
         let mut follow_relation = None;
-        let result_keys = self
-            .query_source_target()
+        let query_result = self.single_query_result();
+        let joined_links = query_result.and_then(|tab| tab.joined_links.clone());
+        let joined_at = |column: usize| joined_links.as_ref()?.get(column)?.as_deref();
+        let result_keys = query_result
+            .and_then(|tab| tab.edit_target.as_ref())
             .map(|target| target.foreign_keys.clone());
         let numeric_columns: Vec<bool> = grid
             .columns
@@ -6823,6 +6843,7 @@ Right-click to inspect or remove individual changes",
             &width_scope,
             &grid.columns,
             sizing_keys.is_empty(),
+            joined_links.is_some(),
         ));
         let defaults = ui
             .ctx()
@@ -6838,9 +6859,11 @@ Right-click to inspect or remove individual changes",
             .map(|(_, widths)| widths)
             .unwrap_or_else(|| {
                 let mut widths = content_column_widths(ui, &grid);
-                if !sizing_keys.is_empty() {
-                    for (width, name) in widths.iter_mut().zip(&grid.columns) {
-                        if sizing_keys.iter().any(|key| key.columns.contains(name)) {
+                if !sizing_keys.is_empty() || joined_links.is_some() {
+                    for (index, (width, name)) in widths.iter_mut().zip(&grid.columns).enumerate() {
+                        if joined_at(index).is_some()
+                            || sizing_keys.iter().any(|key| key.columns.contains(name))
+                        {
                             *width += RELATIONSHIP_SPACE;
                         }
                     }
@@ -7304,7 +7327,9 @@ Right-click to inspect or remove individual changes",
                                         _ => ui.visuals().text_color(),
                                     }};
                                     let keys = if self.view == View::Data { self.foreign_keys.as_slice() } else { result_keys.as_deref().unwrap_or_default() };
-                                    let relationship = keys.iter().find(|key| key.columns.contains(&grid.columns[column]));
+                                    let joined = joined_at(column);
+                                    let relationship = joined.map(|link| link.key.as_ref())
+                                        .or_else(|| keys.iter().find(|key| key.columns.contains(&grid.columns[column])));
                                     if let Some(key) = relationship {
                                         let rect = ui.max_rect();
                                         let arrow = egui::Rect::from_center_size(egui::pos2(rect.right() - 8.0, rect.center().y), egui::vec2(16.0, rect.height()));
@@ -7315,7 +7340,10 @@ Right-click to inspect or remove individual changes",
                                         // A stored preview can contain truncated text. Only filter by full saved values.
                                         let available = self.pending.is_none() && !deleting && staged.is_none()
                                             && !(stored && self.tabs[self.tab].result_pages.is_preview(index))
-                                            && key.can_follow(&grid.columns, &grid.rows[index])
+                                            && match joined {
+                                                Some(link) => key.can_follow_at(&grid.rows[index], |i| link.slots.get(i).copied()),
+                                                None => key.can_follow(&grid.columns, &grid.rows[index]),
+                                            }
                                             && !(key.columns.len() > 1 && self.changes.iter().any(|change| matches!(change,
                                                 Change::Cell { table, column, original, .. } if table == &edit_table
                                                     && key.columns.contains(column) && original == &grid.rows[index])));
@@ -7325,7 +7353,7 @@ Right-click to inspect or remove individual changes",
                                         ui.scope_builder(egui::UiBuilder::new().max_rect(text_rect), |ui| { ui.set_clip_rect(ui.clip_rect().intersect(text_rect)); paint_grid_text_aligned(ui, text.as_ref(), color, fit_columns, numeric); });
                                         let arrow_color = if available && row_selected { ui.visuals().selection.stroke.color } else if available && response.hovered() { ui.visuals().hyperlink_color } else { ui.visuals().weak_text_color() };
                                         crate::icons::paint(ui.painter(), arrow.center(), "arrow-right", 12.0, arrow_color);
-                                        if response.clicked() { follow_relation = Some((key.clone(), index)); }
+                                        if response.clicked() { follow_relation = Some((key.clone(), index, column)); }
                                         response.on_hover_text(if available { format!("Open {} · {}", key.table, key.referenced_columns.join(", ")) } else { "No saved related value to follow".into() });
                                     } else {
                                         paint_grid_text_aligned(ui, text.as_ref(), color, fit_columns, numeric);
@@ -7575,8 +7603,16 @@ Right-click to inspect or remove individual changes",
                 bulk_delete = Some(true);
             }
         }
-        if let Some((key, row)) = follow_relation {
-            self.follow_foreign_key(&key, &grid.columns, &grid.rows[row]);
+        if let Some((key, row, column)) = follow_relation {
+            if let Some(link) = joined_at(column) {
+                if let Some(filters) =
+                    key.filters_at(&grid.rows[row], |i| link.slots.get(i).copied())
+                {
+                    self.open_relationship(&key, filters);
+                }
+            } else {
+                self.follow_foreign_key(&key, &grid.columns, &grid.rows[row]);
+            }
             return;
         }
         if let Some(rule) = quick_filter {
@@ -18540,15 +18576,7 @@ mod query_result_editing_tests {
         (file, app)
     }
 
-    #[test]
-    fn result_relationship_click_preserves_query_and_opens_filtered_preview() {
-        let ctx = egui::Context::default();
-        let (_file, mut app) = relationship_result(&ctx);
-        assert!(!app.can_edit_rows());
-        let source = app.grid();
-        let keys = &app.query_source_target().unwrap().foreign_keys;
-        assert_eq!(keys.len(), 1);
-        assert!(!keys[0].can_follow(&source.columns, &source.rows[1]));
+    fn click_first_link(ctx: &egui::Context, app: &mut Rustable) {
         let mut frame = |events| {
             let _ = ctx.run(
                 egui::RawInput {
@@ -18576,6 +18604,94 @@ mod query_result_editing_tests {
                 },
             ]);
         }
+    }
+
+    const JOIN_SQL: &str =
+        "SELECT c.parent_id AS id, p.tenant AS account, c.account, p.id, c.id + 1 AS parent_id
+        FROM child c LEFT JOIN parent p ON p.id = c.parent_id AND p.tenant = 'b' ORDER BY c.id";
+
+    #[test]
+    fn result_relationship_join_uses_origins_for_duplicate_labels_and_keeps_results_read_only() {
+        let ctx = egui::Context::default();
+        let (_file, mut app) = relationship_result(&ctx);
+        run(&mut app, JOIN_SQL);
+        assert!(app.query_edit_target().is_none());
+        assert!(!app.can_edit_rows());
+        let source = app.grid();
+        let links = app.tabs[0].joined_links.as_ref().unwrap();
+        assert_eq!(links[0].as_ref().unwrap().slots, [2, 0]);
+        assert!(links[2].is_some());
+        assert!(links[1].is_none() && links[3].is_none() && links[4].is_none());
+        click_first_link(&ctx, &mut app);
+        assert!(app.view == View::Data);
+        settle(&mut app);
+        assert_eq!(
+            app.table.rows,
+            [vec![Value::Text("a".into()), Value::Integer(3)]]
+        );
+        assert!(Arc::ptr_eq(&source, &app.tabs[0].grid));
+
+        for sql in [
+            "SELECT a.account,b.parent_id FROM child a JOIN child b ON a.id <> b.id",
+            "SELECT c.parent_id,p.tenant AS account FROM child c JOIN parent p ON c.parent_id=p.id",
+            "SELECT c.* FROM child c JOIN parent p ON c.parent_id=p.id UNION ALL SELECT * FROM child",
+        ] {
+            run(&mut app, sql);
+            assert!(app.tabs[0].joined_links.is_none(), "{sql}");
+        }
+    }
+
+    #[test]
+    fn result_relationship_join_star_and_self_join_use_the_clicked_slot() {
+        let ctx = egui::Context::default();
+        let file = tempfile::NamedTempFile::new().unwrap();
+        rusqlite::Connection::open(file.path())
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE people(id INTEGER PRIMARY KEY, manager_id INT REFERENCES people(id));
+             INSERT INTO people VALUES(1,NULL),(2,1),(3,2);",
+            )
+            .unwrap();
+        let mut app = Rustable::with_initial_connection(
+            &ctx,
+            Preferences::default(),
+            Command::Open(Some(file.path().into())),
+            None,
+        );
+        settle(&mut app);
+        run(
+            &mut app,
+            "SELECT * FROM people a LEFT JOIN people b ON a.manager_id=b.id ORDER BY a.id DESC",
+        );
+        let links = app.tabs[0].joined_links.as_ref().unwrap();
+        assert!(links[0].is_none() && links[2].is_none());
+        for (i, expected) in [(1, "2"), (3, "1")] {
+            let link = links[i].as_ref().unwrap();
+            let filters = link
+                .key
+                .filters_at(&app.grid().rows[0], |n| link.slots.get(n).copied())
+                .unwrap();
+            assert_eq!(filters[0].value, expected);
+            assert!(
+                !link
+                    .key
+                    .can_follow_at(&app.grid().rows[2], |n| link.slots.get(n).copied())
+            );
+        }
+        run(&mut app, "SELECT 1");
+        assert!(app.tabs[0].joined_links.is_none());
+    }
+
+    #[test]
+    fn result_relationship_click_preserves_query_and_opens_filtered_preview() {
+        let ctx = egui::Context::default();
+        let (_file, mut app) = relationship_result(&ctx);
+        assert!(!app.can_edit_rows());
+        let source = app.grid();
+        let keys = &app.query_edit_target().unwrap().foreign_keys;
+        assert_eq!(keys.len(), 1);
+        assert!(!keys[0].can_follow(&source.columns, &source.rows[1]));
+        click_first_link(&ctx, &mut app);
         assert!(app.view == View::Data);
         assert_eq!(app.browse.table, "parent");
         assert_eq!(app.browse.filters.len(), 2);
@@ -18586,9 +18702,9 @@ mod query_result_editing_tests {
         );
         assert!(Arc::ptr_eq(&source, &app.tabs[0].grid));
         run(&mut app, "SELECT parent_id FROM child");
-        assert!(app.query_source_target().unwrap().foreign_keys.is_empty());
+        assert!(app.query_edit_target().unwrap().foreign_keys.is_empty());
         run(&mut app, "SELECT 99 AS parent_id, account FROM child");
-        assert!(app.query_source_target().is_none());
+        assert!(app.query_edit_target().is_none());
     }
 
     #[test]
@@ -18596,6 +18712,10 @@ mod query_result_editing_tests {
     fn result_relationship_hover_benchmark() {
         let ctx = egui::Context::default();
         let (_file, mut app) = relationship_result(&ctx);
+        if std::env::var_os("RUSTABLE_JOIN_BENCH").is_some() {
+            run(&mut app, JOIN_SQL);
+            assert!(app.tabs[0].joined_links.is_some());
+        }
         let mut samples = Vec::new();
         for index in 0..180 {
             let pos = ctx

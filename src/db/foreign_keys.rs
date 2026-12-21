@@ -10,13 +10,19 @@ pub struct ForeignKey {
 }
 impl ForeignKey {
     pub fn can_follow(&self, columns: &[String], row: &[Value]) -> bool {
+        self.can_follow_at(row, |i| columns.iter().position(|c| c == &self.columns[i]))
+    }
+
+    pub(crate) fn can_follow_at(
+        &self,
+        row: &[Value],
+        index: impl Fn(usize) -> Option<usize>,
+    ) -> bool {
         !self.columns.is_empty()
             && self.columns.len() == self.referenced_columns.len()
-            && self.columns.iter().all(|source| {
-                columns
-                    .iter()
-                    .position(|c| c == source)
-                    .and_then(|index| row.get(index))
+            && (0..self.columns.len()).all(|i| {
+                index(i)
+                    .and_then(|slot| row.get(slot))
                     .is_some_and(|value| match value {
                         Value::Null | Value::Blob(_) => false,
                         Value::Real(n) => n.is_finite(),
@@ -26,14 +32,22 @@ impl ForeignKey {
     }
 
     pub fn filters(&self, columns: &[String], row: &[Value]) -> Option<Vec<filters::Filter>> {
+        self.filters_at(row, |i| columns.iter().position(|c| c == &self.columns[i]))
+    }
+
+    pub(crate) fn filters_at(
+        &self,
+        row: &[Value],
+        index: impl Fn(usize) -> Option<usize>,
+    ) -> Option<Vec<filters::Filter>> {
         if self.columns.is_empty() || self.columns.len() != self.referenced_columns.len() {
             return None;
         }
-        self.columns
+        self.referenced_columns
             .iter()
-            .zip(&self.referenced_columns)
-            .map(|(source, target)| {
-                let value = row.get(columns.iter().position(|c| c == source)?)?;
+            .enumerate()
+            .map(|(i, target)| {
+                let value = row.get(index(i)?)?;
                 let value = match value {
                     Value::Null | Value::Blob(_) => return None,
                     Value::Text(s) => s.clone(),

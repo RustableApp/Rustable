@@ -12,13 +12,23 @@ have open tabs: each tab has its own identity, filters, sorting, and page.
 Composite foreign keys apply all referenced columns together. Relationship
 browsing appears in Activity, not manually executed query history.
 
-The same arrows appear in a single unpinned SQL result when Rustable can
-identify direct columns from one table. For example, `SELECT customer_id FROM
-orders` can open the matching customer even if the result is read-only. Include
-every column of a composite foreign key, in any order. The original query and
-its results stay open. Joins, expressions, column aliases and multi-statement
-scripts are excluded. For large results, wait for the full row to load before
-following a link.
+The same arrows appear in a single unpinned SQL result, including read-only
+joins. Select the foreign key itself to follow it. For example, in the SQLite
+demo the arrow appears on the first column, even though both headings say `id`.
+
+```sql
+SELECT o.customer_id AS id, c.id, c.name
+FROM orders o JOIN customers c ON c.id = o.customer_id;
+```
+
+For joins of base tables, Rustable matches each column's database origin to the
+loaded schema. This works with wildcards and aliases. Include every part of a
+composite key in any order. Single-column keys work in self-joins, but Rustable
+skips composite keys when it cannot distinguish two copies of the source table.
+Expressions without a direct origin, derived tables, CTEs, set operations and
+multi-statement scripts do not provide relationship links. For large results,
+wait for the full row to load before following a link. The original query and
+results stay open.
 
 Navigation uses declared database foreign keys. Null, binary, and non-finite key
 values cannot be followed. PostgreSQL references can cross schemas. MySQL and

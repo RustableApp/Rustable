@@ -481,6 +481,9 @@ pub struct Grid {
     /// Used to keep query edits tied to their actual source, not a name guess.
     #[serde(default)]
     pub source: Option<(String, String)>,
+    /// Direct wire origins in result order. Labels may be aliases or duplicates.
+    #[serde(default)]
+    pub(crate) column_origins: Vec<Option<ColumnOrigin>>,
     pub columns: Vec<String>,
     pub rows: Vec<Vec<Value>>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -496,6 +499,13 @@ pub struct Grid {
     #[serde(default)]
     pub warehouse_execution: Option<Arc<WarehouseExecution>>,
     pub total_rows: Option<RowTotal>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ColumnOrigin {
+    pub schema: String,
+    pub table: String,
+    pub column: String,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

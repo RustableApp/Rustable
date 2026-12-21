@@ -96,7 +96,7 @@ pub(crate) fn target(
 
 type Reference = Vec<Ident>;
 
-fn parse(sql: &str, dialect: Dialect) -> Option<Vec<Statement>> {
+pub(crate) fn parse(sql: &str, dialect: Dialect) -> Option<Vec<Statement>> {
     match dialect {
         Dialect::Postgres => Parser::parse_sql(&sqlparser::dialect::PostgreSqlDialect {}, sql),
         Dialect::Sqlite => Parser::parse_sql(&sqlparser::dialect::SQLiteDialect {}, sql),

@@ -220,6 +220,51 @@ fn editor_wan_latency_comparison() {
         current[3] < legacy[3] * 0.8,
         "round-trip reduction must lower measured latency"
     );
+    // Origins are part of RowDescription, including with aliases, duplicate labels,
+    // and a gap in the physical attribute numbers. No follow-up lookup is needed.
+    driver.client.batch_execute("CREATE TEMP TABLE latency_orders(discard int, address_id bigint REFERENCES latency_address(id)); ALTER TABLE latency_orders DROP COLUMN discard; INSERT INTO latency_orders VALUES(2)").unwrap();
+    driver.schemas.selected = Some(
+        driver
+            .client
+            .query_one(
+                "SELECT nspname FROM pg_namespace WHERE oid=pg_my_temp_schema()",
+                &[],
+            )
+            .unwrap()
+            .get(0),
+    );
+    let catalog = driver.selected_objects().unwrap();
+    let joined = "SELECT o.address_id AS id, a.id FROM latency_orders o JOIN latency_address a ON a.id=o.address_id";
+    let mut join_times = Vec::new();
+    let mut join_reference = Vec::new();
+    for _ in 0..7 {
+        let timer = Instant::now();
+        let result = with_progressive(|| driver.execute(joined, true, &cancel));
+        assert!(result.error.is_none(), "{:?}", result.error);
+        let grid = &result.grids[0];
+        let links =
+            crate::result_links::joined(joined, driver.sql_dialect(), &catalog, grid).unwrap();
+        join_times.push(timer.elapsed().as_secs_f64() * 1000.0);
+        assert_eq!(links[0].as_ref().unwrap().slots, [0]);
+        assert!(links[1].is_none());
+        assert_eq!(grid.rows, [vec![Value::Integer(2), Value::Integer(2)]]);
+        let timer = Instant::now();
+        let messages = driver.client.simple_query(joined).unwrap();
+        join_reference.push(timer.elapsed().as_secs_f64() * 1000.0);
+        assert!(messages.iter().any(|m| matches!(m, ::postgres::SimpleQueryMessage::Row(r) if r.get(0)==Some("2") && r.get(1)==Some("2"))));
+    }
+    eprintln!("joined result first use {:.1}ms", join_times[0]);
+    join_times.sort_by(f64::total_cmp);
+    join_reference.sort_by(f64::total_cmp);
+    eprintln!(
+        "joined result p50={:.1}ms p95={:.1}ms; one-exchange reference p50={:.1}ms",
+        join_times[3], join_times[6], join_reference[3]
+    );
+    assert!(
+        join_times[3] < join_reference[3] * 1.5,
+        "joined origins added a second exchange"
+    );
+
     // Complete disk-backed results retain one exchange, even beyond the former
     // 5,000-row ceiling. Compare the same 6,000 values over the delayed link.
     let mut spooled = Vec::new();
