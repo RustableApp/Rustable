@@ -161,6 +161,7 @@ impl CloudWarehouseDriver {
                     name,
                     schema: Some(self.config.settings.schema.clone()),
                     display_name: None,
+                    foreign_keys: vec![],
                     metadata_error: None,
                     columns: vec![],
                     kind: if view { "view" } else { "table" }.into(),

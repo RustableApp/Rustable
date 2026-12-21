@@ -54,7 +54,7 @@ impl SingleStoreDriver {
             }).collect::<Result<Vec<_>,String>>()?;
             if columns.iter().map(|c|&c.name).ne(definition.columns.iter()) { return Err("Table column order changed. Refresh and review again.".into()); }
             let fingerprint=serde_json::to_string(&(&definition.signature,&storage,text(&first[2]),text(&first[3]),&columns)).map_err(|e|e.to_string())?;
-            Ok(Table { object:Object { name:name.clone(),schema:Some(schema.clone()),kind:"table".into(),display_name:None,metadata_error:None,columns,ddl },definition,fingerprint })
+            Ok(Table { object:Object { name:name.clone(),schema:Some(schema.clone()),kind:"table".into(),display_name:None,foreign_keys:vec![],metadata_error:None,columns,ddl },definition,fingerprint })
         }).collect()
     }
 }

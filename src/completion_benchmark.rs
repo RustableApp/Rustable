@@ -25,6 +25,7 @@ fn completion_catalog_latency_benchmark() {
                     .collect(),
                 schema: None,
                 display_name: None,
+                foreign_keys: vec![],
                 metadata_error: None,
                 ddl: String::new(),
             })

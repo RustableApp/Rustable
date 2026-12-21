@@ -259,6 +259,26 @@ impl Rustable {
                     .and_then(|value| value.parse().ok())
                     .unwrap_or(8);
                 let mut app = fixture(&cc.egui_ctx, if assist { 0 } else { result_count });
+                if std::env::var_os("RUSTABLE_RELATIONSHIP_CAPTURE").is_some() {
+                    let tab = &mut app.tabs[0];
+                    tab.sql = "SELECT id, name, plan FROM customers ORDER BY id LIMIT 5;".into();
+                    tab.results.truncate(1);
+                    tab.edit_target = Some(crate::result_edit::Target {
+                        table: "customers".into(),
+                        label: "customers".into(),
+                        columns: vec![],
+                        projected: true,
+                        missing_key: true,
+                        foreign_keys: vec![db::foreign_keys::ForeignKey {
+                            name: "customer_plan".into(),
+                            table: "plans".into(),
+                            schema: None,
+                            columns: vec!["plan".into()],
+                            referenced_columns: vec!["name".into()],
+                        }]
+                        .into(),
+                    });
+                }
                 if let Ok(engine) = std::env::var("RUSTABLE_QUERY_ENGINE") {
                     assert!(
                         matches!(
@@ -390,6 +410,7 @@ impl Rustable {
                             name: name.into(),
                             schema: None,
                             display_name: None,
+                            foreign_keys: vec![],
                             metadata_error: None,
                             columns: Vec::new(),
                             kind: "table".into(),

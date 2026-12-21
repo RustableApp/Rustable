@@ -216,6 +216,7 @@ mod tests {
             kind: "table".into(),
             schema: None,
             display_name: None,
+            foreign_keys: vec![],
             metadata_error: None,
             columns: vec![],
             ddl: String::new(),

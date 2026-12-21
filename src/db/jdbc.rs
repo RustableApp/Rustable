@@ -285,6 +285,7 @@ impl Driver for JdbcDriver {
                     name: name.clone(),
                     schema: Some(schema.clone()),
                     display_name: None,
+                    foreign_keys: vec![],
                     metadata_error: None,
                     columns: vec![],
                     kind: if matches!(row.get(1),Some(Value::Text(kind))if kind=="VIEW") {

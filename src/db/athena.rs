@@ -243,6 +243,7 @@ impl Driver for AthenaDriver {
                     name: name.into(),
                     schema: Some(self.settings.database.clone()),
                     display_name: None,
+                    foreign_keys: vec![],
                     metadata_error: None,
                     columns,
                     kind: if table["TableType"] == "VIRTUAL_VIEW" {

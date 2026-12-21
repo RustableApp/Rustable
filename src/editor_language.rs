@@ -187,6 +187,7 @@ mod tests {
             display_name: Some("completion_customers".into()),
             kind: "table".into(),
             ddl: String::new(),
+            foreign_keys: vec![],
             metadata_error: None,
             columns: vec![crate::db::Column {
                 name: "customer_name".into(),

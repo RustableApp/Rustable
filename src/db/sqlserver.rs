@@ -422,6 +422,7 @@ impl SqlServerDriver {
                     name,
                     kind: value_text(&row[2]),
                     ddl: String::new(),
+                    foreign_keys: vec![],
                     metadata_error: None,
                     columns: vec![],
                 });

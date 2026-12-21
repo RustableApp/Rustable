@@ -3,7 +3,8 @@
 use super::*;
 pub(super) mod text;
 
-const CATALOG: &str = r#"
+const CATALOG: &str = concat!(
+    r#"
 WITH RECURSIVE relation AS (
  SELECT c.oid,n.nspname,c.relname,c.relkind,c.reltuples
  FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
@@ -31,16 +32,12 @@ SELECT r.nspname,r.relname,
  LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
  WHERE a.attrelid=r.oid AND a.attnum>0 AND NOT a.attisdropped),'[]'::json)::text,
  '[]'::text, '[]'::text,
- COALESCE((SELECT pg_catalog.json_agg(pg_catalog.json_build_object(
- 'name', con.conname, 'schema', ns.nspname, 'table', target.relname,
- 'columns', ARRAY(SELECT a.attname FROM unnest(con.conkey) WITH ORDINALITY k(num,ord) JOIN pg_catalog.pg_attribute a ON a.attrelid=con.conrelid AND a.attnum=k.num ORDER BY k.ord),
- 'referenced_columns', ARRAY(SELECT a.attname FROM unnest(con.confkey) WITH ORDINALITY k(num,ord) JOIN pg_catalog.pg_attribute a ON a.attrelid=con.confrelid AND a.attnum=k.num ORDER BY k.ord)
- ) ORDER BY con.conname)
- FROM pg_catalog.pg_constraint con JOIN pg_catalog.pg_class target ON target.oid=con.confrelid
- JOIN pg_catalog.pg_namespace ns ON ns.oid=target.relnamespace
- WHERE con.conrelid=r.oid AND con.contype='f'),'[]'::json)::text
+"#,
+    relation_foreign_keys!(),
+    r#"
 FROM relation r
-"#;
+"#
+);
 
 const DETAILS: &str = r#"
 SELECT
@@ -328,6 +325,7 @@ fn finish(
         display_name: Some(row.get(1)),
         kind: "table".into(),
         columns: columns.clone(),
+        foreign_keys: vec![],
         metadata_error: None,
         ddl: String::new(),
     });
@@ -383,6 +381,7 @@ fn parse_details(
             ddl,
             schema: None,
             display_name: None,
+            foreign_keys: vec![],
             metadata_error: None,
             kind: "trigger".into(),
             columns: Vec::new(),

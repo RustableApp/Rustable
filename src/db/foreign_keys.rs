@@ -1,6 +1,6 @@
 //! Declared relationships, never guessed from column names.
 use super::*;
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ForeignKey {
     pub name: String,
     pub table: String,

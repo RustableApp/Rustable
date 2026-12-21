@@ -29,6 +29,7 @@ fn fixture(ctx: &egui::Context, count: usize) -> Rustable {
                 schema: Some("public".into()),
                 kind: "table".into(),
                 columns: vec![],
+                foreign_keys: vec![],
                 metadata_error: None,
                 ddl: String::new(),
             }

@@ -1390,8 +1390,12 @@ impl Rustable {
     /// be edited like the Data view. Detection is catalog-only (no round trip).
     fn query_edit_target(&self) -> Option<&crate::result_edit::Target> {
         let tab = self.tabs.get(self.tab)?;
+        self.query_source_target().filter(|_| !tab.grid.is_stored())
+    }
+
+    fn query_source_target(&self) -> Option<&crate::result_edit::Target> {
+        let tab = self.tabs.get(self.tab)?;
         (self.view == View::Query
-            && !tab.grid.is_stored()
             && tab.selected_pin.is_none()
             && tab.results.len() == 1
             && tab.result_index == 0)
@@ -6745,6 +6749,9 @@ Right-click to inspect or remove individual changes",
         let mut menu_action = None;
         let mut quick_filter = None;
         let mut follow_relation = None;
+        let result_keys = self
+            .query_source_target()
+            .map(|target| target.foreign_keys.clone());
         let numeric_columns: Vec<bool> = grid
             .columns
             .iter()
@@ -6805,8 +6812,18 @@ Right-click to inspect or remove individual changes",
                 .clone()
             })
         });
-        let defaults_id =
-            ui.make_persistent_id(("content-column-widths", &width_scope, &grid.columns));
+        // A streaming result can acquire relationships when execution completes.
+        let sizing_keys = if self.view == View::Data {
+            self.foreign_keys.as_slice()
+        } else {
+            result_keys.as_deref().unwrap_or_default()
+        };
+        let defaults_id = ui.make_persistent_id((
+            "content-column-widths",
+            &width_scope,
+            &grid.columns,
+            sizing_keys.is_empty(),
+        ));
         let defaults = ui
             .ctx()
             .data(|data| data.get_temp::<(std::sync::Weak<Grid>, Arc<Vec<f32>>)>(defaults_id))
@@ -6820,7 +6837,15 @@ Right-click to inspect or remove individual changes",
             })
             .map(|(_, widths)| widths)
             .unwrap_or_else(|| {
-                let widths = Arc::new(content_column_widths(ui, &grid));
+                let mut widths = content_column_widths(ui, &grid);
+                if !sizing_keys.is_empty() {
+                    for (width, name) in widths.iter_mut().zip(&grid.columns) {
+                        if sizing_keys.iter().any(|key| key.columns.contains(name)) {
+                            *width += RELATIONSHIP_SPACE;
+                        }
+                    }
+                }
+                let widths = Arc::new(widths);
                 ui.ctx().data_mut(|data| {
                     data.insert_temp(defaults_id.with("stream"), grid.stream_id);
                     data.insert_temp(defaults_id, (Arc::downgrade(&grid), widths.clone()))
@@ -7278,18 +7303,29 @@ Right-click to inspect or remove individual changes",
                                         _ if text == "Active" || text == "Paid" => GREEN,
                                         _ => ui.visuals().text_color(),
                                     }};
-                                    let relationship = (self.view == View::Data).then(|| self.foreign_keys.iter().find(|key| key.columns.contains(&grid.columns[column]))).flatten();
+                                    let keys = if self.view == View::Data { self.foreign_keys.as_slice() } else { result_keys.as_deref().unwrap_or_default() };
+                                    let relationship = keys.iter().find(|key| key.columns.contains(&grid.columns[column]));
                                     if let Some(key) = relationship {
                                         let rect = ui.max_rect();
                                         let arrow = egui::Rect::from_center_size(egui::pos2(rect.right() - 8.0, rect.center().y), egui::vec2(16.0, rect.height()));
-                                        let available = key.can_follow(&grid.columns, &grid.rows[index]) && !deleting && staged.is_none() && self.pending.is_none();
+                                        #[cfg(test)]
+                                        if index == 0 && column == 0 {
+                                            ui.ctx().data_mut(|data| data.insert_temp(egui::Id::new("test-first-relationship"), arrow.center()));
+                                        }
+                                        // A stored preview can contain truncated text. Only filter by full saved values.
+                                        let available = self.pending.is_none() && !deleting && staged.is_none()
+                                            && !(stored && self.tabs[self.tab].result_pages.is_preview(index))
+                                            && key.can_follow(&grid.columns, &grid.rows[index])
+                                            && !(key.columns.len() > 1 && self.changes.iter().any(|change| matches!(change,
+                                                Change::Cell { table, column, original, .. } if table == &edit_table
+                                                    && key.columns.contains(column) && original == &grid.rows[index])));
                                         let response = ui.interact(arrow, ui.id().with("follow-foreign-key"), if available { egui::Sense::click() } else { egui::Sense::hover() });
                                         // Reserve the arrow's space so long values never paint underneath it.
-                                        let text_rect = egui::Rect::from_min_max(rect.min, egui::pos2(arrow.left() - 3.0, rect.bottom()));
+                                        let text_rect = egui::Rect::from_min_max(rect.min, egui::pos2(rect.right() - RELATIONSHIP_SPACE, rect.bottom()));
                                         ui.scope_builder(egui::UiBuilder::new().max_rect(text_rect), |ui| { ui.set_clip_rect(ui.clip_rect().intersect(text_rect)); paint_grid_text_aligned(ui, text.as_ref(), color, fit_columns, numeric); });
                                         let arrow_color = if available && row_selected { ui.visuals().selection.stroke.color } else if available && response.hovered() { ui.visuals().hyperlink_color } else { ui.visuals().weak_text_color() };
                                         crate::icons::paint(ui.painter(), arrow.center(), "arrow-right", 12.0, arrow_color);
-                                        if response.clicked() { follow_relation = Some((key.clone(), grid.rows[index].clone())); }
+                                        if response.clicked() { follow_relation = Some((key.clone(), index)); }
                                         response.on_hover_text(if available { format!("Open {} · {}", key.table, key.referenced_columns.join(", ")) } else { "No saved related value to follow".into() });
                                     } else {
                                         paint_grid_text_aligned(ui, text.as_ref(), color, fit_columns, numeric);
@@ -7540,7 +7576,7 @@ Right-click to inspect or remove individual changes",
             }
         }
         if let Some((key, row)) = follow_relation {
-            self.follow_foreign_key(&key, &grid.columns, &row);
+            self.follow_foreign_key(&key, &grid.columns, &grid.rows[row]);
             return;
         }
         if let Some(rule) = quick_filter {
@@ -10448,6 +10484,9 @@ pub(crate) fn paint_column_header(
     }
     response
 }
+
+// 16-point arrow hit area and a gap before the value.
+const RELATIONSHIP_SPACE: f32 = 19.0;
 
 fn content_column_widths(ui: &egui::Ui, grid: &Grid) -> Vec<f32> {
     // Bound first-render font measurement; cache until the result allocation changes.
@@ -13975,6 +14014,7 @@ mod workspace_layout_tests {
                 kind: "table".into(),
                 schema: None,
                 display_name: None,
+                foreign_keys: vec![],
                 metadata_error: None,
                 columns: Vec::new(),
                 ddl: String::new(),
@@ -14063,6 +14103,7 @@ mod workspace_layout_tests {
                     kind: "table".into(),
                     schema: None,
                     display_name: None,
+                    foreign_keys: vec![],
                     metadata_error: None,
                     columns: Vec::new(),
                     ddl: String::new(),
@@ -14184,6 +14225,7 @@ mod workspace_layout_tests {
             kind: "table".into(),
             schema: None,
             display_name: None,
+            foreign_keys: vec![],
             metadata_error: None,
             columns: vec![],
             ddl: String::new(),
@@ -16513,6 +16555,7 @@ mod schema_display_tests {
             kind: "table".into(),
             schema: None,
             display_name: None,
+            foreign_keys: vec![],
             metadata_error: None,
             columns: vec![],
             ddl: String::new(),
@@ -16736,6 +16779,7 @@ mod schema_display_tests {
             schema: Some("public".into()),
             display_name: Some("no_primary_key".into()),
             name: app.browse.table.clone(),
+            foreign_keys: vec![],
             metadata_error: None,
             columns: Vec::new(),
             kind: "table".into(),
@@ -16784,6 +16828,7 @@ mod schema_display_tests {
                 name: "items".into(),
                 schema: None,
                 display_name: None,
+                foreign_keys: vec![],
                 metadata_error: None,
                 kind: "table".into(),
                 ddl: String::new(),
@@ -16837,6 +16882,7 @@ mod schema_display_tests {
             schema: Some("qa.schema".into()),
             display_name: Some("odd\"table".into()),
             name: qualified.clone(),
+            foreign_keys: vec![],
             metadata_error: None,
             columns: Vec::new(),
             kind: "table".into(),
@@ -18469,6 +18515,112 @@ mod query_result_editing_tests {
             focus: false,
             inspector: false,
         }
+    }
+
+    fn relationship_result(ctx: &egui::Context) -> (tempfile::NamedTempFile, Rustable) {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let conn = rusqlite::Connection::open(file.path()).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE parent(tenant TEXT, id INT, PRIMARY KEY(tenant,id));
+            CREATE TABLE child(id INTEGER PRIMARY KEY, account TEXT, parent_id INT,
+                FOREIGN KEY(account,parent_id) REFERENCES parent);
+            INSERT INTO parent VALUES('a',3),('b',3);
+            INSERT INTO child VALUES(1,'a',3),(2,'b',NULL);",
+        )
+        .unwrap();
+        let mut app = Rustable::with_initial_connection(
+            ctx,
+            Preferences::default(),
+            Command::Open(Some(file.path().into())),
+            None,
+        );
+        settle(&mut app);
+        app.connections = false;
+        run(&mut app, "SELECT parent_id, account FROM child ORDER BY id");
+        (file, app)
+    }
+
+    #[test]
+    fn result_relationship_click_preserves_query_and_opens_filtered_preview() {
+        let ctx = egui::Context::default();
+        let (_file, mut app) = relationship_result(&ctx);
+        assert!(!app.can_edit_rows());
+        let source = app.grid();
+        let keys = &app.query_source_target().unwrap().foreign_keys;
+        assert_eq!(keys.len(), 1);
+        assert!(!keys[0].can_follow(&source.columns, &source.rows[1]));
+        let mut frame = |events| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui));
+                },
+            );
+        };
+        frame(vec![]);
+        frame(vec![]);
+        let pos = ctx
+            .data(|data| data.get_temp::<egui::Pos2>(egui::Id::new("test-first-relationship")))
+            .unwrap();
+        for pressed in [true, false] {
+            frame(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    pressed,
+                    button: egui::PointerButton::Primary,
+                    modifiers: Default::default(),
+                },
+            ]);
+        }
+        assert!(app.view == View::Data);
+        assert_eq!(app.browse.table, "parent");
+        assert_eq!(app.browse.filters.len(), 2);
+        settle(&mut app);
+        assert_eq!(
+            app.table.rows,
+            [vec![Value::Text("a".into()), Value::Integer(3)]]
+        );
+        assert!(Arc::ptr_eq(&source, &app.tabs[0].grid));
+        run(&mut app, "SELECT parent_id FROM child");
+        assert!(app.query_source_target().unwrap().foreign_keys.is_empty());
+        run(&mut app, "SELECT 99 AS parent_id, account FROM child");
+        assert!(app.query_source_target().is_none());
+    }
+
+    #[test]
+    #[ignore = "manual relationship hover CPU benchmark"]
+    fn result_relationship_hover_benchmark() {
+        let ctx = egui::Context::default();
+        let (_file, mut app) = relationship_result(&ctx);
+        let mut samples = Vec::new();
+        for index in 0..180 {
+            let pos = ctx
+                .data(|data| data.get_temp::<egui::Pos2>(egui::Id::new("test-first-relationship")))
+                .unwrap_or_default();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 800.0),
+                )),
+                time: Some(index as f64 / 120.0 + if index >= 100 { 30.0 } else { 0.0 }),
+                events: vec![egui::Event::PointerMoved(pos)],
+                ..Default::default()
+            };
+            let start = Instant::now();
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.data_grid(ui));
+            });
+            let _ = ctx.tessellate(output.shapes, output.pixels_per_point);
+            if index >= 20 {
+                samples.push(start.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+        samples.sort_by(f64::total_cmp);
+        crate::ui_benchmark::report("query/relationship-hover", &samples);
     }
 
     #[test]

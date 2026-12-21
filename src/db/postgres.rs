@@ -1,6 +1,18 @@
 //! PostgreSQL work stays on the database owner thread. Editor statements use a
 //! single-exchange typed protocol; table browsing uses bounded text results.
 mod array;
+// Both catalog paths bind the source relation as r.
+macro_rules! relation_foreign_keys {
+    () => { r#" COALESCE((SELECT pg_catalog.json_agg(pg_catalog.json_build_object(
+ 'name', con.conname, 'schema', ns.nspname, 'table', target.relname,
+ 'columns', ARRAY(SELECT a.attname FROM unnest(con.conkey) WITH ORDINALITY k(num,ord) JOIN pg_catalog.pg_attribute a ON a.attrelid=con.conrelid AND a.attnum=k.num ORDER BY k.ord),
+ 'referenced_columns', ARRAY(SELECT a.attname FROM unnest(con.confkey) WITH ORDINALITY k(num,ord) JOIN pg_catalog.pg_attribute a ON a.attrelid=con.confrelid AND a.attnum=k.num ORDER BY k.ord)
+ ) ORDER BY con.conname)
+ FROM pg_catalog.pg_constraint con JOIN pg_catalog.pg_class target ON target.oid=con.confrelid
+ JOIN pg_catalog.pg_namespace ns ON ns.oid=target.relnamespace
+ WHERE con.conrelid=r.oid AND con.contype='f'),'[]'::json)::text"# };
+}
+
 mod browse;
 mod changes;
 pub(crate) mod compatible;
@@ -134,14 +146,15 @@ impl PostgresDriver {
         // exchange. LEFT JOIN retains relations with no user columns. Stream
         // directly into the owned catalog instead of retaining a second row Vec.
         let mut rows = self.client.query_typed_raw_bounded_with_prefix(
-            "SELECT c.relname,c.relkind::text,a.attname,pg_catalog.format_type(a.atttypid,a.atttypmod),a.attnotnull, \
+            concat!("SELECT r.relname,r.relkind::text,a.attname,pg_catalog.format_type(a.atttypid,a.atttypmod),a.attnotnull, \
              COALESCE(pg_catalog.pg_get_expr(d.adbin,d.adrelid),''), \
-             EXISTS(SELECT 1 FROM pg_catalog.pg_index i WHERE i.indrelid=c.oid AND i.indisprimary AND a.attnum=ANY(i.indkey)), \
-             (a.attgenerated <> '' OR a.attidentity <> ''), c.oid \
-             FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace \
-             LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped \
+             EXISTS(SELECT 1 FROM pg_catalog.pg_index i WHERE i.indrelid=r.oid AND i.indisprimary AND a.attnum=ANY(i.indkey)), \
+             (a.attgenerated <> '' OR a.attidentity <> ''), r.oid, \
+             CASE WHEN row_number() OVER (PARTITION BY r.relname ORDER BY a.attnum)=1 THEN ", relation_foreign_keys!(), " END \
+             FROM pg_catalog.pg_class r JOIN pg_catalog.pg_namespace n ON n.oid=r.relnamespace \
+             LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid=r.oid AND a.attnum>0 AND NOT a.attisdropped \
              LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum \
-             WHERE n.nspname=$1 AND c.relkind IN ('r','p','v','m','f') ORDER BY c.relname,a.attnum",
+             WHERE n.nspname=$1 AND r.relkind IN ('r','p','v','m','f') ORDER BY r.relname,a.attnum"),
             [(&schema as &(dyn ToSql + Sync), Type::TEXT)], &[], usize::MAX, BYTE_LIMIT,
         ).map_err(error)?;
         let mut objects: Vec<Object> = Vec::new();
@@ -168,6 +181,8 @@ impl PostgresDriver {
                     }
                     .into(),
                     columns: Vec::new(),
+                    foreign_keys: serde_json::from_str(row.get(9))
+                        .map_err(|e| format!("Invalid foreign key metadata: {e}"))?,
                     metadata_error: None,
                     ddl: String::new(),
                 });
@@ -2259,6 +2274,24 @@ mod foreign_key_navigation_tests {
         )
         .unwrap();
         driver.client.batch_execute("CREATE TEMP TABLE fk_nav_parent(tenant TEXT,id INT,PRIMARY KEY(tenant,id)); CREATE TEMP TABLE fk_nav_child(a TEXT,b INT,FOREIGN KEY(a,b) REFERENCES fk_nav_parent(tenant,id)); INSERT INTO fk_nav_parent VALUES('a',3),('b',3); INSERT INTO fk_nav_child VALUES('a',3)").unwrap();
+        driver.schemas.selected = Some(
+            driver
+                .client
+                .query_one(
+                    "SELECT nspname FROM pg_namespace WHERE oid=pg_my_temp_schema()",
+                    &[],
+                )
+                .unwrap()
+                .get(0),
+        );
+        let catalog = driver.selected_objects().unwrap();
+        let child = catalog
+            .iter()
+            .find(|o| o.display_name() == "fk_nav_child")
+            .unwrap();
+        assert_eq!(child.columns.len(), 2);
+        assert_eq!(child.foreign_keys.len(), 1);
+        assert_eq!(child.foreign_keys[0].columns, ["a", "b"]);
         for _ in 0..2 {
             let source = driver
                 .browse(&Browse {
@@ -2267,7 +2300,8 @@ mod foreign_key_navigation_tests {
                 })
                 .unwrap();
             assert_eq!(source.foreign_keys.len(), 1);
-            let key = &source.foreign_keys[0];
+            assert_eq!(child.foreign_keys, source.foreign_keys);
+            let key = &child.foreign_keys[0];
             assert_eq!(key.referenced_columns, vec!["tenant", "id"]);
             let filters = key
                 .filters(&source.grid.columns, &source.grid.rows[0])

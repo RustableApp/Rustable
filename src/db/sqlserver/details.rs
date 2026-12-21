@@ -126,6 +126,7 @@ fn parse_details(grids: Vec<Grid>) -> Result<(Vec<Index>, Vec<Object>), String> 
             ddl: if unavailable {
                 "-- Definition unavailable: encrypted, non-SQL trigger, or VIEW DEFINITION permission required.".into()
             } else { format!("-- State: {}\n{}", if matches!(row[3], Value::Integer(1)) { "Disabled" } else { "Enabled" }, value_text(&row[2])) },
+            foreign_keys: vec![],
             metadata_error: unavailable.then(|| "Trigger definition is not available for this connection.".into()),
             columns: vec![],
         });

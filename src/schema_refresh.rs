@@ -44,6 +44,7 @@ impl Rustable {
                         new.schema == old.schema
                             && new.kind == old.kind
                             && new.columns == old.columns
+                            && new.foreign_keys == old.foreign_keys
                             && new.metadata_error.is_none()
                     })
                 })

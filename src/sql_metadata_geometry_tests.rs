@@ -28,7 +28,7 @@ fn index_and_trigger_backdrops_fill_the_body_without_a_row_number_gutter() {
                 ddl: String::new(),
             }];
             app.triggers=vec![Object{name:"customer_name_audit".into(),kind:"trigger".into(),
-                schema:None,display_name:None,metadata_error:None,columns:vec![],
+                schema:None,display_name:None,foreign_keys:vec![],metadata_error:None,columns:vec![],
                 ddl:"CREATE TRIGGER customer_name_audit AFTER UPDATE ON customers BEGIN SELECT 1; END".into()}];
             for _ in 0..3 {
                 let output = ctx.run(

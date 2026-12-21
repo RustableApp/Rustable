@@ -2736,3 +2736,25 @@ pairs and binary hashes are retained in `performance-shared/` beneath
 introduce an above-threshold regression in the measured shared grid, sidebar,
 query editor or Redis paths. It does not erase the explicitly accepted wider
 picker cost or the separately recorded native-display limitations.
+
+### Query result relationships (2026-12-21)
+
+Compared with `7a9fdcb` on an Apple M4 Max, macOS 27.3 arm64, Rust 1.100.1,
+release profile. All 26 CPU comparisons passed across five alternating pairs.
+Query fixtures used 760-point height, headless 1× scale, 20 warmups, 160 samples
+and a synthetic 30-second idle interval. Median per-run milliseconds follow.
+
+| Results / width | p50 | p95 | p99 | Maximum |
+| --- | --- | --- | --- | --- |
+| 0 / 1280 | 0.03308 → 0.03250 | 0.03679 → 0.03933 | 0.06396 → 0.06196 | 0.17117 → 0.16554 |
+| 4 / 1280 | 0.03954 → 0.03933 | 0.05642 → 0.05696 | 0.06338 → 0.05967 | 0.10317 → 0.09717 |
+| 128 / 760 | 0.04179 → 0.04229 | 0.05842 → 0.05913 | 0.06292 → 0.06733 | 0.09983 → 0.09675 |
+| 4 / 500 | 0.03921 → 0.03979 | 0.05625 → 0.05592 | 0.05875 → 0.05917 | 0.09429 → 0.09454 |
+
+The separate candidate-only `result_relationship_hover_benchmark` renders a
+two-row SQLite composite key at 1200×800 with the same warmup, sample count
+and idle interval. Hover p50/p95/p99/max were 0.02488/0.02621/0.02838/0.02863 ms.
+Raw data is local in `target/fk-sizing-ui/` and `target/fk-sizing-hover.log`.
+Native dark 1280×760 and light 760×760 screenshots were inspected at 2×.
+Input-to-present latency, refresh rates, GPU, multi-window and multi-monitor
+behavior were not measured.

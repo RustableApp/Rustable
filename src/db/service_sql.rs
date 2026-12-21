@@ -266,6 +266,7 @@ impl Driver for ServiceSqlDriver {
                 ddl: text(row.get(2)),
                 schema: None,
                 display_name: None,
+                foreign_keys: vec![],
                 metadata_error: None,
                 columns: vec![],
             })

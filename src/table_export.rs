@@ -463,6 +463,7 @@ mod tests {
             kind: "table".into(),
             schema: None,
             display_name: None,
+            foreign_keys: vec![],
             metadata_error: None,
             columns: vec![],
             ddl: String::new(),
@@ -661,6 +662,7 @@ mod action_tests {
             schema: Some(schema.into()),
             kind: "table".into(),
             columns: vec![],
+            foreign_keys: vec![],
             metadata_error: None,
             ddl: String::new(),
         }

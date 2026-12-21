@@ -22,6 +22,28 @@ pub(super) fn error_message(error: &::mysql::Error) -> String {
     }
 }
 
+fn append_link(
+    foreign_keys: &mut Vec<foreign_keys::ForeignKey>,
+    name: String,
+    schema: String,
+    table: String,
+    source: String,
+    target: String,
+) {
+    if foreign_keys.last().is_none_or(|key| key.name != name) {
+        foreign_keys.push(foreign_keys::ForeignKey {
+            name,
+            schema: Some(schema),
+            table,
+            columns: vec![],
+            referenced_columns: vec![],
+        });
+    }
+    let key = foreign_keys.last_mut().unwrap();
+    key.columns.push(source);
+    key.referenced_columns.push(target);
+}
+
 type CatalogRow = (
     String,
     String,
@@ -31,6 +53,7 @@ type CatalogRow = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<u64>,
 );
 
 struct MysqlDriver {
@@ -181,23 +204,66 @@ impl MysqlDriver {
             return Ok(Vec::new());
         };
         let mut result = Vec::<Object>::new();
-        let mut sql = "SELECT t.TABLE_NAME,t.TABLE_TYPE,c.COLUMN_NAME,c.COLUMN_TYPE,c.IS_NULLABLE,c.COLUMN_DEFAULT,c.COLUMN_KEY,c.EXTRA FROM information_schema.TABLES t LEFT JOIN information_schema.COLUMNS c ON c.TABLE_SCHEMA=t.TABLE_SCHEMA AND c.TABLE_NAME=t.TABLE_NAME WHERE t.TABLE_SCHEMA=?".to_owned();
+        let mut sql = "SELECT t.TABLE_NAME,t.TABLE_TYPE,c.COLUMN_NAME,c.COLUMN_TYPE,c.IS_NULLABLE,
+            c.COLUMN_DEFAULT,c.COLUMN_KEY,c.EXTRA,c.ORDINAL_POSITION
+            FROM information_schema.TABLES t LEFT JOIN information_schema.COLUMNS c
+            ON c.TABLE_SCHEMA=t.TABLE_SCHEMA AND c.TABLE_NAME=t.TABLE_NAME WHERE t.TABLE_SCHEMA=?"
+            .to_owned();
         let mut parameters = vec![::mysql::Value::from(schema.as_str())];
         if let Some(table) = table {
-            sql.push_str(" AND t.TABLE_NAME=?");
+            sql.push_str(" AND t.TABLE_NAME=? ORDER BY c.ORDINAL_POSITION");
             parameters.push(::mysql::Value::from(table));
+        } else {
+            // Stream constraint parts after the columns in the same exchange.
+            // A join on column name would duplicate columns shared by keys.
+            sql.push_str(
+                " UNION ALL SELECT TABLE_NAME,'FOREIGN KEY',COLUMN_NAME,
+                REFERENCED_TABLE_SCHEMA,REFERENCED_TABLE_NAME,REFERENCED_COLUMN_NAME,
+                CONSTRAINT_NAME,NULL,ORDINAL_POSITION FROM information_schema.KEY_COLUMN_USAGE
+                WHERE TABLE_SCHEMA=? AND REFERENCED_TABLE_NAME IS NOT NULL
+                ORDER BY BINARY TABLE_NAME,TABLE_TYPE='FOREIGN KEY',
+                IF(TABLE_TYPE='FOREIGN KEY',COLUMN_KEY,NULL),ORDINAL_POSITION",
+            );
+            parameters.push(::mysql::Value::from(schema.as_str()));
         }
-        sql.push_str(" ORDER BY t.TABLE_NAME,c.ORDINAL_POSITION");
         self.with_connection(|conn| {
             let rows = conn.exec_iter(sql, parameters)?;
             for row in rows {
                 let row = row?;
-                let (name, kind, column, ty, nullable, default, key, extra): CatalogRow =
-                    ::mysql::from_row_opt(row)?;
+                let fields: CatalogRow = ::mysql::from_row_opt(row)?;
+                if fields.1 == "FOREIGN KEY" {
+                    let (
+                        name,
+                        _,
+                        Some(source),
+                        Some(schema),
+                        Some(table),
+                        Some(target),
+                        Some(constraint),
+                        _,
+                        _,
+                    ) = fields
+                    else {
+                        continue;
+                    };
+                    if let Some(object) = result.last_mut().filter(|o| o.name == name) {
+                        append_link(
+                            &mut object.foreign_keys,
+                            constraint,
+                            schema,
+                            table,
+                            source,
+                            target,
+                        );
+                    }
+                    continue;
+                }
+                let (name, kind, column, ty, nullable, default, key, extra, _) = fields;
                 if result.last().is_none_or(|object| object.name != name) {
                     result.push(Object {
                         schema: Some(schema.clone()),
                         display_name: None,
+                        foreign_keys: vec![],
                         metadata_error: None,
                         name,
                         kind: if kind == "VIEW" { "view" } else { "table" }.into(),
@@ -505,6 +571,7 @@ impl MysqlDriver {
                 schema: Some(schema.into()),
                 name,
                 display_name: None,
+                foreign_keys: vec![],
                 metadata_error,
                 columns: Vec::new(),
                 kind: "trigger".into(),
@@ -611,6 +678,7 @@ impl MysqlDriver {
             schema: Some(schema.clone()),
             name: request.table.clone(),
             display_name: None,
+            foreign_keys: vec![],
             metadata_error: None,
             kind,
             columns: Vec::new(),
@@ -1087,18 +1155,7 @@ impl Driver for MysqlDriver {
             "SELECT CONSTRAINT_NAME, REFERENCED_TABLE_SCHEMA, REFERENCED_TABLE_NAME, COLUMN_NAME, REFERENCED_COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=? AND TABLE_NAME=? AND REFERENCED_TABLE_NAME IS NOT NULL ORDER BY CONSTRAINT_NAME, ORDINAL_POSITION", (&schema, &request.table)))?;
         let mut foreign_keys: Vec<foreign_keys::ForeignKey> = Vec::new();
         for (name, schema, table, source, target) in links {
-            if foreign_keys.last().is_none_or(|key| key.name != name) {
-                foreign_keys.push(foreign_keys::ForeignKey {
-                    name,
-                    schema: Some(schema),
-                    table,
-                    columns: vec![],
-                    referenced_columns: vec![],
-                });
-            }
-            let key = foreign_keys.last_mut().unwrap();
-            key.columns.push(source);
-            key.referenced_columns.push(target);
+            append_link(&mut foreign_keys, name, schema, table, source, target);
         }
         Ok(TableData {
             details_loaded: true,
@@ -4380,6 +4437,14 @@ mod foreign_key_navigation_tests {
         ] {
             driver.conn().unwrap().query_drop(sql).unwrap();
         }
+        let catalog = driver.objects().unwrap();
+        let child = catalog
+            .iter()
+            .find(|o| o.display_name() == "fk_nav_child")
+            .unwrap();
+        assert_eq!(child.columns.len(), 2);
+        assert_eq!(child.foreign_keys.len(), 1);
+        assert_eq!(child.foreign_keys[0].columns, ["a", "b"]);
         let source = driver
             .browse(&Browse {
                 table: "fk_nav_child".into(),
@@ -4387,7 +4452,8 @@ mod foreign_key_navigation_tests {
             })
             .unwrap();
         assert_eq!(source.foreign_keys.len(), 1);
-        let key = &source.foreign_keys[0];
+        assert_eq!(child.foreign_keys, source.foreign_keys);
+        let key = &child.foreign_keys[0];
         let filters = key
             .filters(&source.grid.columns, &source.grid.rows[0])
             .unwrap();

@@ -148,6 +148,7 @@ mod tests {
         Object {
             schema: None,
             display_name: None,
+            foreign_keys: vec![],
             metadata_error: None,
             name: name.into(),
             kind: "table".into(),

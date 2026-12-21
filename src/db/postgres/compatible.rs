@@ -234,6 +234,7 @@ impl CompatibleDriver {
                     }
                     .into(),
                     ddl: String::new(),
+                    foreign_keys: vec![],
                     metadata_error: None,
                     columns: vec![],
                 });

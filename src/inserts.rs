@@ -673,6 +673,7 @@ mod tests {
         app.objects = vec![db::Object {
             schema: None,
             display_name: None,
+            foreign_keys: vec![],
             metadata_error: None,
             columns: vec![],
             name: "t".into(),

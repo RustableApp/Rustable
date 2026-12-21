@@ -251,6 +251,7 @@ impl Driver for DuckDbDriver {
                     } else {
                         text(7)
                     },
+                    foreign_keys: vec![],
                     metadata_error: None,
                     columns: vec![],
                 });

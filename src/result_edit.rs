@@ -21,6 +21,8 @@ pub(crate) struct Target {
     pub label: String,
     pub missing_key: bool,
     pub projected: bool,
+    /// Complete declared keys only. A result need not be writable to follow one.
+    pub foreign_keys: std::sync::Arc<[crate::db::foreign_keys::ForeignKey]>,
 }
 
 pub(crate) fn target(
@@ -75,6 +77,12 @@ pub(crate) fn target(
             .iter()
             .filter(|column| column.pk)
             .any(|key| !columns.iter().any(|column| column.name == key.name));
+    let foreign_keys = object
+        .foreign_keys
+        .iter()
+        .filter(|key| key.columns.iter().all(|name| seen.contains(name)))
+        .cloned()
+        .collect();
     let projected = columns != object.columns;
     Some(Target {
         table,
@@ -82,6 +90,7 @@ pub(crate) fn target(
         label: object.display_name().to_owned(),
         missing_key,
         projected,
+        foreign_keys,
     })
 }
 
@@ -352,6 +361,7 @@ mod tests {
         Object {
             schema: schema.map(Into::into),
             display_name: display.map(Into::into),
+            foreign_keys: vec![],
             metadata_error: None,
             columns: vec![column("id", pk), column("name", false)],
             name: name.into(),

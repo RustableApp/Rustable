@@ -702,6 +702,7 @@ fn legacy_browse(driver: &mut PostgresDriver, request: &Browse) -> Result<TableD
             kind: "trigger".into(),
             ddl: r.get(1),
             columns: Vec::new(),
+            foreign_keys: vec![],
             metadata_error: None,
         })
         .collect();
@@ -780,7 +781,7 @@ fn catalog_wan_latency_comparison() {
     )
     .unwrap();
 
-    driver.client.batch_execute("BEGIN; CREATE SCHEMA rustable_catalog_latency; CREATE TABLE rustable_catalog_latency.item(id integer PRIMARY KEY, name text NOT NULL DEFAULT 'test')").unwrap();
+    driver.client.batch_execute("BEGIN; CREATE SCHEMA rustable_catalog_latency; CREATE TABLE rustable_catalog_latency.item(id integer PRIMARY KEY, name text NOT NULL DEFAULT 'test', parent integer REFERENCES rustable_catalog_latency.item(id))").unwrap();
     driver.schemas.selected = Some("rustable_catalog_latency".into());
     let schema = "rustable_catalog_latency";
     let mut legacy = Vec::new();
@@ -798,6 +799,8 @@ fn catalog_wan_latency_comparison() {
         assert_eq!(objects.len(), relations.len());
         assert_eq!(objects[0].display_name(), relations[0].get::<_, &str>(0));
         assert_eq!(objects[0].columns.len(), columns.len());
+        assert_eq!(objects[0].foreign_keys.len(), 1);
+        assert_eq!(objects[0].foreign_keys[0].columns, ["parent"]);
         for (actual, expected) in objects[0].columns.iter().zip(&columns) {
             assert_eq!(
                 actual,

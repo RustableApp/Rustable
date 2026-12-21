@@ -530,6 +530,7 @@ mod live_postgres {
             display_name: Some("customers".into()),
             kind: "table".into(),
             ddl: "SECRET_DDL".into(),
+            foreign_keys: vec![],
             metadata_error: None,
             columns: vec![crate::db::Column {
                 name: "customer_name".into(),

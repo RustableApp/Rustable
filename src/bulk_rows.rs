@@ -851,6 +851,7 @@ mod tests {
         app.objects = vec![Object {
             schema: None,
             display_name: None,
+            foreign_keys: vec![],
             metadata_error: None,
             columns: vec![],
             name: "t".into(),

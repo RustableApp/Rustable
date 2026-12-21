@@ -438,6 +438,8 @@ const BYTE_LIMIT: usize = 16 * 1024 * 1024;
 pub struct Object {
     pub schema: Option<String>,
     pub display_name: Option<String>,
+    #[serde(default)]
+    pub foreign_keys: Vec<foreign_keys::ForeignKey>,
     pub metadata_error: Option<String>,
     pub columns: Vec<Column>,
     pub name: String,

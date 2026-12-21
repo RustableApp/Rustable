@@ -330,10 +330,62 @@ pub fn quote(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
+fn foreign_keys(
+    conn: &Connection,
+    relation: &str,
+) -> rusqlite::Result<Vec<foreign_keys::ForeignKey>> {
+    let mut foreign_keys: Vec<foreign_keys::ForeignKey> = Vec::new();
+    let mut statement = conn.prepare(r#"SELECT id, seq, "table", "from", "to" FROM pragma_foreign_key_list(?1, 'main') ORDER BY id, seq"#)?;
+    let links = statement
+        .query_map([relation], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, i64>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<String>>(4)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, seq, table, source, target) in links {
+        let target = if let Some(target) = target {
+            target
+        } else {
+            conn.query_row(
+                "SELECT name FROM pragma_table_info(?1, 'main') WHERE pk=?2",
+                rusqlite::params![&table, seq + 1],
+                |r| r.get(0),
+            )?
+        };
+        let name = id.to_string();
+        if foreign_keys.last().is_none_or(|key| key.name != name) {
+            foreign_keys.push(foreign_keys::ForeignKey {
+                name,
+                table,
+                schema: None,
+                columns: vec![],
+                referenced_columns: vec![],
+            });
+        }
+        let key = foreign_keys.last_mut().unwrap();
+        key.columns.push(source);
+        key.referenced_columns.push(target);
+    }
+    Ok(foreign_keys)
+}
+
 fn objects(conn: &Connection) -> rusqlite::Result<Vec<Object>> {
     let mut objects = conn.prepare("SELECT name, type, coalesce(sql, '') FROM sqlite_schema WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY type, name")?
-        .query_map([], |r| Ok(Object { schema:None, display_name:None, metadata_error: None, columns: vec![], name: r.get(0)?, kind: r.get(1)?, ddl: r.get(2)? }))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        .query_map([], |r| Ok(Object { schema:None, display_name:None, foreign_keys:vec![], metadata_error: None, columns: vec![], name: r.get(0)?, kind: r.get(1)?, ddl: r.get(2)? }))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for object in &mut objects {
+        if object.kind == "table" && object.ddl.to_ascii_uppercase().contains("REFERENCES") {
+            // Broken implicit references must not hide the rest of the catalog.
+            match foreign_keys(conn, &object.name) {
+                Ok(keys) => object.foreign_keys = keys,
+                Err(rusqlite::Error::QueryReturnedNoRows) => {}
+                Err(error) => return Err(error),
+            }
+        }
         match columns(conn, &object.name) {
             Ok(columns) => object.columns = columns,
             // An unresolved view is still a valid catalog entry. Preserve its
@@ -884,44 +936,8 @@ fn browse_table_after(
     grid.elapsed = start.elapsed();
     let indexes = indexes(conn, &browse.table)?;
     let triggers = conn.prepare("SELECT name,type,sql FROM sqlite_schema WHERE type='trigger' AND tbl_name=?1 ORDER BY name")?
-        .query_map([&browse.table],|r| Ok(Object { schema:None, display_name:None, metadata_error: None, columns: vec![], name:r.get(0)?,kind:r.get(1)?,ddl:r.get(2)? }))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut foreign_keys: Vec<foreign_keys::ForeignKey> = Vec::new();
-    let mut statement = conn.prepare(r#"SELECT id, seq, "table", "from", "to" FROM pragma_foreign_key_list(?1) ORDER BY id, seq"#)?;
-    let links = statement
-        .query_map([&browse.table], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, Option<String>>(4)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    for (id, seq, table, source, target) in links {
-        let target = if let Some(target) = target {
-            target
-        } else {
-            conn.query_row(
-                "SELECT name FROM pragma_table_info(?1) WHERE pk=?2",
-                rusqlite::params![&table, seq + 1],
-                |r| r.get(0),
-            )?
-        };
-        let name = id.to_string();
-        if foreign_keys.last().is_none_or(|key| key.name != name) {
-            foreign_keys.push(foreign_keys::ForeignKey {
-                name,
-                table,
-                schema: None,
-                columns: vec![],
-                referenced_columns: vec![],
-            });
-        }
-        let key = foreign_keys.last_mut().unwrap();
-        key.columns.push(source);
-        key.referenced_columns.push(target);
-    }
+        .query_map([&browse.table],|r| Ok(Object { schema:None, display_name:None, foreign_keys:vec![], metadata_error: None, columns: vec![], name:r.get(0)?,kind:r.get(1)?,ddl:r.get(2)? }))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let foreign_keys = foreign_keys(conn, &browse.table)?;
     Ok(TableData {
         details_loaded: true,
         foreign_keys,

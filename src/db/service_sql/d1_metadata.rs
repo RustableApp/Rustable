@@ -101,6 +101,7 @@ pub(super) fn decode(name: &str, xinfo: &Grid, schema: &Grid) -> Result<Metadata
             schema: None,
             kind,
             display_name: None,
+            foreign_keys: vec![],
             metadata_error: None,
             columns,
             ddl,

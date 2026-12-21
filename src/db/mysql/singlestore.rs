@@ -262,6 +262,7 @@ impl SingleStoreDriver {
                     .into(),
                     schema: self.schemas.selected.clone(),
                     display_name: None,
+                    foreign_keys: vec![],
                     metadata_error: None,
                     columns: vec![],
                     ddl: String::new(),

@@ -46,6 +46,7 @@ impl CloudWarehouseDriver {
                         name: name.into(),
                         schema: Some(settings.database.clone()),
                         display_name: None,
+                        foreign_keys: vec![],
                         metadata_error: None,
                         columns: vec![],
                         kind: if table["type"] == "VIEW" || table["type"] == "MATERIALIZED_VIEW" {
