@@ -10,6 +10,21 @@ The [latest stable release](https://github.com/RustableApp/Rustable/releases/lat
 
 The first release, v0.1.0, is published. See [its verification record](RELEASE-0.1.0-VERIFICATION.md) for build provenance and validation limits. Windows SSH transport uses Unix control sockets and needs a Windows implementation before parity can be claimed. Intel macOS, native Windows/Linux acceptance, and end-to-end Sparkle old-to-new installation remain followup verification gates for full platform parity. Windows ZIP and Linux tar.gz are portable packages, not OS installers or automatic-update implementations.
 
+## Linux x64 packages
+
+Both candidate and release workflows run `python scripts/package-release.py` to
+create the portable archive, then `mise run package-linux` on Ubuntu 24.04.
+The task uses pinned nFPM and requires `dpkg-deb`, `rpm`, `bsdtar` and
+`desktop-file-validate`. It packages the same staged directory under
+`/opt/rustable`, adds a `/usr/bin/rustable` symlink and desktop entry, then
+checks metadata, extracts both packages and compares their contents with the
+stage. The draft requires all three `Rustable-linux-x86_64` assets
+(`.tar.gz`, `.deb`, `.rpm`) in `SHA256SUMS`. Linux packages are unsigned.
+
+When changing the runner or linked libraries, check the ELF requirements of
+the app and helpers against `packaging/linux/nfpm.yaml`. Test installation and
+removal on compatible Debian and RPM desktops before claiming distro support.
+
 ## Build caches
 
 Native CI, candidate packaging, and releases share Rust dependency caches keyed

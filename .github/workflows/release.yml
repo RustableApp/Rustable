@@ -81,7 +81,7 @@ jobs:
           PY
       - name: Linux development libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev clang libclang-dev
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev clang libclang-dev rpm libarchive-tools desktop-file-utils
       # Tests, lint and packaging tests run in Build and test for this exact
       # commit, in parallel with this job; the draft job requires that run to pass.
       - run: mise run build-lsps
@@ -98,6 +98,9 @@ jobs:
         if: runner.os != 'macOS'
         run: mise exec -- cargo build --locked --release
       - run: python scripts/package-release.py
+      - name: Build and verify Debian and RPM packages
+        if: runner.os == 'Linux'
+        run: mise run package-linux
       - name: Sign and notarize macOS; sign update feed
         if: runner.os == 'macOS'
         run: |
@@ -194,9 +197,11 @@ jobs:
             test -s "dist/appcast-macos-$arch.xml"
           done
           test -s dist/Rustable-windows-x86_64.zip
-          test -s dist/Rustable-linux-x86_64.tar.gz
+          for format in tar.gz deb rpm; do
+            test -s "dist/Rustable-linux-x86_64.$format"
+          done
           cd dist
-          sha256sum *.dmg *.zip *.tar.gz *.xml > SHA256SUMS
+          sha256sum *.dmg *.zip *.tar.gz *.deb *.rpm *.xml > SHA256SUMS
       - name: Require passing Build and test for the release commit
         timeout-minutes: 120
         run: |

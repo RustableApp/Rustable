@@ -58,11 +58,14 @@ jobs:
             ~/.cargo/registry/src
       - name: Linux development libraries
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev clang libclang-dev
+        run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev clang libclang-dev rpm libarchive-tools desktop-file-utils
       - run: mise exec -- cargo test --locked
       - run: mise exec -- cargo build --locked --release
       - run: mise run build-lsps
       - run: python scripts/package-release.py
+      - name: Build and verify Debian and RPM packages
+        if: runner.os == 'Linux'
+        run: mise run package-linux
       - name: Archive unsigned macOS candidate
         if: runner.os == 'macOS'
         run: |

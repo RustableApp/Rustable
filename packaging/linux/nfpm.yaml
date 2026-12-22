@@ -1,0 +1,51 @@
+name: rustable
+arch: amd64
+platform: linux
+version: ${RUSTABLE_VERSION}
+release: "1"
+maintainer: Rustable contributors <contact@rustable.app>
+homepage: https://rustable.app
+description: Native database workspace for querying and editing data
+license: MIT
+section: database
+priority: optional
+
+# Keep helpers, JDBC and license notices relative to the real executable.
+contents:
+  - src: target/packages/Rustable-linux-x86_64/
+    dst: /opt/rustable
+    type: tree
+  - src: /opt/rustable/rustable
+    dst: /usr/bin/rustable
+    type: symlink
+    file_info:
+      mode: 0777
+  - src: packaging/linux/rustable.desktop
+    dst: /usr/share/applications/rustable.desktop
+  - src: assets/rustable-logo-1024.png
+    dst: /usr/share/icons/hicolor/1024x1024/apps/rustable.png
+
+overrides:
+  deb:
+    depends:
+      - libc6 (>= 2.39)
+      - libgcc-s1
+      - libstdc++6
+      - libssl3t64
+      - libxkbcommon0
+      - libgl1
+      - libegl1
+      - libx11-6
+      - libwayland-client0
+  rpm:
+    depends:
+      - glibc >= 2.39
+      - libgcc_s.so.1()(64bit)
+      - libstdc++.so.6()(64bit)
+      - libssl.so.3()(64bit)
+      - libcrypto.so.3()(64bit)
+      - libxkbcommon.so.0()(64bit)
+      - libGL.so.1()(64bit)
+      - libEGL.so.1()(64bit)
+      - libX11.so.6()(64bit)
+      - libwayland-client.so.0()(64bit)

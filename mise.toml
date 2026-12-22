@@ -36,3 +36,8 @@ run = "cargo run --locked --manifest-path tools/package/Cargo.toml -- licenses"
 [tasks.bundle]
 depends = ["build", "build-jdbc", "build-lsps"]
 run = "cargo run --locked --manifest-path tools/package/Cargo.toml -- bundle"
+
+[tasks.package-linux]
+description = "Build Debian and RPM packages from the staged Linux x64 bundle"
+tools = { nfpm = "2.49.2" }
+run = "bash scripts/package-linux.sh"

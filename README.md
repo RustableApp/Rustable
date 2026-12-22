@@ -11,9 +11,11 @@ A native database client with **24 connection types**: SQL databases and warehou
 - [macOS · Apple Silicon](https://github.com/RustableApp/Rustable/releases/latest/download/Rustable-macos-arm64.dmg)
 - [macOS · Intel](https://github.com/RustableApp/Rustable/releases/latest/download/Rustable-macos-x86_64.dmg)
 - [Windows · x64](https://github.com/RustableApp/Rustable/releases/latest/download/Rustable-windows-x86_64.zip)
-- [Linux · x64](https://github.com/RustableApp/Rustable/releases/latest/download/Rustable-linux-x86_64.tar.gz)
+- [Linux · x64 · portable tar.gz](https://github.com/RustableApp/Rustable/releases/latest/download/Rustable-linux-x86_64.tar.gz)
 
-macOS builds are signed and notarized, with automatic updates. Windows and Linux use portable packages and manual updates. Linux requires Ubuntu 24.04 or a compatible newer system.
+macOS builds are signed and notarized, with automatic updates. Windows and Linux updates are manual.
+
+For Linux x64, look for the `.deb` or `.rpm` on the [release page](https://github.com/RustableApp/Rustable/releases/latest). From the download directory, run `sudo apt install ./Rustable-linux-x86_64.deb` or `sudo dnf install ./Rustable-linux-x86_64.rpm`. Start Rustable from the application menu or run `rustable`. All three Linux formats require glibc 2.39 or newer and OpenSSL 3 libraries.
 
 ## Your AI works in your workspace
 

@@ -10,6 +10,7 @@ on:
       - 'build.rs'
       - 'src/**'
       - 'assets/**'
+      - 'packaging/**'
       - 'scripts/**'
       - 'tests/**'
       - 'tools/**'

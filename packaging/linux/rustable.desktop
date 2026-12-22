@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Rustable
+Comment=Query and edit databases
+Exec=rustable
+Icon=rustable
+Terminal=false
+Categories=Development;Database;
